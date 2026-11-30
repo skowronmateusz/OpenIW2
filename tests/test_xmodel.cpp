@@ -55,6 +55,8 @@ int main() {
         CHECK(close(t0.offset, 0, 1e-5f) && close(t0.tiltU, 1.21756f, 1e-4f) && close(t0.tiltV, 0.202611f, 1e-4f));
         // The weight scales the offset and the tilt linearly.
         CHECK(close(flagWave(0.2f, 0.4f, 0.5f, 1.3f).offset, 0.5f * flagWave(0.2f, 0.4f, 1, 1.3f).offset, 1e-4f));
+        // A static model flag bends without fog and is rigid with fog.
+        CHECK(iw2::assets::staticFlagBends(false) && !iw2::assets::staticFlagBends(true));
         // Bounded by 5 * (1.5 + 0.6 + 0.34) and repeating every 10 s.
         float maxOff = 0;
         for (int i = 0; i < 2000; ++i) {

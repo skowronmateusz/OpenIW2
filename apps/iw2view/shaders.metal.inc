@@ -72,7 +72,7 @@ static float4 world_clip(float4x4 viewProj, float4x4 model, float3 p, float dept
 // sine waves over (1 - u, 1 - v), weighted by the vertex alpha, move the vertex along its normal in model space and tilt the
 // normal towards the tangent frame. gameTime.w is the render time in seconds (vertex uniform slot 1, every vertex shader
 // that draws flag surfaces through the lit techniques). A zero weight leaves position and normal unchanged.
-struct GameTimeU { float4 gameTime; };
+struct GameTimeU { float4 gameTime; float4 rigid; }; // rigid.x = 1: static model flags stay unbent (fog in the scene)
 struct ClothWave { float length, angleDeg, speed, amp; };
 static void flag_flap(float2 wave, float2 uv, float seconds, float3 tangent, float3 binormal, thread float3& p, thread float3& n) {
     if (wave.x == 0.0) return;
@@ -600,7 +600,7 @@ struct SModelOut {
 vertex SModelOut vs_smodel(VertexIn in [[stage_in]], constant ProbeVertexUniforms& u [[buffer(0)]], constant GameTimeU& gt [[buffer(1)]]) {
     SModelOut o;
     float3 pos = in.position, nrm = in.normal;
-    flag_flap(in.wave, in.uv, gt.gameTime.w, in.tangent, in.binormal, pos, nrm); // lprobe_flag_sm*: the no-fog flag variant bends
+    if (gt.rigid.x < 0.5) flag_flap(in.wave, in.uv, gt.gameTime.w, in.tangent, in.binormal, pos, nrm); // lprobe_flag_sm*: only the no-fog variant bends
     o.position = world_clip(u.viewProj, u.model, pos, u.eye.w);
     const float3 wp = (u.model * float4(pos, 1.0)).xyz;
     o.normal = (u.model * float4(nrm, 0.0)).xyz;

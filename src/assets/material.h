@@ -69,6 +69,9 @@ GameTimeConst gameTimeConst(int64_t renderTimeMs);
 struct FlagWave { float offset = 0, tiltU = 0, tiltV = 0; };
 FlagWave flagWave(float u, float v, float weight, float seconds);
 inline constexpr float kFlagWaveMaxOffset = 5.0f * (1.5f + 0.6f + 0.34f);
+// Whether a flag drawn as a static model bends (docs/spec/material.md "Flag techniques"): the static-model technique has a
+// bending variant without fog only; with fog in the scene the cloth is rigid.
+inline constexpr bool staticFlagBends(bool fogActive) { return !fogActive; }
 
 // Throws std::runtime_error on malformed input.
 Material parseMaterial(std::span<const uint8_t> data);

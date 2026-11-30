@@ -2278,7 +2278,8 @@ Scene loadScene(SDL_GPUDevice* dev, const fs::Vfs& vfs, const std::string& mapNa
                 // Baked into world space: the wave runs in model space before the placement, so its offset takes the model scale.
                 // A visible static model is drawn as a type-2 scene record (1.3 DLL 0x10023fe0), i.e. with the "lightprobe smodel"
                 // technique (docs/spec/material.md "Model lighting techniques"), which the flag technique set bends in its no-fog variant
-                // only. TODO(spec): the fogged variants are rigid in the original; iw2view bends static flags with fog too.
+                // only: with fog in the scene the cloth stays rigid (gameTime uniform lane 4, vs_smodel). No shipped map places a flag as a
+                // misc_model (the CTF flags are trigger_radius entities, drawn as dynamic models), so only other maps reach this path.
                 if (mi.flag) g.wave[0] = float(v.color[3]) / 255.0f, g.wave[1] = pl.scale;
                 g.uv[0] = v.uv[0]; g.uv[1] = v.uv[1];
                 g.lmUv[0] = pl.sunVis; // no lightmap: x is the sun visibility (enhanced shadows), y the instance (vs_smodel)
@@ -4575,7 +4576,7 @@ struct Renderer {
         if (enh.enabled) enhPrepare(cmd, scene, cam, items, rw, rh);
         {   // gameTime for every vs_main / vs_dlight draw of this command buffer (vertex uniform slot 1)
             const assets::GameTimeConst g = assets::gameTimeConst(renderTimeMs);
-            const float gt[4] = {g.x, g.y, g.z, g.w};
+            const float gt[8] = {g.x, g.y, g.z, g.w, assets::staticFlagBends(fog.active) ? 0.0f : 1.0f, 0, 0, 0}; // + rigid: static flags with fog
             SDL_PushGPUVertexUniformData(cmd, 1, gt, sizeof(gt));
         }
         // Blur post effect: only when the composed radius is > 0 (gate in gfx 0x10030ed0); the scene goes to an offscreen
