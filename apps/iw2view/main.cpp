@@ -13048,8 +13048,9 @@ int main(int argc, char** argv) {
                         cam.yaw = ang[1];
                     }
                 }
-                // Dead view (cgame 0x4ae2f5: pm_type ≥ 4): pitch −15, roll 40, yaw the player state's dead yaw
-                // (ps+0x10c). TODO(spec): [writer of ps+0x10c not found] that yaw (set at death towards the killer); the current yaw is kept.
+                // Dead view (cgame 0x4ae2f5: pm_type ≥ 4): pitch −15, roll 40, yaw the player state's dead yaw (ps+0x10c, read at
+                // 0x4ae314 as snapshot +0x114). The writer is LookAtKiller (0x527cd0, from player death): the yaw towards the killer, truncated
+                // (World::playerDeadYaw, tests/test_deadyaw.cpp).
                 // The command's view angles are not applied while dead (0x50b12b), so the yaw stays where it was.
                 // MP instead: a dead movement type (6 / 7) turns the third-person view on (0x4cfcb0 in the MP executable) and the
                 // camera orbits behind the body (applied below, after the lean; docs/spec/mp-spectate.md "Dead view").

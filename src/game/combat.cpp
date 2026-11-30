@@ -574,7 +574,8 @@ void World::damage(Entity& target, Entity* attacker, int amount, const Vec3& dir
         // weapon (the next one while dropping, ps+0x85cc) is dropped as its weapon_ item (0x521f70) when owned, not
         // "none", with stock ammo of its ammoName (ps+0x118) and not on a turret. The entity's weapon becomes 0
         // (ent+2), so the client draws no view weapon. LookAtKiller (0x527cd0): the dead yaw ps+0x10c, truncated, faces the
-        // attacker, else the inflictor; G_Damage has replaced a missing one by the world entity at (0, 0, 0). A self kill keeps the entity yaw.
+        // attacker unless it is missing or the player itself, then the inflictor under the same rule, else the entity yaw; G_Damage has
+        // replaced a missing one by the world entity at (0, 0, 0).
         // The sines and cosines of the view angles at the head of 0x527bd0 are computed and never read.
         Inventory& inv = inventory(target);
         const std::string w = lowerStr(target.obj->get("$weapon").toString());
@@ -589,8 +590,14 @@ void World::damage(Entity& target, Entity* attacker, int amount, const Vec3& dir
             launchItem(item, target); // 0x527bd0 → 0x521f70
         }
         playerDeadWeaponless_ = true;
-        playerDeadYaw_ = lookAtKillerYaw(target.obj->get("origin").asVector(), attacker ? attacker->obj->get("origin").asVector() : Vec3{0, 0, 0},
-                                         attacker == &target, target.obj->get("angles").asVector()[1]);
+        Vec3 killerAt{0, 0, 0};
+        bool noKiller = false; // attacker and inflictor are both the player itself: the entity's own yaw
+        if (!attacker) killerAt = {0, 0, 0};
+        else if (attacker != &target) killerAt = attacker->obj->get("origin").asVector();
+        else if (!inflictor) killerAt = {0, 0, 0};
+        else if (inflictor != &target) killerAt = inflictor->obj->get("origin").asVector();
+        else noKiller = true;
+        playerDeadYaw_ = lookAtKillerYaw(target.obj->get("origin").asVector(), killerAt, noKiller, target.obj->get("angles").asVector()[1]);
     }
 }
 

@@ -158,6 +158,14 @@ openiw2 (iw2view): the world is built before the scene loads and the audio threa
 
 - Player death: `player_die` (0x527d80) sets the client respawn time to level time + 1700 ms (0x527e85). The client
   think (0x4e7eb7) calls the death screen 0x4e8e10 while pm_type ≥ 4 and level time > respawn time.
+- Dead view yaw: `player_die` ends with LookAtKiller (0x527cd0), which stores the yaw towards the attacker in the player
+  state's stats word at ps+0x10c (the cgame reads it at 0x4ae314, snapshot +0x114, when pm_type is 4 or more). The yaw is the
+  planar angle from the player's origin to the attacker's origin (0 to 360, 0 for a zero vector), truncated to an integer.
+  The attacker counts unless it is missing or the player itself; then the inflictor counts under the same rule; with
+  neither the entity's own yaw is kept (0x527d56). player_die receives (self, inflictor, attacker) and passes the attacker
+  first (0x527e34). G_Damage replaces a missing attacker or inflictor by the world entity at the map origin, so a hit
+  without either faces the origin and a self-inflicted hit by a grenade faces the grenade. The view then uses that yaw with pitch -15 and roll 40. Implemented in
+  `lookAtKillerYaw`, `World::playerDeadYaw`; tests/test_deadyaw.cpp, tests/test_knockback.cpp.
 - `missionfailed()` (0x4f4080): when a player entity is in use (0x4d7850), calls 0x4e8e10 and sets 0x1c60fe8; a
   pending changelevel then runs `loadgame_continue` instead of leaving the level (0x4d9f90).
 - 0x4e8e10, only while `g_reloading` is 0 (it sets it to 1): `loadgame_continue` is due `g_deathDelay` ms later
