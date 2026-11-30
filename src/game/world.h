@@ -1011,6 +1011,9 @@ public:
     const std::string& crosshairNameLine() const { return crosshairName_; }
     const std::string& crosshairWeaponLine() const { return crosshairWeaponLine_; }
     std::optional<float> playerDeadYaw() const { return playerDeadYaw_; }
+    // Whether an actor may take a turret (0x51d6d0, docs/spec/turrets.md "Gunner methods"): owner, free, and the enemy rules.
+    bool turretUsableBy(Entity& actor, Entity& turret);
+    bool turretEnemyAllows(Entity& actor, Entity& turret); // 0x51d3c0
     bool playerTurretEye(Vec3& eye);
     // Per rendered frame on a turret: the pitch/yaw the turret takes toward `view`
     // inside its arcs, and tag_player at a given pitch/yaw, so the drawn gun and the eye use one pair.

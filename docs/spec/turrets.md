@@ -51,10 +51,28 @@ Errors: "entity type [%s] is not a turret" (0x5872f8) or "entity is not a turret
 ## Gunner methods (actors)
 
 - `canuseturret(t)` / `useturret(t)` (0x53f280 / 0x53f100 → 0x51d6d0): yes if the actor already owns the turret;
-  no if the turret is in use by someone else; otherwise 0x51d3c0 (automatic turrets) or 0x51d640 (manual: only when
-  an enemy is closer than a limit) decide from the actor's enemy (distance, turret range, sight). `useturret`
+  no if the turret is in use by someone else; otherwise the enemy rules below decide. `useturret`
   records the turret on the actor (+0x2114) or clears it, and returns 1 or 0 (`animscripts/utility.gsc::tryTurret`
   reads it).
+- Enemy rules, automatic turrets (flag 2) directly, manual turrets only when the actor has an enemy closer than 256
+  units (3D distance² from the actor's origin to the enemy's origin below 65536, 0x51d640; with no enemy or one farther
+  away the turret is usable). 0x51d3c0, in order, each "yes" ends the check:
+  1. The actor is linked to another turret H (+0x2114) that names the actor as its owner: the new turret is usable only when
+     H is strictly closer to the actor in the plane than the new one (0x51d330); otherwise no.
+  2. No enemy: yes.
+  3. Let R be the actor's record of the enemy (the `SentientInfo` of docs/spec/ai.md, +0x10 last known time, +0x18 last known
+     origin). Yes when the record's age (level time - last known time) is at least the turret's suppression time (+0x58), or
+     the enemy's origin is not within the turret's max range (3D distance² below +0x5c), or the enemy's origin is 64 or more
+     units (planar) from R's last known origin.
+  4. Enemy currently visible (R +0x00 set): yes when the turret can aim at it (0x51ba20, the same aim rule as target
+     validity). Enemy not visible: yes when the turret's forward vector (from its angles, with pitch) has a dot
+     product of at least 0 with the vector from the turret's origin to the enemy's origin, i.e. the enemy is in the
+     front half space.
+  5. Otherwise the answer is the "obstructed" flag of a sight test (0x51c260): the line from a point just ahead of the
+     barrel to the enemy's eye, mask 0x801803 ignoring the actor and the enemy, obstructed by a hit or by smoke visibility
+     below 0.2. The start point: the turret's `tag_weapon` position W and `tag_aim` position Q; planar unit vector
+     from Q to W, scaled by 30 and added to W's x and y, with Q's height. Either tag missing: no. So an enemy that stands
+     in clear view but outside what the gun can aim at makes the turret unusable, one hidden from the barrel makes it usable.
 - `stopuseturret()` (0x53f200 → 0x549a60): notifies the turret "turret_deactivate" if it was active, clears the
   in-use flag and owner, notifies "turretownerchange".
 - `getturret()` (0x53f8e0): the turret if the actor is its owner.
@@ -262,7 +280,6 @@ impulse of the player weapon is zero for them.
 - Turret bone rotation (tag positions ignore the turret angles), the near-miss spread 0x550740 before convergence,
   the 0x48b090 visibility value, the bullet spread distribution (0x531210), drop pitch flags 0x100…0x400, projectile
   turret weapons, and turret fire sounds/effects (0x4d8020).
-- The enemy checks of 0x51d3c0 / 0x51d640: here a free turret can always be used.
 - `restoredefaultdroppitch` (0x51cf10), player use of turrets (`useby`, `maketurretusable` effects).
 
 ## Hint strings (sethintstring 0x4f0ec0)

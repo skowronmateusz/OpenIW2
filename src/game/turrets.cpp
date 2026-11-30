@@ -283,13 +283,8 @@ void World::registerTurretBuiltins() {
         if (!t->turret) throw std::runtime_error("entity is not a turret");
         return *t;
     };
-    // Whether the actor may use the turret (0x51d6d0): yes if it already owns it, no if someone else is using it.
-    // TODO: with an enemy, 0x51d3c0 / 0x51d640 also check the enemy's distance and visibility against the turret;
-    // here an actor may always take a free turret.
-    auto canUse = [](Entity& actor, Entity& turret) {
-        if (actor.usingTurret == turret.obj && turret.turret->owner == actor.obj && turret.turret->inUse) return true;
-        return !turret.turret->inUse;
-    };
+    // Whether the actor may use the turret (0x51d6d0): World::turretUsableBy (docs/spec/turrets.md "Gunner methods").
+    auto canUse = [this](Entity& actor, Entity& turret) { return turretUsableBy(actor, turret); };
     vm_.registerBuiltin("canuseturret", [actorOf, turretArg, canUse](CallContext& c) {
         Entity& a = actorOf(c);
         return Value(canUse(a, turretArg(c)));

@@ -129,6 +129,60 @@ bool World::turretTargetValid(Entity& t, Entity& target, float* distSq) {
     return true;
 }
 
+// 0x51d6d0: the actor already owns the turret, else not while it is in use, else the enemy rules (automatic turrets
+// always, manual ones only with an enemy closer than 256 units, 0x51d640).
+bool World::turretUsableBy(Entity& actor, Entity& turret) {
+    TurretState& ts = *turret.turret;
+    if (actor.usingTurret == turret.obj && ts.owner == actor.obj && ts.inUse) return true;
+    if (ts.inUse) return false;
+    if (!(ts.flags & 2u)) {
+        Entity* enemy = entityOf(actor.obj->get("enemy"));
+        if (enemy && isSentient(*enemy)) {
+            const Vec3 d = sub(enemy->obj->get("origin").asVector(), actor.obj->get("origin").asVector());
+            if (!(dot(d, d) < 65536.0f)) return true;
+        } else {
+            return true;
+        }
+    }
+    return turretEnemyAllows(actor, turret);
+}
+
+// 0x51d3c0: whether the actor's enemy leaves the turret worth taking.
+bool World::turretEnemyAllows(Entity& actor, Entity& t) {
+    const TurretState& ts = *t.turret;
+    const Vec3 actorPos = actor.obj->get("origin").asVector(), turretPos = t.obj->get("origin").asVector();
+    Entity* held = actor.usingTurret ? entityOf(Value(actor.usingTurret)) : nullptr;
+    if (held && held != &t && held->turret && held->turret->owner == actor.obj) { // 0x51d330: planar distance, the held one must be closer
+        const Vec3 a = sub(turretPos, actorPos), b = sub(held->obj->get("origin").asVector(), actorPos);
+        if (!(b[0] * b[0] + b[1] * b[1] < a[0] * a[0] + a[1] * a[1])) return false;
+    }
+    Entity* enemy = entityOf(actor.obj->get("enemy"));
+    if (!enemy || !isSentient(*enemy)) return true;
+    const auto rec = actor.sentientInfo.find(enemy->obj.get());
+    const SentientInfo info = rec != actor.sentientInfo.end() ? rec->second : SentientInfo{};
+    const Vec3 enemyPos = enemy->obj->get("origin").asVector();
+    const Vec3 toEnemy = sub(enemyPos, turretPos);
+    if (timeMs_ - info.lastKnownMs >= int64_t(ts.suppressionTime * 1000.0f)) return true;
+    if (!(dot(toEnemy, toEnemy) < ts.maxRangeSq)) return true;
+    const Vec3 moved = sub(enemyPos, info.lastKnownPos);
+    if (!(moved[0] * moved[0] + moved[1] * moved[1] < 4096.0f)) return true;
+    if (info.visible) {
+        Vec3 point, angles;
+        if (turretAimSentient(t, *enemy, point, angles)) return true;
+    } else {
+        const Vec3 ang = t.obj->get("angles").asVector();
+        const float p = ang[0] * float(M_PI) / 180.0f, y = ang[1] * float(M_PI) / 180.0f;
+        const Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+        if (!(dot(forward, toEnemy) < 0.0f)) return true;
+    }
+    Vec3 weapon, aim;
+    if (!turretTag(t, "tag_weapon", weapon) || !turretTag(t, "tag_aim", aim)) return false;
+    const Vec3 dir = normalized(Vec3{weapon[0] - aim[0], weapon[1] - aim[1], 0});
+    const Vec3 start{weapon[0] + dir[0] * 30.0f, weapon[1] + dir[1] * 30.0f, aim[2]};
+    const Vec3 eye = sightEye(*enemy, nullptr);
+    return collision_->sightBlocked(start, eye, {0, 0, 0}, {0, 0, 0}, 0x801803, actor.number, enemy->number) || fxVisibility(start, eye) < 0.2f;
+}
+
 void World::turretSetState(Entity& t, int state) {
     TurretState& ts = *t.turret;
     if (ts.state == state) return;

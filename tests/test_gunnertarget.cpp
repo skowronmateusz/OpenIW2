@@ -5,6 +5,7 @@
 // 3. Manual turret, script target: without startfiring the gun aims but stays in state 0; with it the state moves on.
 // 4. A threat the arcs cannot reach, in front of the gun: the gun levels first, then the gunner gives the turret up.
 // 5. A hit gunner (flag 0x10) with such a threat gives the turret up at once.
+// 6. Taking a free turret (canuseturret, 0x51d6d0 / 0x51d3c0 / 0x51d640): the enemy rules of docs/spec/turrets.md "Gunner methods".
 #include "fs/vfs.h"
 #include "game/world.h"
 
@@ -182,6 +183,113 @@ void test(iw2::fs::Vfs& vfs, bool hitCase) {
     CHECK(std::fabs(ts.pitch) < 0.01f && std::fabs(ts.yaw) < 0.01f);
 }
 
+
+// 6. World::turretUsableBy on a freed gun with a staged enemy. No frame runs between the staging and the asks.
+void testUse(iw2::fs::Vfs& vfs) {
+    World w(vfs, "decoytrenches");
+    w.start();
+    w.spawnAllActors();
+    for (int f = 0; f < 480; ++f) w.frame();
+    auto all = mounts(w);
+    CHECK(!all.empty());
+    if (all.empty()) return;
+    Entity& gunner = *all[0].gunner;
+    Entity& gun = *all[0].gun;
+    TurretState& ts = *gun.turret;
+    Entity* threat = nullptr;
+    const std::string own = gunner.obj->get("team").toString();
+    for (const auto& up : w.entities())
+        if (up->isActor && !up->obj->removed && up->obj->get("team").toString() != own && up->obj->get("team").toString() != "neutral" && up->ai.stack[0] != AiTurret) threat = up.get();
+    CHECK(threat);
+    if (!threat) return;
+    ts.inUse = false;
+    ts.owner.reset();
+    gunner.usingTurret.reset();
+    ts.flags |= 2u; // automatic
+    ts.suppressionTime = 3.0f;
+    ts.maxRangeSq = 1.0e6f;
+    ts.leftArc = 60.0f;
+    ts.rightArc = -60.0f;
+    ts.bottomArc = 30.0f;
+    ts.topArc = -30.0f;
+    const float z = gun.obj->get("origin").asVector()[2];
+    const Value baseAngles = gun.obj->get("angles");
+    float wantLeft = 60.0f, wantRight = -60.0f; // the frames of a staging reset the arcs and the mode
+    bool wantAuto = true;
+    auto stage = [&](float yawOffset, float dist, bool visible, int64_t ageMs) {
+        const Vec3 p = ahead(gun, yawOffset, dist, z);
+        threat->obj->set("origin", Value(p));
+        threat->obj->set("health", Value(int32_t(100000)));
+        threat->obj->set("ignoreme", Value(int32_t(1)));
+        gunner.obj->set("ignoreme", Value(int32_t(1)));
+        for (int f = 0; f < 12; ++f) { threat->obj->set("origin", Value(p)); w.frame(); } // the eye follows the pose, which a frame updates
+        threat->obj->set("origin", Value(p));
+        gun.obj->set("angles", baseAngles); // the frames turn the gun
+        ts.yaw = ts.pitch = 0.0f;
+        ts.leftArc = wantLeft;
+        ts.rightArc = wantRight;
+        if (wantAuto) ts.flags |= 2u; else ts.flags &= ~2u;
+        ts.inUse = false;
+        ts.owner.reset();
+        gunner.usingTurret.reset();
+        gunner.obj->set("enemy", Value(threat->obj));
+        SentientInfo& i = gunner.sentientInfo[threat->obj.get()];
+        i.visible = visible;
+        i.lastKnownMs = w.timeMs() - ageMs;
+        i.lastKnownPos = p;
+    };
+    // No enemy: usable. In use by somebody else: not.
+    gunner.obj->set("enemy", Value());
+    CHECK(w.turretUsableBy(gunner, gun));
+    ts.inUse = true;
+    ts.owner = threat->obj;
+    CHECK(!w.turretUsableBy(gunner, gun));
+    ts.inUse = false;
+    ts.owner.reset();
+    // A fresh, visible enemy the gun can aim at: usable.
+    stage(0.0f, 150.0f, true, 100);
+    CHECK(w.turretUsableBy(gunner, gun));
+    // Narrow arcs: the gun cannot aim at the visible enemy straight ahead and the line is clear: not usable.
+    wantRight = 20.0f;
+    wantLeft = 30.0f;
+    stage(0.0f, 150.0f, true, 100);
+    CHECK(!w.turretUsableBy(gunner, gun));
+    // The same enemy not visible, in the front half space: usable.
+    stage(0.0f, 150.0f, false, 100);
+    CHECK(w.turretUsableBy(gunner, gun));
+    // A record past the suppression time, or an enemy out of range: usable.
+    stage(0.0f, 150.0f, true, 3500);
+    CHECK(w.turretUsableBy(gunner, gun));
+    stage(0.0f, 150.0f, true, 100);
+    ts.maxRangeSq = 100.0f;
+    CHECK(w.turretUsableBy(gunner, gun));
+    ts.maxRangeSq = 1.0e6f;
+    CHECK(!w.turretUsableBy(gunner, gun));
+    // The enemy moved 64 or more units since the record: usable.
+    gunner.sentientInfo[threat->obj.get()].lastKnownPos = ahead(gun, 0.0f, 250.0f, z);
+    CHECK(w.turretUsableBy(gunner, gun));
+    // A manual turret asks the enemy rules only for an enemy within 256 units of the actor.
+    wantAuto = false;
+    stage(0.0f, 150.0f, true, 100);
+    const Vec3 actorPos = gunner.obj->get("origin").asVector();
+    const Vec3 enemyPos = threat->obj->get("origin").asVector();
+    const float dx = enemyPos[0] - actorPos[0], dy = enemyPos[1] - actorPos[1], dz = enemyPos[2] - actorPos[2];
+    const bool near = dx * dx + dy * dy + dz * dz < 65536.0f;
+    std::cout << "manual: enemy near the actor " << near << "\n";
+    CHECK(w.turretUsableBy(gunner, gun) == !near);
+    // Farther than 256 units from the actor: the manual turret is usable whatever the enemy does.
+    stage(0.0f, 400.0f, true, 100);
+    CHECK(w.turretUsableBy(gunner, gun));
+    // Automatic again, the enemy outside the arcs and in view: not usable; the same enemy where the map blocks the line from
+    // the barrel (far behind the gun): usable.
+    wantAuto = true;
+    ts.maxRangeSq = 1.0e9f;
+    stage(180.0f, 120.0f, true, 100);
+    CHECK(!w.turretUsableBy(gunner, gun));
+    stage(180.0f, 1500.0f, true, 100);
+    CHECK(w.turretUsableBy(gunner, gun));
+}
+
 } // namespace
 
 int main() {
@@ -194,6 +302,7 @@ int main() {
     vfs.mountDirectory(main);
     test(vfs, false);
     test(vfs, true);
+    testUse(vfs);
     if (failures) return 1;
     std::cout << "gunner target tests passed\n";
     return 0;
