@@ -280,29 +280,43 @@ void soak(const char* mainDir, int seconds) {
         return false;
     };
     // The playing bot nearest to `h` with rounds in its clip (a bot that has fired all its ammunition fires no more) goes
-    // to a spot 200 units from it with a clear line (the movement restarts there), facing it.
-    int botsBrought = 0;
-    auto bringBot = [&w](game::Entity& h) {
+    // to a spot 200 units from it with a clear line (the movement restarts there), facing it. A bot needs seconds to notice a
+    // player who stands still, so a bot brought stays (it is not taken away again while it is within 350 units) and, when it
+    // has left or died, the next one is another bot than the last three: the nearest one is often busy with a fight of its
+    // own, which it keeps (a bot keeps its enemy unless another is much closer).
+    int botsBrought = 0, broughtBot = -1;
+    std::vector<int> recentlyBrought;
+    auto bringBot = [&w, &recentlyBrought, &broughtBot](game::Entity& h) {
         const auto t = h.obj->get("origin").asVector();
         game::Entity* best = nullptr;
         float bestD = 1e9f;
+        int bestC = -1;
+        if (game::Entity* b = broughtBot >= 0 ? w.mpClientEntity(broughtBot) : nullptr; b && b->obj->get("sessionstate").toString() == "playing") {
+            const auto o = b->obj->get("origin").asVector();
+            if (std::hypot(o[0] - t[0], o[1] - t[1]) < 350.0f) return false;
+        }
         for (int c = 0; c < 63; ++c)
             if (game::Entity* b = w.mpClientEntity(c); b && b->obj->get("sessionstate").toString() == "playing" && w.mpBot(c) &&
-                                                       w.mpBot(c)->clip >= 3) {
+                                                       w.mpBot(c)->clip >= 3 &&
+                                                       std::find(recentlyBrought.begin(), recentlyBrought.end(), c) == recentlyBrought.end()) {
                 const auto o = b->obj->get("origin").asVector();
-                if (const float d = std::hypot(o[0] - t[0], o[1] - t[1]); d < bestD) best = b, bestD = d;
+                if (const float d = std::hypot(o[0] - t[0], o[1] - t[1]); d < bestD) best = b, bestD = d, bestC = c;
             }
-        if (!best) return;
+        if (!best) return false;
         for (int k = 0; k < 16; ++k) {
             const float a = float(k) * 3.14159265f / 8.0f;
             const script::Vec3 c{t[0] + std::cos(a) * 200.0f, t[1] + std::sin(a) * 200.0f, t[2]};
             const auto tr = w.collision().trace({t[0], t[1], t[2] + 40}, {c[0], c[1], c[2] + 40}, {-16, -16, -16}, {16, 16, 16},
                                                 game::Contents::PlayerClipMask, h.number);
             if (tr.fraction < 1 || tr.startSolid) continue;
+            recentlyBrought.push_back(bestC);
+            if (recentlyBrought.size() > 3) recentlyBrought.erase(recentlyBrought.begin());
+            broughtBot = bestC;
             best->obj->set("origin", script::Value(c));
             best->obj->set("angles", script::Value(script::Vec3{0.0f, std::atan2(t[1] - c[1], t[0] - c[0]) * 180.0f / 3.14159265f, 0.0f}));
-            return;
+            return true;
         }
+        return false;
     };
     const int64_t snaps0 = server.client(slot).snapshotsSent, bytes0 = server.client(slot).snapshotBytes;
     const int64_t simStart = now;
@@ -330,13 +344,13 @@ void soak(const char* mainDir, int seconds) {
         }
         if (sec == seconds / 2) client.addReliableCommand("score");
         // Client 63 stands at its spawn and never fires: whether a bot's path passes it depends on every hit of the
-        // soak (the bots' poses, their aim and so their fights), so in some runs none comes by. From a third of the soak
-        // on, while no bot has killed it, the nearest bot with rounds in its clip is brought every two seconds to a clear
+        // soak (the bots' poses, their aim and so their fights), so in some runs none comes by. From a sixth of the soak
+        // on, while no bot has killed it, a bot with rounds in its clip is brought every two seconds (see bringBot) to a clear
         // spot 200 units away, facing it; the bot's own sight, aim and bullets (through client 63's posed hit boxes) do
         // the rest.
-        if (sec >= seconds / 3 && sec % 2 == 0 && !botKilled63())
+        if (sec >= seconds / 6 && sec % 2 == 0 && !botKilled63())
             if (game::Entity* h = w.mpClientEntity(63); h && h->obj->get("sessionstate").toString() == "playing")
-                bringBot(*h), ++botsBrought;
+                if (bringBot(*h)) ++botsBrought;
     }
     const double cpu = cpuSeconds() - cpu0;
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();

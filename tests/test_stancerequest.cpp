@@ -193,6 +193,99 @@ int main() {
         CHECK(riseUnder(Contents::PlayerClip, 7, 0, ev) && ev == 0);            // the pass entity
         CHECK(riseUnder(Contents::Solid, 1001, 1, ev) && ev == 0);              // a linked player is not traced at all
     }
+    {
+        // A stance change waits for the running view-height transition (0x50a384; docs/spec/pmove.md "Stance requests"): stand to prone
+        // is the crouch stage (200 ms) and then the prone stage (400 ms), and the stage a request does not reach yet is not started.
+        const auto bytes = vfs.read("maps/beltot.d3dbsp");
+        CHECK(bytes.has_value());
+        if (!bytes) return 1;
+        const iw2::assets::D3dBsp bsp(*bytes);
+        CollisionWorld cw(bsp);
+        const Vec at{60000.0f, 60000.0f, 0.0f};
+        EntityClip floor;
+        floor.id = 1000;
+        floor.origin = at;
+        floor.mins = {-400, -400, -64};
+        floor.maxs = {400, 400, 0};
+        floor.contents = Contents::Solid;
+        cw.setEntityClips({floor});
+        auto grounded = [&](Stance s, int target) {
+            PlayerState ps;
+            ps.origin = at;
+            ps.onGround = true;
+            ps.stance = s;
+            ps.viewHeightTarget = target;
+            ps.viewHeight = float(target);
+            ps.timeMs = 100000;
+            return ps;
+        };
+        MoveParams mp;
+        mp.passEntity = 7;
+        // Stand to prone in 20 ms steps: crouched on the first step, prone when that transition has run its 200 ms.
+        {
+            PlayerState ps = grounded(Stance::Stand, 60);
+            int crouchAt = -1, proneAt = -1, targetWhileWaiting = 0;
+            for (int i = 0; i < 60; ++i) {
+                playerMove(cw, ps, ask(Pr), 0.02f, mp);
+                if (ps.stance == Cr && crouchAt < 0) crouchAt = i;
+                if (ps.stance == Pr && proneAt < 0) proneAt = i;
+                if (crouchAt >= 0 && proneAt < 0 && i > crouchAt) targetWhileWaiting += ps.viewHeightTarget == 40 && ps.stance == Cr;
+            }
+            CHECK(crouchAt == 0);
+            CHECK(proneAt >= 10 && proneAt <= 11); // 200 ms after the crouch stage began (the step that ends it still waits)
+            CHECK(targetWhileWaiting == proneAt - crouchAt - 1);
+            CHECK(ps.stance == Pr && ps.viewHeightTarget == 11);
+            // The prone stage's own 400 ms: the view height is still above prone after 300 ms, at prone after 400.
+            PlayerState pr = grounded(Stance::Crouch, 40);
+            playerMove(cw, pr, ask(Pr), 0.02f, mp);
+            CHECK(pr.stance == Pr);
+            for (int i = 0; i < 14; ++i) playerMove(cw, pr, ask(Pr), 0.02f, mp);
+            CHECK(pr.viewHeight > 11.5f);
+            for (int i = 0; i < 8; ++i) playerMove(cw, pr, ask(Pr), 0.02f, mp);
+            CHECK(pr.viewHeight == 11.0f);
+        }
+        // A reversed request in the middle of a transition is not acted on before it ended: crouching from standing, the stand
+        // request that follows 60 ms later leaves the player crouched (target 40) until the 200 ms are over.
+        {
+            PlayerState ps = grounded(Stance::Stand, 60);
+            for (int i = 0; i < 3; ++i) playerMove(cw, ps, ask(Cr), 0.02f, mp);
+            CHECK(ps.stance == Cr && ps.viewHeightTarget == 40);
+            int back = -1;
+            for (int i = 0; i < 20; ++i) {
+                playerMove(cw, ps, ask(St), 0.02f, mp);
+                if (ps.stance == St && back < 0) back = i;
+                if (back < 0) CHECK(ps.viewHeightTarget == 40);
+            }
+            CHECK(back >= 6 && back <= 8);
+        }
+        // A rise under a roof is asked again on every step of the wait, so its event is raised on each of them.
+        {
+            PlayerState ps = grounded(Stance::Crouch, 40);
+            EntityClip roof;
+            roof.id = 1001;
+            roof.origin = at;
+            roof.mins = {-400, -400, 55};
+            roof.maxs = {400, 400, 120};
+            roof.contents = Contents::Solid;
+            cw.setEntityClips({floor, roof});
+            const int seq = ps.eventSeq;
+            for (int i = 0; i < 3; ++i) playerMove(cw, ps, ask(St), 0.02f, mp);
+            CHECK(ps.stance == Cr && ps.eventSeq - seq == 3);
+            cw.setEntityClips({floor});
+        }
+        // A script-linked player takes the same wait (the shared 0x50a37e): crouching then standing again is not instant.
+        {
+            PlayerState ps = grounded(Stance::Stand, 60);
+            ps.pmType = 1;
+            ps.onGround = false;
+            playerMove(cw, ps, ask(Cr), 0.02f, mp);
+            CHECK(ps.stance == Cr);
+            playerMove(cw, ps, ask(St), 0.02f, mp);
+            CHECK(ps.stance == Cr && ps.viewHeightTarget == 40);
+            for (int i = 0; i < 12; ++i) playerMove(cw, ps, ask(St), 0.02f, mp);
+            CHECK(ps.stance == St);
+        }
+    }
     // beltot: the player climbs on the truck (the mount thread of the map script links it with playerlinktodelta to tag_player and
     // forbids prone), then the truck drives its path.
     const auto dir = std::filesystem::temp_directory_path() / ("iw2_test_stancerequest_" + std::to_string(::getpid()));

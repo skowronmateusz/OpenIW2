@@ -164,6 +164,8 @@ int main() {
         in.yaw = yaw;
         in.stance = Stance::Crouch;
         playerMove(floorCw, ps, in, 0.05f, mp);
+        // The next stage waits for the view-height transition of the first one (0x50a384, docs/spec/pmove.md "Stance requests"): 200 ms.
+        for (int i = 0; i < 8 && ps.transitionStartMs >= 0; ++i) playerMove(floorCw, ps, in, 0.05f, mp);
         in.stance = Stance::Prone;
         const int seq = ps.eventSeq;
         playerMove(floorCw, ps, in, 0.05f, mp);

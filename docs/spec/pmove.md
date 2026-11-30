@@ -69,8 +69,8 @@ stance changes"), so the request normally changes at once.
 
 Walking rules:
 - On a ladder (pm_flags 0x20) a crouch or prone request is cleared, with event 0x8c parm 0 (0x509e78).
-- Forbidden stances (0x509ebb..0x509f97), only when one of the three flags is set. All three set reports an error
-  (0x509ed0, text at 0x58c3e0: every stance is disallowed) and goes on.
+- Forbidden stances (0x509ebb..0x509f97), only when one of the three flags is set. All three set raises a drop error
+  (0x509ed0, text at 0x58c3e0: every stance is disallowed; the caller 0x42c7f0 unwinds the frame).
   - prone requested, prone forbidden: stand when the player stands and standing is allowed; else crouch when crouching is
     allowed; else stand.
   - crouch requested, crouch forbidden: prone when the player stands and prone is allowed; else stand when standing is
@@ -87,8 +87,8 @@ Walking rules:
   From crouch the standing box is tested: free, standing; blocked, event 0x8d parm 1 unless 0x2000.
 
 Linked rules (0x50a2c8..0x50a375), for a player linked by script (pm_type 1): no trace and no prone.
-- Only the stand and crouch flags count (pm_flags & 0xc00000); both set reports an error (0x50a2e4, text at 0x58c408:
-  standing and crouching are both disallowed for a linked player) and goes on.
+- Only the stand and crouch flags count (pm_flags & 0xc00000); both set raises a drop error (0x50a2e4, text at 0x58c408:
+  standing and crouching are both disallowed for a linked player).
 - A prone request is always replaced: stand (0x8c) when the player stands and standing is allowed; else crouch (0x8d) when
   crouching is allowed; else stand. A crouch request with crouching forbidden becomes stand (0x8c); a stand request with
   standing forbidden becomes crouch (0x8d). The buttons are rewritten and the event added as above.
@@ -106,9 +106,19 @@ over two stages (stand ↔ prone) runs two transitions and repeats its test for 
 Port (`updateStance`, src/game/pmove.cpp): the request is `PlayerInput::stance`, the forbidden stances
 `PlayerInput::stanceDisallow` (the three pm_flags bits), the replacement `stanceRequestAllowed`. Vehicle and turret (cases 2
 and 3) are handled by the callers, which do not run the player move there; eFlags 0x80000 is not set by any modelled path.
-The two errors are not raised (no shipped script forbids every stance). The stages are kept (stand ↔ prone passes through
-crouch, each stage with its test), but TODO(spec): a stage does not wait for the running view-height transition, the next
-one starts on the following step.
+The two errors are not raised (no shipped script forbids every stance); they are drop errors (the report call 0x42c7f0 is given
+kind 1 and unwinds the frame), not reports that go on, so a script that forbids every stance ends the game in the original.
+The stages are kept (stand <-> prone passes through crouch, each stage with its test) and a stage waits for the running view-height
+transition: `updateStance` returns before it writes the target while `transitionStartMs` is set, so the next stage starts on the
+first step after the transition ended (the end is reached by the step's view-height update, which runs after the stance step, as
+in the original where 0x509840 follows the test at 0x50a384). Stand to prone therefore takes the 200 ms to crouch plus 400 ms to
+prone; the stance a script or the cgame reads stays the one of the target all that time. Consequences kept from the original: a
+request reversed in the middle of a transition is not acted on before it ended (the view height never reverses mid-stage through a
+stance request), and the walking rules run on every step, so a blocked rise adds its event on every step of the wait.
+Unmodelled: when the target goes from crouch to prone (0x50a3b2) the original calls 0x5412e0, which sets pm_flags 0x80000 with a
+1800 ms timer (0x708) when no timer is running; the flag is the one the landing slowdown friction reads (1 in SP).
+TODO(spec): whether the MP executable does the same on the way to prone, which would make the slowdown scale of
+`jump_slowdownEnable` apply after going prone.
 
 ## Movement
 

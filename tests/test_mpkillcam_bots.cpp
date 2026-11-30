@@ -55,11 +55,12 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
     int64_t killMs = -1, lastFrameMs = -1;
     int killer = -1, deaths = 0, killFrames = 0, lastMod = -1, killMod = -1;
     bool turretKill = false;
+    std::string lastWeapon;
     iw2::script::Vec3 victimEye{};
     for (int i = 0; i < 20 * seconds; ++i) {
         run(w, 1);
         for (const auto& ob : w.takeMpObituaries())
-            if (ob.victim == me) lastMod = ob.mod;
+            if (ob.victim == me) lastMod = ob.mod, lastWeapon = ob.weapon;
         const std::string s = field(p, "sessionstate");
         if (prev == "playing" && s == "dead") {
             killMs = w.timeMs() - 50;
@@ -110,7 +111,9 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
                 std::cout << "combat: kill frame eye " << v.eye[0] << " " << v.eye[1] << " " << v.eye[2] << " angles "
                           << v.angles[0] << " " << v.angles[1] << " yaw off by " << d << " deg\n";
                 (void)yaw;
-                CHECK(std::fabs(d) < 20.0f);
+                // Only a shot kill: a grenade is thrown on the way (a bot swings towards the throw while it flies, so the view at
+                // the moment of the victim's death can be far from the victim's direction).
+                if (lastWeapon.find("grenade") == std::string::npos) CHECK(std::fabs(d) < 20.0f);
                 // The victim is in the archived frame, drawn (playing, not hidden), with a model and an animation.
                 const auto* ar = w.mpArchive();
                 const iw2::game::ArchivedEntity* ve = nullptr;

@@ -681,8 +681,8 @@ void updateStance(const CollisionWorld& w, PlayerState& ps, const PlayerInput& i
         addPlayerEvent(ps, 0x8c, 0);
     }
     // Stances a script forbids: the request is replaced and the client told the replacement, on every step that still asks.
-    // TODO(spec): [not raised: no shipped script forbids every stance] the errors the exe reports when all three stances are
-    // forbidden (0x509ed0) or, for a linked player, both stand and crouch (0x50a2e4).
+    // TODO(spec): [not raised: no shipped script forbids every stance] the drop errors (0x42c7f0, kind 1: they unwind the frame) the
+    // exe raises when all three stances are forbidden (0x509ed0) or, for a linked player, both stand and crouch (0x50a2e4).
     if (const StanceRequest allowed = stanceRequestAllowed(ps.stance, request, in.stanceDisallow, linked); allowed.event) {
         request = allowed.stance;
         addPlayerEvent(ps, allowed.event, 0);
@@ -730,9 +730,10 @@ void updateStance(const CollisionWorld& w, PlayerState& ps, const PlayerInput& i
             return;
         }
     }
-    // TODO(spec): the exe keeps the view height target while its transition runs (0x50a384: ps+0xd8 set) and writes the stance
-    // bits back from the target, so a change waits for the running transition (stand to prone takes 200 + 400 ms). Here the next
-    // stage starts at once. Changing it moves the timing of every stance change, MP included; left for a task of its own.
+    // The stance bits only reach the view height target while no transition runs (0x50a384: ps+0xd8 is zero); otherwise they are
+    // written back from the unchanged target (0x50a3ec). So a change waits for the running transition, and the rules above were
+    // asked again on this step (docs/spec/pmove.md "Stance requests"): stand to prone takes 200 + 400 ms.
+    if (ps.transitionStartMs >= 0) return;
     if (want == Stance::Prone) ps.proneYaw = angleNorm360(in.yaw);
     const int target = want == Stance::Prone ? 11 : want == Stance::Crouch ? 40 : 60;
     ps.transitionDown = target < ps.viewHeightTarget;
