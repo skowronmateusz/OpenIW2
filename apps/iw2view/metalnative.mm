@@ -64,7 +64,17 @@ void watchCommandBuffer(SDL_GPUCommandBuffer* cmd, bool frame) {
         }
         NSError* err = b.error;
         const int code = err ? int(err.code) : 0;
-        const std::string text = err && err.localizedDescription.UTF8String ? err.localizedDescription.UTF8String : "unknown error";
+        std::string text = err && err.localizedDescription.UTF8String ? err.localizedDescription.UTF8String : "unknown error";
+        // The error's user info: the driver's reason may sit in the failure reason only; an encoder reported as faulted (only with
+        // MTLCommandBufferErrorOptionEncoderExecutionStatus, which SDL's buffers do not set) marks the buffer's own work.
+        if (err) {
+            NSString* why = err.userInfo[NSLocalizedFailureReasonErrorKey];
+            if ([why isKindOfClass:[NSString class]] && why.UTF8String && text.find(why.UTF8String) == std::string::npos) text += std::string(" ") + why.UTF8String;
+            NSArray* encs = err.userInfo[MTLCommandBufferEncoderInfoErrorKey];
+            if ([encs isKindOfClass:[NSArray class]])
+                for (id<MTLCommandBufferEncoderInfo> ei in encs)
+                    if (ei.errorState == MTLCommandEncoderErrorStateFaulted) text += std::string(" [encoder faulted: ") + (ei.label.UTF8String ? ei.label.UTF8String : "") + "]";
+        }
         char after[64] = "";
         if (gpuMs > 0.0) std::snprintf(after, sizeof after, " [after %.0f ms on the GPU]", gpuMs);
         noteGpuError(code, text + after);
@@ -87,7 +97,10 @@ void noteGpuError(int code, const std::string& text) {
     ++s.e.count;
     if (kind == game::GpuErrorKind::Stuck) ++s.e.stuck;
     if (kind == game::GpuErrorKind::Ignored) ++s.e.ignored;
-    if (kind != game::GpuErrorKind::Ignored || s.e.last.empty()) s.e.lastCode = code, s.e.last = text; // the cause, not the flood after it
+    const game::GpuErrorBlame blame = game::gpuErrorBlame(code, text);
+    if (blame == game::GpuErrorBlame::Own) ++s.e.own;
+    if (blame == game::GpuErrorBlame::External) ++s.e.external;
+    if (kind != game::GpuErrorKind::Ignored || s.e.last.empty()) s.e.lastCode = code, s.e.last = text, s.e.lastBlame = blame; // the cause, not the flood after it
 }
 
 GpuErrors gpuErrors() {

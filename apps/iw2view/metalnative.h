@@ -3,6 +3,8 @@
 // reports them unavailable, so the enhanced renderer keeps its own paths.
 #pragma once
 
+#include "game/renderenhanced.h"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -34,7 +36,10 @@ struct GpuErrors {
     uint64_t count = 0;   // command buffers that ended with an error
     uint64_t stuck = 0;   // of them: work that did not end (game::GpuErrorKind::Stuck: a hang, a timeout)
     uint64_t ignored = 0; // of them: dropped unrun because of the errors before (game::GpuErrorKind::Ignored)
+    uint64_t own = 0;      // of them: caused by our own work (game::GpuErrorBlame::Own: the only ones the GPU guard counts as a strike)
+    uint64_t external = 0; // of them: a victim of another buffer's or process's error (game::GpuErrorBlame::External)
     int lastCode = 0;     // the MTLCommandBufferError code of the last error that was not such a drop
+    game::GpuErrorBlame lastBlame = game::GpuErrorBlame::Unknown; // its classification
     std::string last;     // its text
     double maxGpuMs = 0.0; // the longest GPU time of one watched command buffer
     uint64_t slow = 0;     // watched command buffers whose GPU time was above game::kGpuSlowMs

@@ -35,7 +35,9 @@ described in the code that reads them.
 | `IW2_OFFSCREEN=WxH` | iw2view (live play) | Draws every frame into an offscreen image of that size instead of the window and waits for each frame, so a soak runs the same whether the display is on, asleep or locked (the system hands a hidden window no images). The window stays empty. |
 | `IW2_POS_TRACE=1` | iw2view (live play) | Every 500 ms one `postrace` line: the player's origin, view yaw and pitch, on a ladder, on the ground. |
 | `IW2_GPU_FAKE_ERROR=a[,b]` | iw2view | Counts a command buffer as hung at the a-th (and b-th) drawn frame: the test of the error report and the GPU guard without a real GPU error. |
+| `IW2_GPU_FAKE_VICTIM=1` | iw2view | With `IW2_GPU_FAKE_ERROR`: the counted error is a victim of another process's GPU restart (not ours): the GPU guard cools down and never strikes. |
 | `IW2_GPU_GUARD_MS=N` | iw2view | The GPU guard's hold in ms (default 30000). |
+| `IW2_BENCH_EDR=<headroom>` | iw2view `--shot` with `IW2_BENCH`, `r_enhanced 1` | The bench frames take the EDR output path: an RGBA16F target, tone white for that HDR headroom (e.g. 2), and the final present pass (docs/render-enhanced.md "EDR output"). A `--shot` frame is SDR otherwise, so without it the bench never measures that pass. |
 | `IW2_BENCH_STEP=dx,dy,dz` | iw2view `--shot` with `IW2_BENCH` | Moves the camera (and the player's shadow body under it) by (dx, dy, dz) units before every bench frame, e.g. with `IW2_SHOT_BODY_MOVE` to see a moving shadow through the temporal filter (docs/render-enhanced.md "Moving shadows in the temporal filter"). |
 | `IW2_BENCH_TURN=deg` | iw2view `--shot` with `IW2_BENCH` | Turns the camera by deg degrees of yaw before every bench frame (and so the shot after them), e.g. to see temporal anti-aliasing under camera motion. |
 | `IW2_ENH_CASCADE_REDRAW=1` | iw2view, `r_enhanced 1` | Re-renders the world sun cascades every frame (the cost of a cascade move, for benchmarks). |

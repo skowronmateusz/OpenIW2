@@ -1066,35 +1066,43 @@ inline bool metalFxHold(bool clPaused, bool multiplayer) { return clPaused && !m
 //   Other:   anything else (a buffer discarded while the GPU recovered from another one's error, out of memory, ...).
 // The GPU guard (docs/render-enhanced.md "GPU errors"). After a command buffer the GPU did not run to the end, the native Metal
 // work (ray tracing, MetalFX) is held for holdMs: the frame then needs only SDL's own passes, and the scaler is not handed work
-// the GPU may drop. Errors that arrive during a hold (the buffers queued behind the failed one) extend it and are no new
-// strike. The second strike holds for the rest of the run. Slow frames are only reported, never a strike.
+// the GPU may drop. Every such error starts (or extends) that cooldown. A strike is only an error of our own work
+// (GpuErrorBlame::Own: the driver names this process's buffer as the cause); errors from outside (another process's hang, a GPU
+// restart: the buffer was a victim) and the buffers dropped behind a failure are only the cooldown, never a strike. Errors that
+// arrive during a hold (the buffers queued behind the failed one) extend it and are no new strike. A second strike holds for the
+// rest of the run. Slow frames are only reported, never a strike.
 constexpr uint64_t kGpuGuardHoldMs = 30000;
 constexpr int kGpuGuardMaxStrikes = 2;
 struct GpuGuard {
     uint64_t seenErrors = 0;
+    uint64_t seenOwn = 0;
     uint64_t holdUntilMs = 0;
     int strikes = 0;
     bool forGood = false;
-    bool held = false; // a hold is on (and its end not reported yet)
+    bool held = false;      // a hold is on (and its end not reported yet)
+    bool struckHere = false; // the hold on now already counted one strike
     bool holding(uint64_t nowMs) const { return forGood || (held && nowMs < holdUntilMs); }
 };
-enum class GpuGuardEvent { None = 0, Held = 1, HeldForGood = 2, Released = 3 };
-// errors: the count of failed command buffers so far. Returns what changed with this call.
-inline GpuGuardEvent gpuGuardUpdate(GpuGuard& g, uint64_t errors, uint64_t nowMs, uint64_t holdMs = kGpuGuardHoldMs) {
-    if (g.forGood) return g.seenErrors = errors, GpuGuardEvent::None;
-    if (errors > g.seenErrors) {
-        g.seenErrors = errors;
-        if (g.holding(nowMs)) {
-            g.holdUntilMs = nowMs + holdMs; // the buffers queued behind the failed one: the same strike
-        } else {
-            ++g.strikes;
-            g.held = true;
-            g.holdUntilMs = nowMs + holdMs;
-            if (g.strikes >= kGpuGuardMaxStrikes) { g.forGood = true; return GpuGuardEvent::HeldForGood; }
-            return GpuGuardEvent::Held;
+enum class GpuGuardEvent { None = 0, Held = 1, HeldForGood = 2, Released = 3, HeldNoStrike = 4 };
+// errors: the count of failed command buffers so far; own: of them, those our own work caused. Returns what changed with this call.
+// HeldNoStrike: a cooldown that no strike belongs to (the errors came from outside).
+inline GpuGuardEvent gpuGuardUpdate(GpuGuard& g, uint64_t errors, uint64_t own, uint64_t nowMs, uint64_t holdMs = kGpuGuardHoldMs) {
+    if (g.forGood) return g.seenErrors = errors, g.seenOwn = own, GpuGuardEvent::None;
+    const bool newOwn = own > g.seenOwn, newAny = errors > g.seenErrors;
+    g.seenErrors = errors, g.seenOwn = own;
+    if (newOwn || newAny) {
+        const bool wasHolding = g.holding(nowMs);
+        if (!wasHolding) g.struckHere = false;
+        g.held = true;
+        g.holdUntilMs = nowMs + holdMs; // the buffers queued behind the failed one extend the same hold
+        if (newOwn && !g.struckHere) {
+            g.struckHere = true;
+            if (++g.strikes >= kGpuGuardMaxStrikes) { g.forGood = true; return GpuGuardEvent::HeldForGood; }
+            return wasHolding ? GpuGuardEvent::None : GpuGuardEvent::Held;
         }
+        return wasHolding ? GpuGuardEvent::None : GpuGuardEvent::HeldNoStrike;
     }
-    if (g.held && nowMs >= g.holdUntilMs) { g.held = false; return GpuGuardEvent::Released; }
+    if (g.held && nowMs >= g.holdUntilMs) { g.held = false, g.struckHere = false; return GpuGuardEvent::Released; }
     return GpuGuardEvent::None;
 }
 
@@ -1139,6 +1147,30 @@ inline GpuErrorKind gpuErrorKind(int code, const std::string& text) {
     if (has("ErrorHang") || has("ErrorTimeout") || has("ErrorImpactingInteractivity")) return GpuErrorKind::Stuck;
     if (has("kIOGPUCommandBufferCallbackError")) return GpuErrorKind::Other;
     return code == 2 ? GpuErrorKind::Stuck : code == 4 ? GpuErrorKind::Ignored : GpuErrorKind::Other;
+}
+// Whose fault an error is, for the GPU guard (docs/render-enhanced.md "GPU errors"). The driver's text names it ("Caused GPU Hang
+// Error" for the buffer that hung; "victim of GPU error/recovery" for one thrown away while the GPU recovered, whoever's hang it
+// was); an encoder reported as faulted (MTLCommandBufferEncoderInfo, when the buffer's error options ask for it) is ours too.
+// Without the driver's words Metal's code decides: 2 timeout, 3 page fault, 9 invalid resource, 12 stack overflow are the work's
+// own; the rest (internal, out of memory, not permitted, ...) is not known to be ours.
+//   Own:      this process's work caused it: a strike;
+//   External: a victim of another buffer's or process's error: the cooldown only;
+//   Dropped:  dropped unrun after earlier errors: the cooldown only;
+//   Unknown:  no sign whose it is: the cooldown only.
+enum class GpuErrorBlame { Unknown = 0, Own = 1, External = 2, Dropped = 3 };
+inline GpuErrorBlame gpuErrorBlame(int code, const std::string& text) {
+    auto has = [&](const char* k) { return text.find(k) != std::string::npos; };
+    if (has("InnocentVictim") || has("victim of")) return GpuErrorBlame::External;
+    if (has("ErrorSubmissionsIgnored") || has("Ignored (for")) return GpuErrorBlame::Dropped;
+    if (has("Caused GPU") || has("[encoder faulted") || has("ErrorHang") || has("ErrorTimeout") || has("ErrorImpactingInteractivity") ||
+        has("ErrorPageFault") || has("ErrorInvalidResource") || has("ErrorStackOverflow"))
+        return GpuErrorBlame::Own;
+    if (has("kIOGPUCommandBufferCallbackError")) return GpuErrorBlame::Unknown;
+    if (code == 4) return GpuErrorBlame::Dropped;
+    return code == 2 || code == 3 || code == 9 || code == 12 ? GpuErrorBlame::Own : GpuErrorBlame::Unknown;
+}
+inline const char* gpuErrorBlameName(GpuErrorBlame b) {
+    return b == GpuErrorBlame::Own ? "own" : b == GpuErrorBlame::External ? "external (victim)" : b == GpuErrorBlame::Dropped ? "dropped" : "unknown";
 }
 
 // ---- shadow-only player body (r_enhPlayerShadow, docs/render-enhanced.md "Player shadow") ---------------------------------------

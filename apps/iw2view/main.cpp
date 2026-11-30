@@ -3179,8 +3179,12 @@ struct Renderer {
         if (static const char* fake = std::getenv("IW2_GPU_FAKE_ERROR"); fake) {
             unsigned a = 0, b = 0;
             std::sscanf(fake, "%u,%u", &a, &b);
-            if (gpuReportCalls == a || gpuReportCalls == b)
-                metal::noteGpuError(2, "IW2_GPU_FAKE_ERROR: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)");
+            if (gpuReportCalls == a || gpuReportCalls == b) {
+                if (std::getenv("IW2_GPU_FAKE_VICTIM")) // an error that is not ours: a victim of another process's GPU restart
+                    metal::noteGpuError(2, "IW2_GPU_FAKE_ERROR: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)");
+                else
+                    metal::noteGpuError(2, "IW2_GPU_FAKE_ERROR: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)");
+            }
         }
         const metal::GpuErrors e = metal::gpuErrors();
         if (e.slow != gpuSlowLogged) {
@@ -3189,9 +3193,14 @@ struct Renderer {
         }
         static const uint64_t holdMs = std::getenv("IW2_GPU_GUARD_MS") ? uint64_t(std::max(1, std::atoi(std::getenv("IW2_GPU_GUARD_MS")))) : game::kGpuGuardHoldMs;
         const bool heldBefore = gpuHold;
-        switch (game::gpuGuardUpdate(gpuGuard, e.count, SDL_GetTicks(), holdMs)) {
+        switch (game::gpuGuardUpdate(gpuGuard, e.count, e.own, SDL_GetTicks(), holdMs)) {
         case game::GpuGuardEvent::Held:
-            std::cout << "GPU guard: ray tracing and MetalFX held for " << double(holdMs) / 1000.0 << " s (a GPU error)\n";
+            std::cout << "GPU guard: ray tracing and MetalFX held for " << double(holdMs) / 1000.0 << " s (a GPU error of our own work: strike "
+                      << gpuGuard.strikes << " of " << game::kGpuGuardMaxStrikes << ")\n";
+            break;
+        case game::GpuGuardEvent::HeldNoStrike:
+            std::cout << "GPU guard: ray tracing and MetalFX held for " << double(holdMs) / 1000.0 << " s (a GPU error that is not ours: "
+                      << game::gpuErrorBlameName(e.lastBlame) << "; no strike)\n";
             break;
         case game::GpuGuardEvent::HeldForGood:
             std::cout << "GPU guard: ray tracing and MetalFX off until the program is started again (GPU errors again)\n";
@@ -3203,11 +3212,11 @@ struct Renderer {
         if (gpuHold != heldBefore) taaHistValid = false; // the resolve changes (MetalFX <-> our TAA): no history across it
         if (e.count == gpuErrorsLogged) return;
         const uint64_t now = SDL_GetTicksNS();
-        if (gpuErrorsLogged == 0) std::cout << "GPU error: " << e.last << " (code " << e.lastCode << ")\n";
+        if (gpuErrorsLogged == 0) std::cout << "GPU error: " << e.last << " (code " << e.lastCode << ", " << game::gpuErrorBlameName(e.lastBlame) << ")\n";
         else if (now - gpuErrorLogNs < 1000000000ull) return;
         if (gpuErrorsLogged != 0 || e.count > 1)
             std::cout << "GPU errors: " << e.count << " command buffers not run to the end (" << e.stuck << " stuck, " << e.ignored
-                      << " dropped after them); last cause: " << e.last << "\n";
+                      << " dropped after them; " << e.own << " our own, " << e.external << " victims of another's error); last cause: " << e.last << "\n";
         gpuErrorsLogged = e.count, gpuErrorLogNs = now;
     }
     bool temporalHold = false;
@@ -11514,7 +11523,10 @@ int main(int argc, char** argv) {
             if (renderer.enh.enabled)
                 std::cout << "enhanced rendering: preset " << renderer.enh.preset << ", sun shadows " << renderer.enh.sunShadows << ", MetalFX "
                           << (renderer.enh.metalFx ? "on" : "off") << ", output SDR (shot)\n";
-            renderer.init(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, aaSamples());
+            // IW2_BENCH_EDR=<headroom> (docs/debug-flags.md): the bench frames take the EDR path (RGBA16F target, the final present pass)
+            const float benchEdr = renderer.enh.enabled && std::getenv("IW2_BENCH") && std::getenv("IW2_BENCH_EDR") ? std::max(1.0f, float(std::atof(std::getenv("IW2_BENCH_EDR")))) : 0.0f;
+            renderer.init(dev, benchEdr > 0.0f ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, aaSamples());
+            if (benchEdr > 0.0f) renderer.edrOut = true, renderer.edrWhite = game::toneWhite(benchEdr), std::cout << "bench: EDR output, headroom " << benchEdr << "\n";
             if (renderer.enh.enabled) std::cout << "scene samples: " << renderer.sceneSamples << "\n";
             syncWeapon();
             pweapon.update(1.0f, {});
@@ -11701,7 +11713,7 @@ int main(int argc, char** argv) {
                 if (const char* bf = std::getenv("IW2_BENCH_FOV")) cam.fovX43 = float(std::atof(bf)); // the 4:3 field of view of the bench frames
                 SDL_GPUTextureCreateInfo ti{};
                 ti.type = SDL_GPU_TEXTURETYPE_2D;
-                ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                ti.format = renderer.edrOut ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
                 ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
                 ti.width = width;
                 ti.height = height;

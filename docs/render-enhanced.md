@@ -436,6 +436,12 @@ usual (HUD included) in display encoding, then a final pass applies the `r_gamma
 linear with the sRGB transfer function extended past 1. The tone curve's white follows the window's HDR headroom every frame.
 Screenshots stay 8-bit SDR images with white 1.
 
+Cost of the EDR path (`IW2_BENCH_EDR=2`, docs/debug-flags.md; duhoc_assault beach, 3024 x 1712, GPU-bound frame time of
+`IW2_BENCH_GPU`, M4 Pro, five runs each on a loaded machine, so noisy to about 1 ms): the extra RGBA16F frame image and the
+final present pass add 0.2 ms (preset 1), 0.4 ms (preset 2) and 0.1 to 0.2 ms (preset 3) to a 9 to 12 ms frame, the
+difference of the minimum and of the median of five runs. The present pass cannot be folded into the tone or composite pass:
+the HUD is blended on top of the tone-mapped image in display encoding, and the decode to linear must come after it.
+
 ## Motion vectors without TAA
 
 With TAA off, the debug view (`r_enhMotionDebug 1`) shows the camera motion of the static scene reconstructed from `$floatz`
@@ -712,9 +718,24 @@ Around it:
   other). A frame whose GPU work took above 250 ms is logged too (`game::kGpuSlowMs`; a report only).
 - The GPU guard (`game::GpuGuard`): after a failed command buffer the native Metal work (ray tracing, MetalFX) is held for
   30 s. The frame then needs only SDL's own passes (our TAA resolves, at the window size), and the scaler is not handed work
-  the GPU may drop. The buffers that fail behind the first one extend the hold and count as the same error. A second error
-  later keeps both off until the program is started again. This is a net under the fix, not the fix: before the fix it kept
-  the program running through real hangs at the hatch, with MetalFX on (one hang, or two with the second hold, and no abort).
+  the GPU may drop. The buffers that fail behind the first one extend the hold and count as the same error. Only an error
+  of our own work is a strike: a second one later keeps both off until the program is started again. This is a net under
+  the fix, not the fix: before the fix it kept the program running through real hangs at the hatch, with MetalFX on (one
+  hang, or two with the second hold, and no abort).
+- Whose error it is (`game::gpuErrorBlame`; logged as `GPU error: <reason> (code N, own / external (victim) / dropped /
+  unknown)` and counted in the once-a-second line). Another process can reset the GPU (a GPU restart, another app's hang
+  recovery); our buffers in flight are then thrown away with an error that is not ours. The driver's text decides, from
+  the NSError's description and failure reason: `Caused GPU Hang / Timeout / Page Fault Error` and `Impacting Interactivity`
+  are our own work (a strike); `Discarded (victim of GPU error/recovery)` (`InnocentVictim`) is external; `Ignored (for causing
+  prior/excessive GPU errors)` (`SubmissionsIgnored`) is a buffer dropped behind earlier errors. Without the driver's words
+  the `MTLCommandBufferError` code decides: Timeout (2), PageFault (3), InvalidResource (9) and StackOverflow (12) are the
+  work's own; Internal, NotPermitted, OutOfMemory, Memoryless, DeviceRemoved and anything new are unknown. External, dropped
+  and unknown errors start the same 30 s cooldown and never a strike, so repeated resets from outside never disable the
+  features for the session. An encoder that the error info reports as faulted
+  (`MTLCommandBufferEncoderInfoErrorKey`, filled only when the command buffer was made with
+  `MTLCommandBufferErrorOptionEncoderExecutionStatus`, which SDL's buffers are not) would count as ours too; it is read
+  where present. TODO(spec): the driver's wording for a timeout caused by another process's heavy load is not known; such a
+  buffer is classed by the text it carries. `IW2_GPU_FAKE_VICTIM=1` with `IW2_GPU_FAKE_ERROR` makes the fake error a victim.
 - The ray tracing kernels are built once from a shared prelude plus their own source. A helper that one kernel used and only
   the other defined had left the global illumination kernel unbuilt, and the frame retried the build every frame (about 7
   frames a second at 3024 x 1708 on the ultra preset). A kernel that does not build is now reported once

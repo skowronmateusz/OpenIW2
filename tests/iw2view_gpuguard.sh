@@ -37,6 +37,14 @@ order=$(grep -n -E '^GPU guard: ' "$TMP/faulty.out" | sed -e 's/.*MetalFX //' -e
 [ "$order" = "held on off " ] || fail "the guard's steps were '$order' (expected: held, on again, off for good)"
 grep -q '^GPU error: IW2_GPU_FAKE_ERROR' "$TMP/faulty.out" || fail "the error was not reported"
 
+# errors that are not ours (a victim of another process's GPU restart): only the cooldown, however many; the guard never goes off for good
+bench victim IW2_GPU_FAKE_ERROR=20,45 IW2_GPU_FAKE_VICTIM=1 IW2_GPU_GUARD_MS=30
+order=$(grep -n -E '^GPU guard: ' "$TMP/victim.out" | sed -e 's/.*MetalFX //' -e 's/ .*//' | tr '\n' ' ')
+[ "$order" = "held on held on " ] || fail "victim: the guard's steps were '$order' (expected: cooldown, on again, cooldown, on again)"
+grep -q 'no strike' "$TMP/victim.out" || fail "victim: the cooldown was not reported as strikeless"
+grep -q 'off until' "$TMP/victim.out" && fail "victim: the guard went off for good on errors that are not ours"
+grep -q '^GPU error: .*external' "$TMP/victim.out" || fail "victim: the error was not classified as external"
+
 bench clean
 grep -q -E '^GPU (error|errors|guard)' "$TMP/clean.out" && fail "a GPU error or a hold in a run without one"
 

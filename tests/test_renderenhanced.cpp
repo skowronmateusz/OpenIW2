@@ -679,20 +679,58 @@ int main() {
         chk(gpuErrorKind(8, "out of memory") == GpuErrorKind::Other && gpuErrorKind(0, "") == GpuErrorKind::Other, __LINE__);
         chk(!gpuTimeIsSlow(16.0) && !gpuTimeIsSlow(kGpuSlowMs) && gpuTimeIsSlow(kGpuSlowMs + 1.0), __LINE__);
     }
-    // The GPU guard: an error holds the native Metal work, the errors that follow during the hold extend it and are no new
-    // strike, the hold ends, and the second strike holds for good.
+    // Whose fault an error is: the driver's words first, then Metal's code.
+    {
+        const char* pre = "Execution of the command buffer was aborted due to an error during execution. ";
+        auto blame = [&](const char* reason, int code) { return gpuErrorBlame(code, std::string(pre) + reason); };
+        chk(blame("Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)", 1) == GpuErrorBlame::Own, __LINE__);
+        chk(blame("Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTimeout)", 2) == GpuErrorBlame::Own, __LINE__);
+        chk(blame("Caused GPU Page Fault Error (0000000a:kIOGPUCommandBufferCallbackErrorPageFault)", 3) == GpuErrorBlame::Own, __LINE__);
+        chk(blame("Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)", 1) == GpuErrorBlame::Own, __LINE__);
+        // a victim of another buffer's (or process's) error, whatever its Metal code, even when the text also says timeout
+        chk(blame("Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)", 2) == GpuErrorBlame::External, __LINE__);
+        chk(blame("Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)", 1) == GpuErrorBlame::External, __LINE__);
+        chk(blame("Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUCommandBufferCallbackErrorSubmissionsIgnored)", 4) == GpuErrorBlame::Dropped, __LINE__);
+        // no driver text: the code (2 timeout, 3 page fault, 9 invalid resource, 12 stack overflow are the work's own)
+        chk(gpuErrorBlame(2, "timed out") == GpuErrorBlame::Own && gpuErrorBlame(3, "") == GpuErrorBlame::Own, __LINE__);
+        chk(gpuErrorBlame(9, "") == GpuErrorBlame::Own && gpuErrorBlame(12, "") == GpuErrorBlame::Own, __LINE__);
+        chk(gpuErrorBlame(4, "") == GpuErrorBlame::Dropped, __LINE__);
+        chk(gpuErrorBlame(1, "internal error") == GpuErrorBlame::Unknown && gpuErrorBlame(8, "out of memory") == GpuErrorBlame::Unknown, __LINE__);
+        chk(gpuErrorBlame(7, "") == GpuErrorBlame::Unknown && gpuErrorBlame(0, "") == GpuErrorBlame::Unknown, __LINE__);
+        chk(gpuErrorBlame(1, "unknown error [encoder faulted: main pass]") == GpuErrorBlame::Own, __LINE__);
+        chk(gpuErrorBlame(1, "Other (0000000f:kIOGPUCommandBufferCallbackErrorSomethingNew)") == GpuErrorBlame::Unknown, __LINE__);
+    }
+    // The GPU guard: an error of our own work holds the native Metal work, the errors that follow during the hold extend it and are
+    // no new strike, the hold ends, and the second strike holds for good. Errors that are not ours only cool down.
     {
         GpuGuard g;
-        chk(gpuGuardUpdate(g, 0, 1000) == GpuGuardEvent::None && !g.holding(1000), __LINE__);
-        chk(gpuGuardUpdate(g, 1, 2000) == GpuGuardEvent::Held && g.holding(2000) && g.strikes == 1, __LINE__);
-        chk(gpuGuardUpdate(g, 40, 5000) == GpuGuardEvent::None && g.strikes == 1, __LINE__); // the flood behind the first error
-        chk(g.holding(5000 + kGpuGuardHoldMs - 1) && !g.holding(5000 + kGpuGuardHoldMs), __LINE__); // ... and the hold starts again
-        chk(gpuGuardUpdate(g, 40, 5000 + kGpuGuardHoldMs) == GpuGuardEvent::Released, __LINE__);
-        chk(gpuGuardUpdate(g, 40, 5001 + kGpuGuardHoldMs) == GpuGuardEvent::None && !g.holding(5001 + kGpuGuardHoldMs), __LINE__);
-        chk(gpuGuardUpdate(g, 41, 900000) == GpuGuardEvent::HeldForGood && g.holding(900000) && g.holding(~0ull), __LINE__);
-        chk(gpuGuardUpdate(g, 99, 990000) == GpuGuardEvent::None && g.holding(990000) && g.strikes == kGpuGuardMaxStrikes, __LINE__);
+        chk(gpuGuardUpdate(g, 0, 0, 1000) == GpuGuardEvent::None && !g.holding(1000), __LINE__);
+        chk(gpuGuardUpdate(g, 1, 1, 2000) == GpuGuardEvent::Held && g.holding(2000) && g.strikes == 1, __LINE__);
+        chk(gpuGuardUpdate(g, 40, 1, 5000) == GpuGuardEvent::None && g.strikes == 1, __LINE__); // the flood behind the first error
+        chk(gpuGuardUpdate(g, 41, 2, 5100) == GpuGuardEvent::None && g.strikes == 1, __LINE__); // an own one inside the same hold
+        chk(g.holding(5100 + kGpuGuardHoldMs - 1) && !g.holding(5100 + kGpuGuardHoldMs), __LINE__); // ... and the hold starts again
+        chk(gpuGuardUpdate(g, 41, 2, 5100 + kGpuGuardHoldMs) == GpuGuardEvent::Released, __LINE__);
+        chk(gpuGuardUpdate(g, 41, 2, 5101 + kGpuGuardHoldMs) == GpuGuardEvent::None && !g.holding(5101 + kGpuGuardHoldMs), __LINE__);
+        chk(gpuGuardUpdate(g, 42, 3, 900000) == GpuGuardEvent::HeldForGood && g.holding(900000) && g.holding(~0ull), __LINE__);
+        chk(gpuGuardUpdate(g, 99, 9, 990000) == GpuGuardEvent::None && g.holding(990000) && g.strikes == kGpuGuardMaxStrikes, __LINE__);
         GpuGuard u; // a shorter hold (IW2_GPU_GUARD_MS)
-        chk(gpuGuardUpdate(u, 1, 100, 30) == GpuGuardEvent::Held && u.holding(129) && gpuGuardUpdate(u, 1, 130, 30) == GpuGuardEvent::Released, __LINE__);
+        chk(gpuGuardUpdate(u, 1, 1, 100, 30) == GpuGuardEvent::Held && u.holding(129) && gpuGuardUpdate(u, 1, 1, 130, 30) == GpuGuardEvent::Released, __LINE__);
+        // errors from outside: the cooldown each time, never a strike, never for good
+        GpuGuard x;
+        uint64_t t = 1000, n = 0;
+        for (int i = 0; i < 6; ++i, t += kGpuGuardHoldMs + 10) {
+            chk(gpuGuardUpdate(x, ++n, 0, t) == GpuGuardEvent::HeldNoStrike && x.holding(t) && x.strikes == 0 && !x.forGood, __LINE__);
+            chk(gpuGuardUpdate(x, n += 3, 0, t + 5) == GpuGuardEvent::None, __LINE__); // the buffers behind it
+            chk(gpuGuardUpdate(x, n, 0, t + 5 + kGpuGuardHoldMs) == GpuGuardEvent::Released && !x.holding(t + 5 + kGpuGuardHoldMs), __LINE__);
+        }
+        // an error of ours during a cooldown that began with an outside one is a strike (the hold goes on); one strike only
+        GpuGuard m;
+        chk(gpuGuardUpdate(m, 1, 0, 1000) == GpuGuardEvent::HeldNoStrike && m.strikes == 0, __LINE__);
+        chk(gpuGuardUpdate(m, 2, 1, 2000) == GpuGuardEvent::None && m.strikes == 1 && m.holding(2000 + kGpuGuardHoldMs - 1), __LINE__);
+        chk(gpuGuardUpdate(m, 3, 2, 3000) == GpuGuardEvent::None && m.strikes == 1, __LINE__);
+        chk(gpuGuardUpdate(m, 3, 2, 3000 + kGpuGuardHoldMs) == GpuGuardEvent::Released, __LINE__);
+        // an outside error after the hold is a cooldown again; the next error of ours is the second strike
+        chk(gpuGuardUpdate(m, 4, 2, 100000) == GpuGuardEvent::HeldNoStrike && gpuGuardUpdate(m, 5, 3, 200000) == GpuGuardEvent::HeldForGood, __LINE__);
     }
     // An object in the ray tracing scene: a finite box and transform of a size a model can have; anything else is left out.
     {
