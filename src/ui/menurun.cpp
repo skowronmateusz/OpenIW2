@@ -34,7 +34,8 @@ void execConsole(const std::string& text, MenuEnv& env) {
 // The handler (0x4c5010) compares the argument with ui_SetName, ui_GetName, ui_mousePitch and ui_savegameListAutosave in that
 // order and returns silently for anything else (no error is printed). ui_GetName (0x4c5091) copies the dvar "name" into
 // "ui_Name" (an empty string when "name" is missing); ui_SetName (0x4c5029) copies "ui_Name" into "name".
-// TODO(spec): ui_savegameListAutosave (0x4c5164 -> 0x4c4960 with "autosave" or 0) refreshes the save list and is not ported.
+// ui_savegameListAutosave (0x4c5164 -> 0x4c4960 with "autosave" or 0) refreshes the save list: iw2view rebuilds the list
+// about once a second and reads the dvar then (refreshSaves), so only the instant refresh at the toggle is missing.
 void uiScriptUpdate(const std::string& name, MenuEnv& env) {
     const std::string lname = lowerStr(name);
     if (lname == "ui_setname") { env.setCvar("name", env.getCvar("ui_Name")); return; }

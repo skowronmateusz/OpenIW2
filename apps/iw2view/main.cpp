@@ -8081,7 +8081,7 @@ int main(int argc, char** argv) {
         menuEnv.stopLoop = [&] { if (menuLoopHandle) mixer.stop(menuLoopHandle); menuLoopHandle = 0; };
         menuEnv.exec = execText;
         // uiScript dispatcher (0x4c5b9b..): "Quit" (string 0x580e60) runs the console command "quit" (0x41b0a0 with 0x571858).
-        // TODO(spec): [remaining names not walked in 0x4c5b9b] the other uiScripts (loadControls, openMenuOnDvar, loadMissionDifficultyOffset, Loadgame, profiles ...).
+        // TODO(spec): [remaining names not walked in 0x4c5b9b] the uiScripts loadControls, loadMissionDifficultyOffset and the profile scripts not handled below (Loadgame and the player-profile scripts are implemented).
         std::array<std::time_t, 4> lastServerRefresh{};
         ui::MenuStack* frontPtr = nullptr; // set once frontStack exists (the scripts select list rows through it)
         auto saveProfileCfg = [&] {
@@ -8349,7 +8349,7 @@ int main(int argc, char** argv) {
             }
         };
         // Savegame list (FEEDER_SAVEGAMES 0x10): save/*.svg whose header is listable, newest first (0x4c44a0).
-        // TODO(spec): [header fields not decoded] the level name / time / health / difficulty columns come from header fields that are not decoded yet.
+        // The level name / time / health / difficulty columns come from the decoded header (ui::saveHeaderInfo, ui::saveSortKey).
         auto refreshSaves = [&] {
             if (saveRowsAt && SDL_GetTicksNS() - saveRowsAt < 1000000000ull) return;
             saveRowsAt = SDL_GetTicksNS() | 1;
@@ -8690,7 +8690,7 @@ int main(int argc, char** argv) {
             for (const auto& it : m->items)
                 if (it->name == "chRect") cursorHintItem = it.get();
         // Menu "Compass" (hud.menu:315): rect -20 -140 160 160 LEFT/BOTTOM; items compassback/compasshighlight (ownerdraw 85),
-        // compassface (84), compasspointers (86). 87/88 (friendly actors, tanks) are not drawn.
+        // compassface (84), compasspointers (86); 87/88 (friendly actors, tanks) are drawn too, see the compass block below.
         const ui::Menu* compassMenu = hudMenus.find("Compass");
         // Scope overlay (cgame 0x4bc8a0): the weapon has an adsOverlayShader or adsOverlayReticle and the aim fraction
         // is not 0; alpha = (fraction − (1 − adsZoomInFrac)) / adsZoomInFrac while zooming in (adsZoomOutFrac while

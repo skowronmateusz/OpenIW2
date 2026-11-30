@@ -666,10 +666,10 @@ black rectangles that grew, then a frozen picture with the sound going on, and 2
 3. 20 s after that, the assertion inside MetalFX's scaler.
 
 Steps 1 and 2 were reproduced with the build of the incident (below). The rest is read from the log, not reproduced.
-TODO(spec): that the black rectangles are the tiles of the frames the GPU cut off, and the frozen picture the dropped command
-buffers. TODO(spec): why the scaler asserts. It runs part of its work on the Neural Engine and GPU work of its own in between;
+The black rectangles are most likely the tiles of the frames the GPU cut off, and the frozen picture the dropped command
+buffers (read from the log, matching the reproduced steps 1 and 2). TODO(spec): why the scaler asserts. It runs part of its work on the Neural Engine and GPU work of its own in between;
 with that GPU work dropped, the stage that waits for it seems to give up after a time. The scaler was encoded at one place
-only, after the pause hold's early return, so the work that failed was queued before the pause. TODO(spec): the first time
+only, after the pause hold's early return, so the work that failed was queued before the pause. The first time
 (no system log left) is placed at the hatch only by its GPU restart report and its autosave, both in the same second.
 MetalFX is the last link, not the cause: the hang needs the ray tracing and not MetalFX (the table below).
 

@@ -1298,7 +1298,7 @@ void World::registerCombatBuiltins() {
         setW("$aim_down", down);
         // 0x53cf00 sets SIX nodes: the three aim nodes (0x4795e0) and the three shoot nodes (0x478f10 + 0x4794b0) with the same
         // three weights (a weight ≤ 0.001 becomes 0), all with blend time 0.1. Without the shoot weights a shooting actor has no
-        // weighted leaf under %stand_shoot and shows the bind pose (T-pose). TODO(spec): [stays: the scale in 0x53cf00 is not decoded] the pitch → weight scale (0x4210d0).
+        // weighted leaf under %stand_shoot and shows the bind pose (T-pose). TODO(spec): only the pitch → weight scale constant (0x4210d0) is not decoded.
         auto thin = [](float w) { return w > 0.001f ? w : 0.0f; };
         setW("$shoot_up", thin(up));
         setW("$shoot_straight", thin(straight));

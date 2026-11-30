@@ -62,7 +62,7 @@ exactly); icon 16·size square at centre − (sin a, cos a)·radius, a = relativ
 else the default registered material (name TODO). Ring: when numRings > 0, ringTime > 0 and the ring start time is
 set and not older than ringTime: period = ringTime/numRings, frac = phase within the period, alpha = 2·frac up to
 0.5 then 1 − 2·(frac − 0.5), size = frac·ringSize·size (halved after the first ring). Alpha is capped by the HUD
-fade value. TODO: compass face rotation (ownerdraw 84), back (85, FUN_004a90b0), actors/tanks (87/88).
+fade value. The compass face (84), back (85, FUN_004a90b0), pointers (86) and the actors/tanks (87/88) are all drawn by iw2view.
 
 ## Saves (0x4f3a30–0x4f3db0, FUN_0044a140)
 

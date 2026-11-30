@@ -288,7 +288,7 @@ angular velocity +0x60. Clip mask 0x810211 (0x50d900), skipping the vehicle.
 5. Types 0/1: ground alignment with settling. For a player-driven vehicle off a path its height is not set from
    the wheel plane (0x50ef70 writes z only when +0x174 bit 2 is set or bit 0 is clear); alignment always sets the
    angular velocity to (angles − previous angles) × 20.
-6. +0x1b0 = |local forward speed|. TODO: the engine sound blend +0x1f8/+0x1fc.
+6. +0x1b0 = |local forward speed|. The engine sound fractions +0x1f8/+0x1fc follow the driver's forward command (0x510fe6, see the engine sound notes below; implemented).
 
 `rotRate` and `rotAccel` (vehicle info +0x70 / +0x74) are degrees per second and per second², not scaled.
 
@@ -381,7 +381,7 @@ step at 20 Hz.
   movers and the touch callbacks are implemented (see "Touch scan 0x50ff00"). Open: the entity list box, the ground entity reset,
   actor look yaws (0x504910), the vehicle collmap absbox, other usable entities in the use scan.
 - The recoil jolt and turret bone rotation in tag positions.
-- Engine sounds (read, not implemented): the vehicle file's six sound names become alias indices at info +0x260…
+- Engine sounds (implemented in `World::updateVehicleEngineSound`): the vehicle file's six sound names become alias indices at info +0x260…
   +0x26a after loading (0x5118b0, G_SoundAliasIndex 0x4d5860). Spawn (0x50dbb7): +0x1ec = 1 (engine on; script
   `startenginesound` 0x513e80 sets 1, `stopenginesound` 0x513ee0 sets 0), fractions +0x1f8 / +0x1fc = 0, and an
   ET_SOUND_BLEND helper (0x52f6f0 → G_Spawn, eType 6) for low/high idle (+0x1f0) and for low/high engine (+0x1f4)

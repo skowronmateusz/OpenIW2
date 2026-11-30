@@ -130,8 +130,8 @@ one starts on the following step.
 
 Multiplayer differences (fall damage heights, jump slowdown, inertia): docs/spec/mp-pmove.md.
 
-Implemented in `src/game/pmove.cpp`. Not implemented yet (TODO there): inertiaMax, landing damage/slowdown
-(0x508fe0), movement-direction yaw (0x508390). Ladders: see the Ladder section below.
+Implemented in `src/game/pmove.cpp`, including landing damage/slowdown (0x508fe0) and the inertia cap (inert with the
+SP dvars, live in MP). Not implemented yet: the movement-direction yaw (0x508390). Ladders: see the Ladder section below.
 
 ## Ground, slide and step
 
