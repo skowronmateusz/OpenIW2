@@ -1905,6 +1905,8 @@ private:
     // map-placed one to the floor. `launchItem` starts the fall of a dropped item from its dropper.
     void launchItem(Entity& item, const Entity& dropper);
     void runItem(Entity& e);
+    // 0x4e82b0, the think of an info_player_start 100 ms after its spawn: drops the point to the floor (docs/spec/entities.md).
+    void dropPlayerStart(Entity& e);
     void scriptSpawnItem(Entity& item); // G_SpawnItem 0x522c70, runtime branch
     void predictGrenadeLanding(Entity& e);
     bool solveThrow(Entity& actor, const std::string& method, const Vec3& start, const Vec3& aim, Vec3& vel);

@@ -39,13 +39,25 @@ Classes not in this table include path nodes (`node_*`, handled by the path-node
 `getnorthyaw` (0x4f4a30) reads back: at most 31 characters, converted with atof.
 `info_player_start` (0x4e84a0) renames the entity: its classname becomes `info_player_deathmatch` (the script string held at
 0x1c7f088, registered at 0x506779..0x506794), and it thinks once 100 ms later (handler 0x10, think 0x4e82b0, which drops the
-point to the floor; TODO(spec): that drop is not modelled here, the player starts at the map origin of the point). The entity
+point to the floor, see below). The entity
 is not freed and keeps its other keys. The client spawn (0x4e9010) gives the player the classname `player` (string 0x57a69c,
 held at 0x1c7f0ac, registered at 0x50692c) and copies no targetname from the spawn point (spawn point choice 0x4e87e0). Scripts rely on the rename:
 the animscript goal setup (animscripts/init.gsc:396-415) takes an entity named by an actor's `target` as goal entity, and
 replaces one of class `info_player_deathmatch` by the player. Maps target their start squad at the start point (cityhall:
 the four allies at level start target `player`, the start point's targetname), so without the rename those actors take the
 fixed start point as goal entity, stay at the start and never follow the player's friendly chain.
+The start point's think (0x4e82b0) sweeps the player box (-15,-15,0)..(15,15,70) with mask 0x281c011, passing the point itself: up 128 from
+its origin (0x591e3c), then down 256 (0x591ffc) from where the first sweep ended, then once with zero length at the final point. The origin
+(and the trajectory base) become the end of the second sweep; velocity and trajectory delta are cleared. So the new height lies within
+z - 128 .. z + 128 of the old one, and a floor lower than 128 below leaves the point 128 lower, not on the floor. A start-solid result of
+the third sweep only prints the warning "WARNING: Spawn point entity %i is in solid at (%i, %i, %i)" (0x583eb8; entity number, then the
+integer origin) and the point still moves. The second sweep's hit entity number is stored in the entity word at +0xc (not modelled).
+The player does not see this: the client spawn (0x4da4ca, before the first frame, so before the think at level time 100) takes the point's
+raw origin and adds 9 to z (0x4e8860, in the choice 0x4e87e0, which looks at the entities of class `info_player_deathmatch` whose flag word +0x124 has bit 0 set and skips a point the occupancy test 0x4e8500 rejects), so a raised start point makes the player fall in the original as well.
+The drop is seen by scripts that read the point's origin. Measured with the port's collision on the 27 maps with a start point: five
+are not on the floor (88ridge 24 above, duhoc_assault 50 above, elalamein 30 above, rhine 128 or more above, libya 93 below the floor
+surface), the others stand on it. Implementation: `World::dropPlayerStart` (test `startdrop`). TODO(spec): [stays] the port's host places
+the player at the point's z + 8, the exe at + 9.
 `misc_model`, `misc_prefab` and `script_struct` share one function. For `misc_model` this matches the map compiler
 baking static models into the level; that the entity is then dropped is *inferred*.
 

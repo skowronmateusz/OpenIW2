@@ -287,6 +287,7 @@ void World::spawnMapEntities() {
                 starts.push_back(e.obj);
                 e.classname = "info_player_deathmatch";
                 e.obj->set("classname", Value("info_player_deathmatch"));
+                e.obj->set("$startdrop", Value(true)); // the think 100 ms later (0x4e84e7) drops it to the floor (single player: the MP executable's start is not read)
             }
             if (cls == "trigger_damage") spawnTriggerDamage(e);
             if (cls == "trigger_hurt") { // spawn 0x5292a0: dmg 0 becomes 5; spawnflags 1 (start off) selects handler 6, else 7
@@ -419,6 +420,34 @@ bool World::dropActorToFloor(Entity& e) {
     e.obj->set("origin", Value(Vec3{start[0] + (end[0] - start[0]) * tr.fraction, start[1] + (end[1] - start[1]) * tr.fraction,
                                     start[2] + (end[2] - start[2]) * tr.fraction}));
     return false;
+}
+
+// 0x4e82b0: the think of the start point, once (the spawn 0x4e84a0 sets the think time to the level time + 100 ms). Three sweeps of the player
+// box (-15,-15,0)..(15,15,70) with mask 0x281c011 that pass the point itself: up 128 from the origin to find the head room (0x591e3c), then down
+// 256 (0x591ffc) from where that one ended, then one of zero length at the final point, whose start-solid flag only prints "WARNING: Spawn point
+// entity %i is in solid at (%i, %i, %i)" (0x583eb8). The point's origin and its trajectory base become the end of the second sweep (a floor
+// further than 128 below the old height is not reached: the origin z stays within [z - 128, z + 128]); its velocity and trajectory delta are
+// cleared. TODO(spec): [stays: not modelled] the second sweep's hit entity number, which the think stores in the entity word at +0xc.
+// The player spawned before this think (the client spawn 0x4da4ca runs ahead of the first frame) and stands at the point's old height + 9 (0x4e8860).
+void World::dropPlayerStart(Entity& e) {
+    e.obj->set("$startdrop", Value());
+    const Value ov = e.obj->get("origin");
+    if (!ov.isVector()) return;
+    const Vec3 o = ov.asVector();
+    const Vec3 mins{-15, -15, 0}, maxs{15, 15, 70};
+    const uint32_t mask = 0x281c011u;
+    const Vec3 up{o[0], o[1], o[2] + 128.0f};
+    const TraceResult t1 = collision_->trace(o, up, mins, maxs, mask);
+    const Vec3 top{o[0], o[1], o[2] + (up[2] - o[2]) * t1.fraction};
+    const Vec3 down{top[0], top[1], top[2] - 256.0f};
+    const TraceResult t2 = collision_->trace(top, down, mins, maxs, mask);
+    const Vec3 fin{top[0], top[1], top[2] + (down[2] - top[2]) * t2.fraction};
+    if (collision_->trace(fin, fin, mins, maxs, mask).startSolid) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "WARNING: Spawn point entity %i is in solid at (%i, %i, %i)\n", e.number, int(fin[0]), int(fin[1]), int(fin[2]));
+        print(buf);
+    }
+    e.obj->set("origin", Value(fin));
 }
 
 // 0x5325f0 (G_InitGame 0x4d9c43, right after the node drop 0x4d9c3e): every spawner (eType 0xa, set by the spawner init
@@ -901,6 +930,7 @@ void World::runEntity(Entity& e) {
     if (e.grenade && !e.obj->removed) runGrenade(e);
     else if (e.rocket && !e.obj->removed) runRocket(e);
     if (e.classname.rfind("weapon_", 0) == 0 || e.classname == "playercorpse") runItem(e);
+    if (timeMs_ >= 100 && !multiplayer() && e.classname == "info_player_deathmatch" && !e.obj->removed && e.obj->get("$startdrop").truthy()) dropPlayerStart(e); // spawned at level time 0, thinks at 0 + 100
     if (e.scripted && !e.isActor && !e.obj->removed) updateScriptedAnim(e); // 0x52ccb0
     if (e.isActor) thinkActor(e);
     runEntityNumber_ = prevRunning;
