@@ -46,9 +46,12 @@ GameClient::GameClient() {
 }
 GameClient::~GameClient() = default;
 
-void GameClient::fail(const std::string& why) {
+// Silence from the server, before or after the gamestate, is the 1.3 client's own timeout (CL_CheckTimeout 0x40f470 in the
+// MP executable: no packet for cl_timeout seconds five times in a row once connected, cl_connectTimeout seconds while
+// connecting): the error EXE_ERR_SERVER_TIMEOUT, ERR_DROP (0x40f4e0). The other failures keep a generic key.
+void GameClient::fail(const std::string& why, const std::string& reason) {
     error = why;
-    if (dropReason.empty()) dropReason = "EXE_DISCONNECTED_FROM_SERVER";  // TODO(spec): the text of a lost connection
+    if (dropReason.empty()) dropReason = reason.empty() ? "EXE_DISCONNECTED_FROM_SERVER" : reason;  // TODO(spec): the generic key (protocol errors print their own text in the original)
     state_ = ClientState::Disconnected;
     chan_.reset();
 }
@@ -178,7 +181,7 @@ void GameClient::poll(int64_t nowMs, int waitMs) {
     }
     // The whole handshake has a deadline: a server that answers but never gets the client to the gamestate must not hang it.
     if (state_ < ClientState::Primed && nowMs - connectStartMs_ > connectTimeoutMs * 2) {
-        fail("connection timed out");
+        fail("connection timed out", "EXE_ERR_SERVER_TIMEOUT");
         return;
     }
     // A long frame of the client: what it reads now may have waited in the socket (only used when the system gives no arrival time).
@@ -233,7 +236,7 @@ void GameClient::poll(int64_t nowMs, int waitMs) {
     // Handshake resends.
     if (state_ == ClientState::Challenging || (state_ == ClientState::Connecting && !chan_)) {
         if (nowMs - connectStartMs_ > connectTimeoutMs) {
-            fail("connection timed out");
+            fail("connection timed out", "EXE_ERR_SERVER_TIMEOUT");
             return;
         }
         if (nowMs - lastOobMs_ >= kResendMs) {
@@ -257,7 +260,7 @@ void GameClient::poll(int64_t nowMs, int waitMs) {
         return;
     }
     if (chan_ && nowMs - lastReceiveMs_ > connectTimeoutMs * 4) {
-        fail("server connection timed out");
+        fail("server connection timed out", "EXE_ERR_SERVER_TIMEOUT");
         return;
     }
     // Keep-alive: acknowledgements (and, once primed, an idle command) while the application sends nothing.

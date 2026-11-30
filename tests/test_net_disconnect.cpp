@@ -160,17 +160,17 @@ void lostConnection() {
     c.poll(now + 1000, 0);
     CHECK(c.state() == ClientState::Disconnected);
     CHECK(!c.dropFromServer);
-    CHECK(c.dropReason == "EXE_DISCONNECTED_FROM_SERVER");
+    CHECK(c.dropReason == "EXE_ERR_SERVER_TIMEOUT");
     const auto d = netgame::errorDialog(c.dropFromServer, c.dropReason);
     CHECK(d.titleKey == "MENU_ERROR");
-    // No server at all: the handshake times out with the same reason.
+    // No server at all: the handshake times out with the same reason (0x40f470: cl_connectTimeout while connecting).
     GameClient h;
     h.connectTimeoutMs = 100;
     NetAddress nowhere;
     NetAddress::parse("127.0.0.1:9", nowhere, kDefaultPort);
     CHECK(h.connect(nowhere, now));
     h.poll(now + 500, 0);
-    CHECK(h.state() == ClientState::Disconnected && h.dropReason == "EXE_DISCONNECTED_FROM_SERVER");
+    CHECK(h.state() == ClientState::Disconnected && h.dropReason == "EXE_ERR_SERVER_TIMEOUT");
 }
 
 // A dead or stalling server never hangs the waiting caller: no answer at all, and a server that answers the handshake and

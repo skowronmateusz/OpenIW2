@@ -147,7 +147,8 @@ private:
     void parseGamestate(Msg& msg);
     void parseSnapshot(Msg& msg, int64_t nowMs);
     void serverCommand(int seq, const std::string& text);
-    void fail(const std::string& why);
+    // Ends the connection with `why`; `reason` is the dialog's key (empty: the generic one, see fail).
+    void fail(const std::string& why, const std::string& reason = std::string());
 
     ClientState state_ = ClientState::Disconnected;
     UdpSocket sock_;

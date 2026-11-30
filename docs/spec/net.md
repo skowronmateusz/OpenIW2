@@ -1783,8 +1783,15 @@ VAs in the patch 1.3 MP executable unless noted; VAs in the 1.3 Linux dedicated 
   section 5).
 
 openiw2: the listen server's host leaving the level shuts the listen server down with `EXE_SERVERQUIT`
-(`TODO(spec)`: the 1.3 reason for a host disconnect). A connection the client loses on its own (handshake or snapshot
-timeout) shows `EXE_DISCONNECTED_FROM_SERVER` (`TODO(spec)`: the original's text and whether it shows a dialog).
+(`TODO(spec)`: the 1.3 reason for a host disconnect). The client's own timeout (CL_CheckTimeout 0x40f470 in the MP
+executable) raises an ERR_DROP error (code 1, so the dialog title is `MENU_ERROR`: the key is not a notice key) with the
+text `EXE_ERR_SERVER_TIMEOUT`, in two cases: connected (state 5 or more, skipped while both `cl_paused` and `sv_paused` are set) when no packet has come for
+more than cl_timeout seconds on more than five checks in a row (the count restarts at 0 whenever the silence is shorter),
+and while connecting (states 3 and 4, once a packet time exists) when the silence exceeds cl_connectTimeout seconds, at once
+without the count. openiw2 shows the same key for a handshake or snapshot timeout. A client-side disconnect routine (0x40d5b0) raises
+`EXE_DISCONNECTED_FROM_SERVER` with error code 3 (0x40d60e) while connected when 0x40bec0 answers yes (`TODO(spec)`: that
+routine's callers and what 0x40bec0 tests). Other client failures of openiw2 (an illegible message, a malformed gamestate) fall back to
+`EXE_DISCONNECTED_FROM_SERVER`; the original prints its own error text for them (`TODO(spec)`: the exact texts).
 `clearError` empties `com_errorMessage` (`TODO(spec)`: its exact effect).
 
 ### Client-side use hint and obituary names
