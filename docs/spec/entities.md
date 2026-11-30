@@ -56,7 +56,11 @@ The player does not see this: the client spawn (0x4da4ca, before the first frame
 raw origin and adds 9 to z (0x4e8860, in the choice 0x4e87e0, which looks at the entities of class `info_player_deathmatch` whose flag word +0x124 has bit 0 set and skips a point the occupancy test 0x4e8500 rejects), so a raised start point makes the player fall in the original as well.
 The drop is seen by scripts that read the point's origin. Measured with the port's collision on the 27 maps with a start point: five
 are not on the floor (88ridge 24 above, duhoc_assault 50 above, elalamein 30 above, rhine 128 or more above, libya 93 below the floor
-surface), the others stand on it. Implementation: `World::dropPlayerStart` (test `startdrop`). TODO(spec): [stays] the port's host places
+surface), the others stand on it. The multiplayer executable has no such spawn: its spawn function table (entries at 0x1d9b30..0x1d9bd0 of the
+image, names then functions) lists info_null, info_notnull, func_group, the trigger_* classes, light, misc_mg42, misc_turret, corona,
+script_brushmodel, script_model, script_origin and script_struct, and contains neither info_player_start nor any mp_*_spawn class. In a multiplayer
+world those entities therefore stay plain (classname unchanged, no 100 ms think, never dropped by the engine); the same sweep code exists there only as
+the script method `placespawnpoint` (0x50bdc0 in the patch 1.3 MP executable, mask 0x2810011), which the gametype scripts call (docs/spec/mp.md). Implementation: `World::dropPlayerStart` (test `startdrop`). TODO(spec): [stays] the port's host places
 the player at the point's z + 8, the exe at + 9.
 `misc_model`, `misc_prefab` and `script_struct` share one function. For `misc_model` this matches the map compiler
 baking static models into the level; that the entity is then dropped is *inferred*.

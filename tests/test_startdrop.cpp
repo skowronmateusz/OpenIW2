@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <unistd.h>
+#include <vector>
 #include <utility>
 
 using namespace iw2::game;
@@ -47,6 +48,24 @@ int main() {
         const float z1 = startZ(w);
         for (int i = 0; i < 10; ++i) w.frame();
         CHECK(startZ(w) == z1); // thinks once
+    }
+    // MP: the MP executable's spawn table has no entry for info_player_start or the mp_*_spawn classes (checked at 0x1d9b30..0x1d9bd0 of
+    // its table), so the point stays a plain entity: not renamed, not dropped at 100 ms; the floor placement of MP spawns is the script
+    // method placespawnpoint (test mpdm). A world with such a point runs well past 100 ms without a crash.
+    for (const char* map : {"mp_toujane", "mp_breakout"}) {
+        World w(vfs, map, true);
+        w.mpStart("dm");
+        std::vector<std::pair<Entity*, Vec3>> starts;
+        for (const auto& e : w.entities())
+            if (e->obj->get("classname").toString() == "info_player_start" && e->obj->get("origin").isVector())
+                starts.push_back({e.get(), e->obj->get("origin").asVector()});
+        CHECK(!starts.empty());
+        for (int i = 0; i < 40; ++i) w.frame();
+        CHECK(w.timeMs() > 100);
+        for (const auto& [e, o] : starts) {
+            CHECK(e->classname == "info_player_start");
+            CHECK(e->obj->get("origin").asVector() == o);
+        }
     }
     if (failures) return 1;
     std::cout << "startdrop test passed\n";

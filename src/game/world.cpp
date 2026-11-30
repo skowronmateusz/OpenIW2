@@ -283,11 +283,11 @@ void World::spawnMapEntities() {
             Entity& e = spawnEntity(cls);
             e.mapIndex = mapIndex;
             fill(e.obj);
-            if (cls == "info_player_start") { // spawn 0x4e84a0: renamed (docs/spec/entities.md)
+            if (cls == "info_player_start" && !mp_) { // spawn 0x4e84a0: renamed (docs/spec/entities.md); the MP executable has no spawn function for it
                 starts.push_back(e.obj);
                 e.classname = "info_player_deathmatch";
                 e.obj->set("classname", Value("info_player_deathmatch"));
-                e.obj->set("$startdrop", Value(true)); // the think 100 ms later (0x4e84e7) drops it to the floor (single player: the MP executable's start is not read)
+                e.obj->set("$startdrop", Value(true)); // the think 100 ms later (0x4e84e7) drops it to the floor
             }
             if (cls == "trigger_damage") spawnTriggerDamage(e);
             if (cls == "trigger_hurt") { // spawn 0x5292a0: dmg 0 becomes 5; spawnflags 1 (start off) selects handler 6, else 7
@@ -935,7 +935,7 @@ void World::runEntity(Entity& e) {
     if (e.grenade && !e.obj->removed) runGrenade(e);
     else if (e.rocket && !e.obj->removed) runRocket(e);
     if (e.classname.rfind("weapon_", 0) == 0 || e.classname == "playercorpse") runItem(e);
-    if (timeMs_ >= 100 && !multiplayer() && e.classname == "info_player_deathmatch" && !e.obj->removed && e.obj->get("$startdrop").truthy()) dropPlayerStart(e); // spawned at level time 0, thinks at 0 + 100
+    if (timeMs_ >= 100 && e.classname == "info_player_deathmatch" && !e.obj->removed && e.obj->get("$startdrop").truthy()) dropPlayerStart(e); // spawned at level time 0, thinks at 0 + 100
     if (e.scripted && !e.isActor && !e.obj->removed) updateScriptedAnim(e); // 0x52ccb0
     if (e.isActor) thinkActor(e);
     runEntityNumber_ = prevRunning;
