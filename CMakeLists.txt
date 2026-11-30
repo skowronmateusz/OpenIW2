@@ -891,6 +891,13 @@ if(IW2_TEST_MAIN)
   set_tests_properties(mpturretview_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
 
+add_executable(test_mpbotturretview tests/test_mpbotturretview.cpp)
+target_link_libraries(test_mpbotturretview PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpbotturretview_e2e COMMAND test_mpbotturretview)
+  set_tests_properties(mpbotturretview_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 900)
+endif()
+
 add_executable(test_mpkillcam_grenade tests/test_mpkillcam_grenade.cpp)
 target_link_libraries(test_mpkillcam_grenade PRIVATE iw2_netgame)
 if(IW2_TEST_MAIN)

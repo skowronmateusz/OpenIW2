@@ -1530,6 +1530,8 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   remote view hides every map entity with a model that the newest snapshot lacks and shows it again when it returns.
   A map turret (eType 9) counts as sent, is shown again like any other when it returns and is hidden while its
   entity state has openiw2's hidden bit (0x20, as a script model); its aim (pitch, yaw relative to its angles) is angles2[0] / [1] (docs/spec/turrets.md "Multiplayer").
+  Tested with bots on the guns of mp_toujane (sd and dm) and a network client: tests/test_mpbotturretview.cpp (ctest `mpbotturretview_e2e`) checks every frame
+  that each turret of the newest snapshot is drawn on the client while the bots mount, fire, leave and die on the guns and the sd rounds restart.
 - Other players are drawn with the body model (+8) and the attached models (+12..+32) of their client state, for
   network players and bots alike (bots have client states like any client).
 
