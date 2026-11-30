@@ -13487,6 +13487,7 @@ int main(int argc, char** argv) {
                     }
                     if (world->player()) prevPlayerO = world->player()->obj->get("origin").asVector();
                     haveTickBodyPrev = world->playerVehicleBodyAxis(tickBodyPrev);
+                    if (!world->multiplayer()) world->clientMove = game::captureClientMove(ps, cam.pitch, cam.yaw); // for a save built in this frame
                     world->frame();
                     if (startTrace && traceFramesAfterLoad >= 0 && traceFramesAfterLoad < 3) trace("server frame run", world->timeMs()); // [server time]
                     gameClock -= game::kServerFrameSeconds;
@@ -13897,13 +13898,21 @@ int main(int argc, char** argv) {
                     cam = scene.start;
                     ps = game::PlayerState{};
                     ps.origin = {cam.pos.x, cam.pos.y, cam.pos.z - ps.viewHeight};
+                    bool restoredMove = false;
                     if (loadedSave && world->player()) { // a loaded save puts the player where the save has him
-                        // TODO(spec): [save format choice, needs a version bump] the front end's pmove state (velocity, stance, view) is not part of the openiw2 save
                         const auto o = world->player()->obj->get("origin"), an = world->player()->obj->get("angles");
                         if (o.isVector()) ps.origin = o.asVector();
                         if (an.isVector()) cam.yaw = an.asVector()[1];
+                        // Format 18 and later carry the movement state (velocity, stance, view height, pm flags and times, view
+                        // angles), as the original's saved client record does (docs/spec/savegame.md "Client movement state").
+                        if (world->clientMove.present) {
+                            game::applyClientMove(world->clientMove, ps);
+                            cam.pitch = world->clientMove.pitch;
+                            cam.yaw = world->clientMove.yaw;
+                            restoredMove = true;
+                        }
                     }
-                    game::markSpawned(ps);
+                    if (!restoredMove) game::markSpawned(ps); // a load is no ClientSpawn: the restored state keeps its own pm flags and time
                     // The rest of cgame's new-level reset (0x4ba570; the fades, weapon, springs, caches and clock) was done by resetClientState
                     // when the old level went; the new level starts with a fresh client.
                 pendingLevel.reset();

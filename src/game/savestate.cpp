@@ -9,7 +9,7 @@
 // TODO(spec) (not restored; rebuilt or reset on load; the compass ping table is cleared on load, as CG_Init 0x4a5c10 does):
 //  - the rest of ActorAi (requests, cover lists, timers; the state stack and depth are saved), danger planes, perception (sentientInfo), eye cache;
 //  - sound handles of vehicles and turrets; FriendlyChains runtime beyond the per-entity chain node;
-//  - shell shock / view kick / damage feedback / use hints and the front end's pmove state;
+//  - shell shock / view kick / damage feedback / use hints (the front end's movement state is saved since format 18, World::clientMove);
 //  - precached shell shocks, fx sight blockers and other caches (rebuilt by the level's precache code that ran in the save's past:
 //    they are NOT rebuilt, because main() does not run again).
 #include "game/savestate.h"
@@ -514,6 +514,140 @@ void World::saveState(StateWriter& w) {
             w.f32(v->bodyRadius);
         }
     }
+    writeClientMove(w, clientMove); // version 18
+}
+
+// ---- Client movement state (format 18) ----
+
+namespace {
+
+// One field list for the writer and the reader, so the two cannot drift apart.
+struct MoveOut {
+    StateWriter& w;
+    void operator()(bool& v) { w.b(v); }
+    void operator()(int& v) { w.i32(v); }
+    void operator()(uint32_t& v) { w.u32(v); }
+    void operator()(float& v) { w.f32(v); }
+    void operator()(int64_t& v) { w.i64(v); }
+};
+struct MoveIn {
+    StateReader& r;
+    void operator()(bool& v) { v = r.b(); }
+    void operator()(int& v) { v = r.i32(); }
+    void operator()(uint32_t& v) { v = r.u32(); }
+    void operator()(float& v) { v = r.f32(); }
+    void operator()(int64_t& v) { v = r.i64(); }
+};
+
+template <class IO>
+void moveFields(IO& io, PlayerState& ps, float& pitch, float& yaw) {
+    for (float& f : ps.velocity) io(f);
+    io(ps.onGround);
+    io(ps.onLadder);
+    io(ps.ladderLeft);
+    for (float& f : ps.vLadder) io(f);
+    io(ps.jumping);
+    io(ps.jumpOriginZ);
+    io(ps.pmTimeMs);
+    int stance = int(ps.stance);
+    io(stance);
+    ps.stance = Stance(std::clamp(stance, 0, 2));
+    io(ps.viewHeightTarget);
+    io(ps.viewHeight);
+    io(ps.transitionStartMs);
+    io(ps.transitionDown);
+    io(ps.lastJumpMs);
+    io(ps.jumpHeld);
+    io(ps.lean);
+    io(ps.ads);
+    io(ps.adsSlow);
+    io(ps.prevAdsHeld);
+    io(ps.mantling);
+    io(ps.mantleYaw);
+    io(ps.mantleTimeMs);
+    io(ps.mantleTrans);
+    io(ps.mantleFlags);
+    io(ps.lastFoliageMs);
+    io(ps.movingBack);
+    io(ps.spawnSlide);
+    io(ps.landTimer);
+    io(ps.aimSpread);
+    io(ps.bobCycle);
+    io(ps.proneAimLatch);
+    io(ps.holdingBreath);
+    io(ps.breathTimerMs);
+    io(ps.breathScale);
+    io(ps.proneYaw);
+    for (float& f : ps.oldVelocity) io(f);
+    io(pitch);
+    io(yaw);
+}
+
+} // namespace
+
+SavedClientMove captureClientMove(const PlayerState& ps, float pitch, float yaw) {
+    SavedClientMove m;
+    m.present = true;
+    m.ps = ps;
+    // The time stamps are kept as ages on the capturing client's clock (a clock that restarts on a load); -1 = no transition.
+    if (ps.transitionStartMs >= 0) m.ps.transitionStartMs = ps.timeMs - ps.transitionStartMs;
+    m.ps.lastJumpMs = ps.timeMs - ps.lastJumpMs;
+    m.ps.lastFoliageMs = ps.timeMs - ps.lastFoliageMs;
+    m.ps.timeMs = 0;
+    m.pitch = pitch;
+    m.yaw = yaw;
+    return m;
+}
+
+void applyClientMove(const SavedClientMove& m, PlayerState& ps) {
+    if (!m.present) return;
+    const int64_t now = ps.timeMs;
+    PlayerState out = m.ps;
+    out.origin = ps.origin;
+    out.timeMs = now;
+    // The stamps are ages (captureClientMove): move them to this client's clock.
+    out.transitionStartMs = m.ps.transitionStartMs >= 0 ? now - m.ps.transitionStartMs : -1;
+    out.lastJumpMs = now - m.ps.lastJumpMs;
+    out.lastFoliageMs = now - m.ps.lastFoliageMs;
+    // Not part of the saved record, so they start as in a fresh state: the player-state event ring (the original clears the
+    // client record's +0x80..+0xa4 before writing, 0x4e17e9..0x4e182f), the third-person animation events, the landing result
+    // already applied to health, and the per-command history.
+    out.pmType = ps.pmType;
+    out.eventSeq = ps.eventSeq;
+    for (int i = 0; i < 4; ++i) out.events[i] = ps.events[i], out.eventParms[i] = ps.eventParms[i];
+    out.animEvent = ps.animEvent;
+    out.animEventForced = ps.animEventForced;
+    out.animEventSeq = ps.animEventSeq;
+    out.animEventTimeMs = ps.animEventTimeMs;
+    out.landSeq = ps.landSeq;
+    out.landHeight = ps.landHeight;
+    out.landDamage = ps.landDamage;
+    out.stanceEvent = ps.stanceEvent;
+    out.prevCmdPitch = ps.prevCmdPitch;
+    out.prevCmdYaw = ps.prevCmdYaw;
+    out.prevCmdFwd = ps.prevCmdFwd;
+    out.prevCmdRight = ps.prevCmdRight;
+    out.havePrevCmd = ps.havePrevCmd;
+    out.viewYawCorrection = ps.viewYawCorrection;
+    out.proneBlocked = ps.proneBlocked;
+    ps = out;
+}
+
+void writeClientMove(StateWriter& w, const SavedClientMove& m) {
+    w.b(m.present);
+    if (!m.present) return;
+    SavedClientMove c = m;
+    MoveOut io{w};
+    moveFields(io, c.ps, c.pitch, c.yaw);
+}
+
+SavedClientMove readClientMove(StateReader& r) {
+    SavedClientMove m;
+    m.present = r.b();
+    if (!m.present) return m;
+    MoveIn io{r};
+    moveFields(io, m.ps, m.pitch, m.yaw);
+    return m;
 }
 
 void World::loadState(StateReader& r) {
@@ -660,7 +794,7 @@ void World::loadState(StateReader& r) {
     for (uint32_t i = 0, n = r.u32(); i < n; ++i) menus_.push_back(r.str());
     // The precacheshellshock table is a config-string table of the game state, so it survives a load; the level script ran its
     // precaches before the save, and a thread resumed from the save does not run them again. The records are re-read from the
-    // shock files. Saves older than version 13 have no table (TODO(spec): the names cannot be recovered for them).
+    // shock files. Saves older than version 13 have no table (the names cannot be recovered for them).
     shockNames_.clear();
     shockRecords_.clear();
     if (r.version >= 13)
@@ -872,7 +1006,7 @@ void World::loadState(StateReader& r) {
             e->ai.traverseMode = r.i32();
         } else {
             // Older saves: a dying actor has the death state on its stack (the die callback 0x4ff530 pushes it with +0x25c cleared);
-            // the traverse key and mode are lost (TODO(spec): an actor saved mid-traversal runs animscripts/traverse/ with no key).
+            // the traverse key and mode are lost (an actor saved mid-traversal runs animscripts/traverse/ with no key; the old stream does not hold them).
             e->ai.alive = e->ai.stack[size_t(e->ai.depth)] != AiDeath;
         }
         e->grenade.reset();
@@ -1011,6 +1145,7 @@ void World::loadState(StateReader& r) {
         e->eyeFrameMs = -1;
         fixes.push_back(fx);
     }
+    clientMove = r.version >= 18 ? readClientMove(r) : SavedClientMove{};
     if (!r.atEnd()) throw std::runtime_error("savegame: trailing bytes in the state");
     // entities the fresh world has that the save does not (cannot happen with an unchanged map: numbers are never reused)
     for (const auto& ep : entities_)

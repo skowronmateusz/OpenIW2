@@ -77,7 +77,7 @@ moscow `nextmission` at skill 1 gives `mis_01=2`, `mis_difficulty[0]='2'`; demol
   (`game::loadErrorBanner`), leaves a running level and opens `error_popmenu` over the single-player main menu
   (`netgame::dropErrorDialog`). Without the dialog nothing showed the failure and a player clicked the resume button again and again,
   each click printing the line once more. The openiw2 restart after a death with an unusable save (docs/spec/campaign.md) stays.
-  TODO(spec): the openiw2 messages for its own container ("openiw2 save format ...") are not the original's texts.
+  The messages openiw2 raises for its own container ("openiw2 save format ...", "not an openiw2 save") have no counterpart in the original, which cannot read this body; they are openiw2's own texts.
 
 ### 2.2 Header (0x4d8 bytes; built by 0x4d4f70, the save state keeps it at +0x1c)
 
@@ -193,12 +193,13 @@ The original body cannot be reproduced (section 2.3), so openiw2 writes its own 
   the original's raw images, e.g. toujane after 5 s is about 3 MB raw / 0.2 MB compressed).
 - Format 7 adds the corpse table (64 entity numbers, docs/spec/ai.md "Corpse limit"). Format 8 adds the queued touch records (docs/spec/ai.md, stage 3); formats 1 and 3 to 7 still load.
 - Format 16 records how the script files were compiled. A thread frame saves a pc, an index into the instruction list its function compiled to, and that list depends on the developer_script dvar (a bool, default 0, read when a file is compiled): with it off every `/# #/` block and every statement calling a developer-only built-in (println, assert, ...) compiles to nothing, so the same source gives a shorter list (docs/spec/gsc.md "Developer-only built-ins"). openiw2 therefore writes, before the function names, the mode of every loaded file (sorted by path), and a load compiles those files in the saved mode whatever the dvar says now; a file the save does not list uses the dvar. Each frame also stores its function's instruction count, and a load that finds a different count refuses the save ("thread frame does not match the script code") instead of resuming at a shifted pc. Without this a save made in one mode and loaded in the other resumed threads in the middle of other statements: a `waittill` whose operands were popped from a shorter stack gave "stack underflow", and a callback test that had been skipped became a call through undefined. Older saves carry no list: formats up to 12 and the format-15 saves of builds that compiled every developer statement (no developer_script entry in their cvar list) are loaded with every file in mode on; a format-15 save that has the entry uses its saved value for every file. TODO(spec): a save loaded in mode on runs the shipped asserts and prints for the rest of that level (a failing assert ends its thread with a script error), and its later saves keep the mode.
-- Format 13 adds the precacheshellshock names (the shell shock config-string table, `precacheshellshock` 0x4f35e0; the records are re-read from the shock files on a load). A thread resumed from a save does not run the level script's precache calls again, so without the table `shellshock` raised "not precached" for a name the script had precached before the save (maps/_utility.gsc:1403-1409 precaches "default" in the load phase and uses it when the player dies). Saves of formats 1 to 12 have no table; TODO(spec): their names cannot be recovered, so a shell shock after loading one still fails.
+- Format 13 adds the precacheshellshock names (the shell shock config-string table, `precacheshellshock` 0x4f35e0; the records are re-read from the shock files on a load). A thread resumed from a save does not run the level script's precache calls again, so without the table `shellshock` raised "not precached" for a name the script had precached before the save (maps/_utility.gsc:1403-1409 precaches "default" in the load phase and uses it when the player dies). Saves of formats 1 to 12 have no table and the stream holds nothing the names could be rebuilt from, so a shell shock after loading one still fails for a name the level script precached before the save (a fact of the old format, not an open question).
 - Format 16 adds three actor fields the original keeps in the actor struct it writes whole: the alive flag (+0x25c, cleared by the die
   callback 0x4ff530), the traverse animscript key (+0x208, copied from the begin node by 0x543760) and the traverse mode (+0x210). The
   state stack was already saved, so an actor saved in the negotiation state (9) came back without its key and ran
   `animscripts/traverse/` with an empty name ("script not found"); a dying actor came back counted as alive. Older formats derive the
-  alive flag from the death state on the stack; their traverse key stays lost (TODO(spec)).
+  alive flag from the death state on the stack; their traverse key is not in the stream and stays lost.
+- Format 18 adds the client movement state, see "Client movement state" below. Formats 1 and 3 to 17 still load; a save of format 17 or older gives no state and the front end starts as it did before (standing, at rest, with the spawn slide).
 - Format 17 writes a freed entity as its identity only (number, classname, kind flags, its removed script object, then a set
   "freed" flag) and nothing else. The original writes only the entities in use (byte +0xa4, section 3 above), so a freed
   entity's state never comes back; openiw2 keeps freed entities in its list (numbers are not reused, unlike the original's
@@ -207,7 +208,7 @@ The original body cannot be reproduced (section 2.3), so openiw2 writes its own 
   limit of the loader. A loaded freed entity, and every entity freed during play at the next script frame end, also drops its
   animation state, attachments and scripted placement (World::releaseFreedEntityState). Formats up to 16 still load with full
   records.
-- The loader accepts formats 1 and 3 to 17 (`saveFormatLoadable`). Formats 13 and 14 were once left out of that list although the
+- The loader accepts formats 1 and 3 to 18 (`saveFormatLoadable`). Formats 13 and 14 were once left out of that list although the
   reader handles them, so such saves were refused with "openiw2 save format 14, expected 15".
 - A load rebuilds the actors' predicted state stack (`ActorAi::predicted`, the copy the animscripted pop checks) from the saved stack; the original keeps it in the actor struct, which it writes whole (TODO(spec): not verified byte by byte). Without it a restored actor in the animscripted state could not pop it and re-entered animscripts/scripted main with no arguments ("expected an animation, got undefined", scripted.gsc:22).
 - Contents (src/game/savestate.cpp): the script VM (objects, arrays, threads with frames, locals, stacks, references, wait/endon state,
@@ -220,9 +221,28 @@ The original body cannot be reproduced (section 2.3), so openiw2 writes its own 
   rebuilt rather than restored (animation playback, AI state machine, paths, vehicles, turrets, missiles, perception) is listed as
   TODO(spec) in the header of savestate.cpp.
 - Player on a turret: the saved player eFlags (0x300 bits), use state and each turret's in-use flag and owner are restored; the player's turret
-  pointer (ps+0x568) is rebound to the turret that names the player as owner, with its view clamp recomputed from the arcs. A save that says
+  reference (ps+0x568) is rebound to the turret that names the player as owner, with its view clamp recomputed from the arcs. A save that says
   "on a turret" with no such turret drops the on-turret state. Without the rebind the client kept the turret view (fov 55, no gun, no way off).
-  TODO(spec): how the exe rebinds ps+0x568 on a load.
+  The original needs no rebind: the turret use (0x51db8d) stores the turret's entity NUMBER (the word at entity +8) in ps+0x568, and its readers
+  (0x534ce6, 0x535141) multiply it by the entity stride to index the entity array. The field lies inside the client record that is saved whole
+  (next paragraph) and is not one of the pointer fields the writer converts, so it comes back as the same number, and entity numbers are kept by the
+  save. openiw2 holds a pointer instead of the number, hence the rebind.
+- Client movement state (format 18). The original saves the client record whole: 0x4e17c0 copies the 0x86b8-byte client (the player state is
+  its first part) and writes it delta-coded against a baseline; before that it clears the player-state event ring (client +0x80..+0xa4, the
+  stores at 0x4e17e9..0x4e182f) and converts the two entity pointers at +0x8674 / +0x8678 to entity numbers; the loader 0x4e1910 (called from
+  0x4e4fbf) reads the record back and does nothing else to it, so a load continues with the saved velocity, stance, view height and transition,
+  pm flags and time, view angles and so on, and does not run the spawn (no spawn slide, no stand-up). openiw2's client state lives in the front
+  end, not in the world, so the front end hands a copy to the world before each server frame and the save writes it after the world state:
+  a presence byte, then velocity, on-ground, ladder state and surface normal, the jump state (flag, origin z, last jump stamp), pm_time, the
+  stance and the view-height target, current view height and the running transition (start stamp, direction), lean, the aim-down-sights flags,
+  the mantle state, the foliage stamp, the movement flags (backward, spawn slide, landing timer, prone aim latch), aim spread, bob cycle, the
+  hold-breath flag, timer and scale, the prone body yaw, the smoothed horizontal velocity, and the view pitch and yaw. Time stamps are written
+  as offsets from the client clock and re-based on load. Not saved, as in the original: the event ring (footsteps, jumps and landings are
+  produced again by the moves that follow), the third-person animation events and the landing result that was already applied to health, and
+  the per-command history (rebuilt by the next command). The origin comes from the player entity and the movement type from the link and
+  health state, which the world restores itself. A load that finds the block restores these and skips the spawn slide; a save without it
+  (format 17 or older, or a world no front end fed) keeps the old behaviour: standing, at rest, the origin and yaw of the player entity,
+  the spawn slide of 100 ms.
 
 ## 6. Save/load menu drawing (FEEDER_SAVEGAMES, ui/save_load.menu)
 

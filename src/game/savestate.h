@@ -2,6 +2,8 @@
 // followed by a zlib-deflated openiw2 body (magic "OIW2SAVE"), which holds the VM and World state (World::saveState).
 #pragma once
 
+#include "game/pmove.h"
+#include "script/stateio.h"
 #include "ui/savegame.h"
 
 #include <cstdint>
@@ -13,7 +15,7 @@ namespace iw2::game {
 class World;
 
 constexpr char kStateMagic[8] = {'O', 'I', 'W', '2', 'S', 'A', 'V', 'E'};
-constexpr uint32_t kStateVersion = 17; // 17: a freed entity is written as its identity only; 16: the developer_script mode of each script file and the code size of each thread frame (the pc belongs to that layout); the actor alive flag, traverse animscript key and traverse mode; 15: the vehicle body box of the first think; 14: the rockets' missile AI fields; 13: the precacheshellshock names; 12: the synced notetrack source (anim state +0); 11: the threads' filing order; 10: the actor delayed death (+0xb4); 9: the sentient enemy event time (+0x20); 8: the touch records; 7: the corpse table; 2: movie-pending flag (0x1c60fe4) after the level change; 3: vehicle setswitchnode replacement;
+constexpr uint32_t kStateVersion = 18; // 18: the front end's movement state (velocity, stance, view, pm state); 17: a freed entity is written as its identity only; 16: the developer_script mode of each script file and the code size of each thread frame (the pc belongs to that layout); the actor alive flag, traverse animscript key and traverse mode; 15: the vehicle body box of the first think; 14: the rockets' missile AI fields; 13: the precacheshellshock names; 12: the synced notetrack source (anim state +0); 11: the threads' filing order; 10: the actor delayed death (+0xb4); 9: the sentient enemy event time (+0x20); 8: the touch records; 7: the corpse table; 2: movie-pending flag (0x1c60fe4) after the level change; 3: vehicle setswitchnode replacement;
                                       // 4: setturretanim node / flag and the AI gunner pose fields of turrets (version 3 still loads)
                                       // 5: the collmap brush of a vehicle (VehicleState::collmap)
                                       // 6: the AI fog sight limit and the renderer fog record (World::clientFog)
@@ -21,6 +23,14 @@ constexpr uint32_t kStateVersion = 17; // 17: a freed entity is written as its i
 // The body formats the loader reads: every format since 1 except 2 (dropped when format 3 was introduced). Formats 13 and 14 were
 // once missing from the accepted list although the reader handles them, so such saves were refused.
 constexpr bool saveFormatLoadable(uint32_t ver) { return ver >= 1 && ver <= kStateVersion && ver != 2; }
+
+// The movement state block of format 18 (docs/spec/savegame.md "Client movement state"). Time stamps are kept as ages (clock minus
+// stamp), so a state applied to a client whose clock restarted on a load keeps its timers.
+SavedClientMove captureClientMove(const PlayerState& ps, float pitch, float yaw);
+// Puts a saved state into a fresh PlayerState (the origin is not part of it: it comes from the player entity).
+void applyClientMove(const SavedClientMove& m, PlayerState& ps);
+void writeClientMove(script::StateWriter& w, const SavedClientMove& m);
+SavedClientMove readClientMove(script::StateReader& r);
 
 struct SaveRequest {
     std::string name;                // save name without "save/" and ".svg" (header +0x460)

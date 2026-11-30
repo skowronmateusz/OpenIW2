@@ -7,6 +7,7 @@
 #include "script/vm.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -318,6 +319,20 @@ void worldRoundTrip() {
     }
     // The renderer fog record travels with the save (0x402d60 -> gfx 0x1000bca0); the level script does not resend it on a load.
     a.clientFog.command(0, 3000, 0.562f, 0.57f, 0.59f, 0, a.timeMs());
+    // The front end's movement state (format 18): velocity, stance, view and pm state travel with the save.
+    iw2::game::PlayerState moving;
+    moving.timeMs = 90000;
+    moving.velocity = {120.0f, -35.5f, 40.0f};
+    moving.stance = iw2::game::Stance::Crouch;
+    moving.viewHeightTarget = 40;
+    moving.viewHeight = 47.5f;
+    moving.transitionStartMs = 89900;
+    moving.transitionDown = true;
+    moving.lean = -0.25f;
+    moving.pmTimeMs = 80;
+    moving.spawnSlide = false;
+    moving.onGround = true;
+    a.clientMove = iw2::game::captureClientMove(moving, 12.5f, 271.0f);
     iw2::game::SaveRequest req;
     req.name = "test";
     req.description = "round trip";
@@ -336,6 +351,28 @@ void worldRoundTrip() {
     }
     iw2::game::restoreSave(b, ls);
     if (b.player()) CHECK(b.compassPings().endMs(b.player()->number) == 0);
+    {
+        CHECK(b.clientMove.present && b.clientMove.pitch == 12.5f && b.clientMove.yaw == 271.0f);
+        iw2::game::PlayerState fresh;
+        fresh.origin = {1, 2, 3};
+        fresh.timeMs = 500;
+        iw2::game::applyClientMove(b.clientMove, fresh);
+        CHECK(fresh.origin[0] == 1 && fresh.origin[2] == 3 && fresh.timeMs == 500);
+        CHECK(fresh.velocity[0] == 120.0f && fresh.velocity[1] == -35.5f && fresh.velocity[2] == 40.0f);
+        CHECK(fresh.stance == iw2::game::Stance::Crouch && fresh.viewHeightTarget == 40 && fresh.viewHeight == 47.5f);
+        CHECK(fresh.transitionDown && fresh.transitionStartMs == 400 && fresh.lean == -0.25f && fresh.pmTimeMs == 80 && fresh.onGround);
+        // A format 17 save (no movement block) still loads: the state is absent and the front end starts as before.
+        iw2::game::LoadedSave old = ls;
+        const uint32_t v17 = 17;
+        std::memcpy(old.body.data() + sizeof iw2::game::kStateMagic, &v17, 4);
+        iw2::script::StateWriter blockOnly; // a format 17 stream ends before the block
+        iw2::game::writeClientMove(blockOnly, a.clientMove);
+        old.body.resize(old.body.size() - blockOnly.bytes.size());
+        iw2::game::World c(vfs, ls.info.mapName);
+        c.prepareStart();
+        iw2::game::restoreSave(c, old);
+        CHECK(!c.clientMove.present);
+    }
     {
         const iw2::game::FogConsts fa = a.clientFog.consts(a.timeMs()), fb = b.clientFog.consts(b.timeMs());
         CHECK(fb.active && !fb.exponential && fb.scale == fa.scale && fb.shift == fa.shift && fb.color[2] == fa.color[2]);
@@ -470,11 +507,62 @@ void freedEntitiesStaySmall() {
 // Every body format the reader has branches for is accepted (formats 13 and 14 were once refused); format 2 and unknown ones are not.
 void formatGate() {
     using iw2::game::saveFormatLoadable;
-    for (uint32_t v : {1u, 3u, 12u, 13u, 14u, 15u, iw2::game::kStateVersion}) CHECK(saveFormatLoadable(v));
+    for (uint32_t v : {1u, 3u, 12u, 13u, 14u, 15u, 17u, iw2::game::kStateVersion}) CHECK(saveFormatLoadable(v));
     for (uint32_t v : {0u, 2u, iw2::game::kStateVersion + 1}) CHECK(!saveFormatLoadable(v));
 }
 
+// The movement block alone: write, read, apply onto a client with another clock; the origin and the event ring stay the client's own.
+void clientMoveRoundTrip() {
+    iw2::game::PlayerState ps;
+    ps.timeMs = 123456;
+    ps.origin = {10, 20, 30};
+    ps.velocity = {250, -10, 0};
+    ps.stance = iw2::game::Stance::Prone;
+    ps.viewHeightTarget = 11;
+    ps.viewHeight = 30;
+    ps.transitionStartMs = 123400;
+    ps.lastJumpMs = 123000;
+    ps.jumping = true;
+    ps.jumpOriginZ = 55;
+    ps.ads = true;
+    ps.holdingBreath = true;
+    ps.breathTimerMs = 700;
+    ps.proneYaw = 91;
+    ps.bobCycle = 77;
+    ps.mantling = true;
+    ps.mantleFlags = 5;
+    ps.eventSeq = 9; // not saved
+    iw2::script::StateWriter w;
+    iw2::game::writeClientMove(w, iw2::game::captureClientMove(ps, -30.0f, 181.0f));
+    iw2::game::writeClientMove(w, iw2::game::SavedClientMove{}); // an absent block is one byte
+    iw2::script::StateReader r(w.bytes.data(), w.bytes.size());
+    const iw2::game::SavedClientMove m = iw2::game::readClientMove(r);
+    const iw2::game::SavedClientMove none = iw2::game::readClientMove(r);
+    CHECK(m.present && !none.present);
+    iw2::game::PlayerState now;
+    now.origin = {1, 1, 1};
+    now.timeMs = 1000;
+    now.eventSeq = 2;
+    iw2::game::applyClientMove(m, now);
+    CHECK(now.origin == (iw2::game::Vec{1, 1, 1}) && now.timeMs == 1000 && now.eventSeq == 2);
+    CHECK(now.velocity == (iw2::game::Vec{250, -10, 0}));
+    CHECK(now.stance == iw2::game::Stance::Prone && now.viewHeightTarget == 11 && now.viewHeight == 30.0f);
+    CHECK(now.transitionStartMs == 1000 - 56 && now.lastJumpMs == 1000 - 456);
+    CHECK(now.jumping && now.jumpOriginZ == 55.0f && now.ads && now.holdingBreath && now.breathTimerMs == 700);
+    CHECK(now.proneYaw == 91.0f && now.bobCycle == 77 && now.mantling && now.mantleFlags == 5u);
+    CHECK(m.pitch == -30.0f && m.yaw == 181.0f);
+    // "no transition running" stays -1
+    ps.transitionStartMs = -1;
+    iw2::script::StateWriter w2;
+    iw2::game::writeClientMove(w2, iw2::game::captureClientMove(ps, 0, 0));
+    iw2::script::StateReader r2(w2.bytes.data(), w2.bytes.size());
+    iw2::game::PlayerState n2;
+    iw2::game::applyClientMove(iw2::game::readClientMove(r2), n2);
+    CHECK(n2.transitionStartMs == -1);
+}
+
 int main() {
+    clientMoveRoundTrip();
     formatGate();
     vmRoundTrip();
     developerModeSave();

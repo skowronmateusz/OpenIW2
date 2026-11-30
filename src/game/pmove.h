@@ -172,6 +172,14 @@ struct PlayerState {
     std::array<float, 2> oldVelocity{}; // ps+0x2c: horizontal velocity smoothed by min(frametime, 1) per step (inertia check)
 };
 
+// The part of the front end's movement state a savegame keeps (docs/spec/savegame.md "Client movement state"): the player state
+// and the view angles. Filled by the front end before a save is built (captureClientMove, savestate.h), applied after a load.
+struct SavedClientMove {
+    bool present = false;
+    PlayerState ps;
+    float pitch = 0, yaw = 0;
+};
+
 // Appends an event (PM_AddEvent 0x4fb3b0: nothing for event 0).
 void addPlayerEvent(PlayerState& ps, int event, int parm = 0);
 

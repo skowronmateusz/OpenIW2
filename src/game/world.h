@@ -735,6 +735,10 @@ public:
     // 0x4e3804 and load 0x4e4c11), so a loaded save keeps its fog although the level script does not run again
     // (docs/spec/render-hints.md "Fog across a savegame load"). Saved by saveState / restored by loadState.
     FogState clientFog;
+    // The front end's movement state (velocity, stance, view height, pm flags and times, view angles): kept here for the save
+    // (the original saves the whole client record, docs/spec/savegame.md "Client movement state"), refreshed by the front end
+    // before each server frame and set by a load. present == false: no front end fed it, or the save is older than format 18.
+    SavedClientMove clientMove;
 
     Entity* player() { return player_; }
     const std::vector<std::unique_ptr<Entity>>& entities() const { return entities_; }
