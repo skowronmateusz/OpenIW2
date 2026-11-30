@@ -875,9 +875,6 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     if (hit && isSentient(*hit) && shooter.isActor && hit->obj->get("team").toString() == shooter.obj->get("team").toString()) return;
     int surface = int((tr.surfaceFlags >> 20) & 0x1f);
     if (hit && isSentient(*hit) && surface == 0) surface = 7;
-    static const char* const kSurfaceAlias[] = {"default", "bark", "brick", "carpet", "cloth", "concrete", "dirt", "flesh",
-                                                "foliage", "glass", "grass", "gravel", "ice", "metal", "mud", "paper",
-                                                "plaster", "rock", "sand", "snow", "water", "wood", "asphalt"};
     if (surface >= 23) return;
     auto flag = [&](const char* key) {
         if (!def) return false;
@@ -886,61 +883,110 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     };
     const bool rifle = flag("riflebullet"), ap = flag("armorpiercing");
     const Vec3 at = tr.endPos;
-    if (!shooter.isPlayer) {
-        // 0x4b8140 / 0x4b8040: the start is the weapon's tag_flash (0x4abb20), else the entity origin raised by 60 (stand; 40
-        // crouched and 11 prone by eFlags 0x4 / 0x8, not tracked here). The player's own shots start at the view origin
-        // (the whiz below then always rejects them: closest approach < 64).
-        // TODO(spec): [stays: the fallback applies only to a model without tag_flash] the actor's eFlags, which no field here tracks.
-        Vec3 from{};
-        if (!entityTagPosition(shooter.number, "tag_flash", from)) {
-            from = shooter.obj->get("origin").isVector() ? shooter.obj->get("origin").asVector() : Vec3{0, 0, 0};
-            from[2] += 60.0f;
-        }
-        // No tracer for eType 1 (players, above) nor eType 0xc (live vehicles: the vehicle spawn 0x50d863 stores 0xc, the
-        // dead vehicle is 0xb); actors are 9 and draw tracers (after the cg_tracerchance roll in the viewer).
-        if (!shooter.vehicle) {
-            mpArchiveEvent({ArchivedEvent::Tracer, {}, {}, from, at});
-            if (!killcam) tracerEvents_.push_back({from, at});
-        }
-        // 0x4b79f0 (always called from 0x4b8140, also for eType 1 / 0xc): the "whizby" alias (0xf5bc64) plays, with entity
-        // number 0x7fe, 16 units back along the path from the closest point to the view origin when that point is at
-        // least 64 units from both the start and the end of the path and within 140 units of the view.
-        // The cg_tracerchance > 0 gate of 0x4b8140 always passes (default 0.4, nothing shipped changes it). 0x4b8040 is the start
-        // point above; it fails only for an entity without a client model.
-        if (player_) {
-            const Vec3 view = eyePosition(*player_);
-            const Vec3 dv = sub(at, from);
-            const float total = len(dv);
-            if (total > 0.0f) {
-                const Vec3 dir = scale(dv, 1.0f / total);
-                const float t = dot(sub(view, from), dir);
-                if (t >= 64.0f && t + 64.0f <= total) {
-                    const Vec3 q = add(from, scale(dir, t));
-                    if (len(sub(q, view)) <= 140.0f) {
-                        const Vec3 at16 = sub(q, scale(dir, 16.0f));
-                        if (!killcam) startSound("whizby", &at16);
-                    }
-                }
-            }
-        }
-    }
-    // The killcam (docs/spec/mp-hud.md "Killcam"): the events are archived with the server frame and replayed from the
-    // archive; a client in the killcam does not see the live ones.
-    auto impactSound = [&](const std::string& alias) {
-        mpArchiveEvent({ArchivedEvent::Sound, alias, {}, at, {}, -1, -1});
-        if (!killcam) startSound(alias, &at);
-    };
-    if (hit && hit->isPlayer) {
-        impactSound(std::string(rifle ? "bullet_large_" : "bullet_small_") + kSurfaceAlias[surface]);
-        return;
-    }
-    const int type = ap ? 6 : rifle ? 2 : 0;
-    impactSound(std::string(ap ? "bullet_ap_" : rifle ? "bullet_large_" : "bullet_small_") + kSurfaceAlias[surface]);
+    // The tracer and the whiz-by: for an actor or vehicle shooter (single player), and in multiplayer for every client but the local
+    // one, whose own shots the view model's muzzle draws (the original's 0x4d7a50 skips the tracer of the first-person client).
+    const bool localShooter = shooter.isPlayer && (!mp_ || &shooter == player_);
+    if (!shooter.isPlayer || !localShooter) bulletTracer(shooter, at, killcam);
     const Vec3 n{tr.normal[0], tr.normal[1], tr.normal[2]};
     Vec3 d = sub(end, start);
     const float l = len(d);
     if (l > 0) d = scale(d, 1.0f / l);
     const Vec3 reflect = add(d, scale(n, -2.0f * dot(d, n)));
+    // The events of the 1.3 server (docs/spec/net.md section 13): Bullet_Fire sends one for a hit on anything but a client, the damage
+    // code two for a hit on a client (everybody but the victim sees the flesh impact, the victim hears its own).
+    if (mp_ && !mpRemote_ && shooter.isPlayer) {
+        const int shooterClient = mpClientOf(shooter);
+        const bool spread = lowerStr(def && def->count("weaponclass") ? def->at("weaponclass") : std::string()) == "spread";
+        MpState::BulletHit h;
+        h.shooter = shooterClient;
+        h.at = at;
+        if (hit && hit->isPlayer) {
+            const int victim = mpClientOf(*hit);
+            h.event = rifle ? 0xb7 : 0xb6;
+            h.surface = 7;
+            h.normal = h.reflect = d;
+            h.hidden = victim;
+            mp_->bulletHits.push_back(h);
+            h.event = rifle ? 0xba : 0xb9;
+            h.hidden = -1;
+            h.only = victim;
+            mp_->bulletHits.push_back(h);
+        } else {
+            h.event = spread ? 0xb5 : rifle ? 0xb7 : 0xb6;
+            h.surface = surface;
+            h.normal = n;
+            h.reflect = reflect;
+            mp_->bulletHits.push_back(h);
+        }
+        if (mp_->bulletHits.size() > 512) mp_->bulletHits.erase(mp_->bulletHits.begin(), mp_->bulletHits.begin() + 256);
+    }
+    if (hit && hit->isPlayer) {
+        const std::string sound = rifle ? "bullet_large_" : "bullet_small_";
+        // Multiplayer: a client hit by someone else shows the flesh impact (blood) at the point, the hit client itself only hears it.
+        if (mp_ && hit != player_) playBulletImpact(rifle ? 2 : 0, 7, sound, at, d, d, killcam);
+        else playBulletImpact(-1, surface, sound, at, d, d, killcam);
+        return;
+    }
+    playBulletImpact(ap ? 6 : rifle ? 2 : 0, surface, ap ? "bullet_ap_" : rifle ? "bullet_large_" : "bullet_small_", at, n, reflect, killcam);
+}
+
+// The tracer of a shot and the whiz-by of a bullet passing the view (the client's 0x4b8140 / 0x4d7a50). The start is the shooter's
+// tag_flash (0x4abb20, 0x4d7930), else the entity origin raised by the stance's eye height (60 stand, 40 crouched, 11 prone; the actor's
+// eFlags are not tracked here). The whiz-by (0x4b79f0) plays the "whizby" alias, with entity number 0x7fe, 16 units back along the path
+// from the closest point to the view origin when that point is at least 64 units from both the start and the end of the path and
+// within 140 units of the view.
+// TODO(spec): [stays: the fallback applies only to a model without tag_flash] the actor's eFlags, which no field here tracks.
+void World::bulletTracer(const Entity& shooter, const Vec3& at, bool killcam) {
+    Vec3 from{};
+    if (!entityTagPosition(shooter.number, "tag_flash", from)) {
+        from = shooter.obj->get("origin").isVector() ? shooter.obj->get("origin").asVector() : Vec3{0, 0, 0};
+        float height = 60.0f;
+        if (mp_ && shooter.isPlayer)
+            if (const int c = mpClientOf(shooter); c >= 0 && mp_->clients[size_t(c)].animInput.valid) {
+                const int target = mp_->clients[size_t(c)].animInput.move.viewHeightTarget;
+                height = target <= 11 ? 11.0f : target <= 40 ? 40.0f : 60.0f;
+            }
+        from[2] += height;
+    }
+    // No tracer for the live vehicles (the vehicle spawn 0x50d863 stores entity type 0xc, the dead vehicle 0xb); actors are 9 and draw
+    // tracers (after the cg_tracerchance roll in the viewer).
+    if (!shooter.vehicle) {
+        mpArchiveEvent({ArchivedEvent::Tracer, {}, {}, from, at});
+        if (!killcam) tracerEvents_.push_back({from, at});
+    }
+    // The cg_tracerchance > 0 gate of 0x4b8140 always passes (default 0.4, nothing shipped changes it).
+    if (player_) {
+        const Vec3 view = eyePosition(*player_);
+        const Vec3 dv = sub(at, from);
+        const float total = len(dv);
+        if (total > 0.0f) {
+            const Vec3 dir = scale(dv, 1.0f / total);
+            const float t = dot(sub(view, from), dir);
+            if (t >= 64.0f && t + 64.0f <= total) {
+                const Vec3 q = add(from, scale(dir, t));
+                if (len(sub(q, view)) <= 140.0f) {
+                    const Vec3 at16 = sub(q, scale(dir, 16.0f));
+                    if (!killcam) startSound("whizby", &at16);
+                }
+            }
+        }
+    }
+}
+
+// The sound and the effects of one bullet impact (the table of the impact effects, docs/spec/effects.md "Bullet impacts"). `type` -1
+// plays the sound only (a hit on the hit client itself).
+void World::playBulletImpact(int type, int surface, const std::string& soundBase, const Vec3& at, const Vec3& n, const Vec3& reflect,
+                             bool killcam) {
+    static const char* const kSurfaceAlias[] = {"default", "bark", "brick", "carpet", "cloth", "concrete", "dirt", "flesh",
+                                                "foliage", "glass", "grass", "gravel", "ice", "metal", "mud", "paper",
+                                                "plaster", "rock", "sand", "snow", "water", "wood", "asphalt"};
+    if (surface < 0 || surface >= 23) return;
+    // The killcam (docs/spec/mp-hud.md "Killcam"): the events are archived with the server frame and replayed from the
+    // archive; a client in the killcam does not see the live ones.
+    const std::string alias = soundBase + kSurfaceAlias[surface];
+    mpArchiveEvent({ArchivedEvent::Sound, alias, {}, at, {}, -1, -1});
+    if (!killcam) startSound(alias, &at);
+    if (type < 0) return;
     std::string normalFx = impactEffect(type, surface), reflectFx = impactEffect(type + 1, surface);
     // cg_blood (cgame bool, default 1, read at 0x4b823d): off, every flesh hit plays flesh_hit_noblood.efx along the normal and no
     // reflect effect, and the 330 ms timer is not touched.
@@ -949,7 +995,7 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     if (surface == 7 && !blood) {
         normalFx = "fx/impacts/flesh_hit_noblood.efx";
         reflectFx.clear();
-    } else if (surface == 7) {
+    } else if (surface == 7 && !mp_) { // the multiplayer handler (MP 0x4d7ae0) has no spacing of the blood, only cg_blood
         if (timeMs_ - lastBloodMs_ < 330) {
             normalFx = "fx/impacts/flesh_hit_noblood.efx";
             reflectFx.clear();
@@ -965,6 +1011,11 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     // The mark the effect data omits (docs/spec/material.md, impactMarkFallback): a mark-only event, not part of the killcam archive.
     if (const std::string mark = impactMarkFallback(type, surface); !mark.empty() && !killcam) fxEvents_.push_back({mark, at, n, -1, {}, false, true});
     ++stats.bulletImpacts;
+}
+
+std::vector<MpState::BulletHit> World::mpTakeBulletHits() {
+    if (!mp_) return {};
+    return std::exchange(mp_->bulletHits, {});
 }
 
 const AccuracyGraph* World::accuracyGraph(const std::string& weaponName, bool targetClient) {

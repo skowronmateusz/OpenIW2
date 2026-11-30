@@ -32,6 +32,21 @@ constexpr bool alphaRejected(AlphaFunc f, uint8_t alpha) {
     return false;
 }
 
+// The depth test of state word 1 (file offset 0x30, mask 0xe), values of the statemap variable list of the 1.3 MP renderer
+// (0x1018fa30): 2 Disable, 4 LessEqual, 8 Equal, 0xc Always; the write bit is 1. The shipped team head icons (headicon_<nation>) and the
+// talk balloon test LessEqual, the numbered / voice / disconnected icons and the objective points do not test at all.
+enum class DepthFunc : uint8_t { Unknown = 0, Disable, LessEqual, Equal, Always };
+constexpr DepthFunc decodeDepthTest(uint32_t stateWord1) {
+    switch (stateWord1 & 0xe) {
+        case 0x2: return DepthFunc::Disable;
+        case 0x4: return DepthFunc::LessEqual;
+        case 0x8: return DepthFunc::Equal;
+        case 0xc: return DepthFunc::Always;
+        default: return DepthFunc::Unknown;
+    }
+}
+constexpr bool decodeDepthWrite(uint32_t stateWord1) { return (stateWord1 & 1) != 0; }
+
 // r_aaSamples for the scene passes: 1 (off), 2, 4 or 8. openiw2 defaults to 4, the original to 1 (docs/spec/material.md "Multisampling").
 constexpr int kDefaultAaSamples = 4;
 inline int parseAaSamples(const std::string& v) {

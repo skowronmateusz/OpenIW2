@@ -459,8 +459,14 @@ public:
     // the script head icons of the local view, the client under the crosshair, the team filter of objectives.
     std::vector<MpObituary> takeMpObituaries();
     ObituaryLine mpObituaryLine(const MpObituary& ev);
-    struct MpHeadIcon { Vec3 pos{}; std::string material; float size = 10; };
-    std::vector<MpHeadIcon> mpHeadIcons() const;
+    // A world sprite above a player's head (docs/spec/mp-hud.md "Head icons"): `depthTested` is the material's depth test (state word
+    // 1), `constantSize` the cg_constantSizeHeadIcons form (the sprite then stands on its point, not centred on it).
+    struct MpHeadIcon { Vec3 pos{}; std::string material; float size = 10; bool depthTested = false; };
+    std::vector<MpHeadIcon> mpHeadIcons();
+    // Whether the sprite of an icon is seen from `eye`: an icon whose material tests the depth is hidden by the map between
+    // the eye and its point (the renderer's depth test, decided on the point), the others are always seen.
+    bool mpHeadIconSeen(const Vec3& eye, const MpHeadIcon& icon) const;
+    bool mpHeadIconDepthTested(const std::string& material);
     // Killcam (src/game/mpkillcam.cpp, docs/spec/mp-hud.md "Killcam"). The local client's killcam view: active while it is a
     // spectator of a client with a positive archivetime; the followed client's archived eye, view angles and weapon at
     // now - archivetime, interpolated by lerpFrac between the two archived frames around it.
@@ -612,12 +618,16 @@ public:
         // list (from otherEntityNum, 0 none), and the attack held (eFlags 0x40).
         int turretMapIndex = 0;
         bool firing = false;
+        // The aim flag of the entity state (eFlags 0x40000, the player state's pm_flags 0x40) and the lean fraction: the
+        // animation's weapon position and its walk (docs/spec/mp-players.md "Aiming and the walk of a puppet").
+        bool aiming = false;
+        float lean = 0;
     };
     void mpStartRemote();
     void mpSetRemotePlayers(const std::vector<RemotePlayer>& players);
     // An entity event of another player from the snapshots (docs/spec/net.md section 13): the weapon it holds, and for
-    // the fire events the shot's sound, compass ping and impact (traced here, no damage), reload and melee sounds, the
-    // third-person fire / reload animations. pitch: the player's view pitch.
+    // the fire events the shot's sound and compass ping (the impacts come with mpRemoteBulletHit), reload and melee sounds, the
+    // third-person fire / reload animations. pitch: the player's view pitch (unused now that the fire event traces nothing).
     void mpRemotePlayerEvent(int client, int event, const std::string& weapon, float pitch);
     // Another event of the followed client in a network killcam (reload, melee swipe, throw): its sound as the own view's.
     void mpRemoteFollowEvent(int event, const std::string& weapon);
@@ -631,7 +641,7 @@ public:
     // A shot of the followed client in a network killcam: from its sent eye along its view, as the local view's shot
     // (fire sound without a position, impact, tracer; no damage in the client's world).
     void mpRemoteFollowShot(const std::string& weapon, const Vec3& eye, const Vec3& forward, bool lastShot);
-    void mpSetRemotePlayerWeapon(int client, const std::string& weapon, float lean);
+    void mpSetRemotePlayerWeapon(int client, const std::string& weapon);
     // From the snapshots as well (src/netgame/remoteview.cpp): the HUD elements the server shows this client, the
     // objectives, obituary events (taken by the front end as in a local game) and script entities with models
     // (wire number -> puppet; mapNumber >= 0 moves the map entity of that number instead).
@@ -667,6 +677,12 @@ public:
     void mpPushRemoteObituary(const MpObituary& ob);
     // A network client plays an explosion event of the server (docs/spec/net.md section 13): the sounds and effects of
     // the grenade or rocket explosion at the point, without damage.
+    // The bullet impact events of the 1.3 protocol (docs/spec/net.md section 13) the server world records and the network server sends
+    // (events 0xb5, 0xb6, 0xb7 and, to the victim, 0xb9, 0xba).
+    std::vector<MpState::BulletHit> mpTakeBulletHits();
+    // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
+    // `shooter` is the client's world slot (< 0 unknown).
+    void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter);
     void mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface);
     // A network client's grenade bounce event (MP cgame 0x4e1524): grenade_bounce_<surface> at the drawn missile of
     // that wire number and the impact table's grenade bounce effect.
@@ -1439,6 +1455,11 @@ public:
     bool takesDamage(const Entity& e) const;
     void bulletImpact(Entity& shooter, const std::map<std::string, std::string>* def, const Vec3& start, const Vec3& end,
                       const TraceResult& tr, Entity* hit);
+    // The sound and effects of one impact (the table type 0 small, 2 large, 4 shotgun, 6 armor piercing; `soundBase` the alias
+    // prefix) and the tracer with its whiz-by, shared by the traced shot and the network client's impact events.
+    void playBulletImpact(int type, int surface, const std::string& soundBase, const Vec3& at, const Vec3& normal, const Vec3& reflect,
+                          bool killcam);
+    void bulletTracer(const Entity& shooter, const Vec3& at, bool killcam);
     int64_t lastBloodMs_ = -100000; // time of the last flesh impact with blood (0xf7e8c0)
     bool canSee(Entity& from, Entity& to);
     void noteAiShot(const Entity& shooter, const Entity* attacker);

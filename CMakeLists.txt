@@ -107,7 +107,7 @@ add_library(iw2_game
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/actorslide.cpp
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/friendlychain.cpp src/game/friendlychainworld.cpp src/game/grenadehint.cpp
   src/game/actorpath.cpp src/game/actorfollow.cpp src/game/badplace.cpp src/game/spawnchecks.cpp src/game/softlock.cpp src/game/firemonitor.cpp src/game/inventorydiff.cpp src/game/grenades.cpp src/game/actorgrenade.cpp src/game/actorevents.cpp
-  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/playershadowbody.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
+  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
   src/game/mpremote.cpp src/game/prone.cpp src/game/proneworld.cpp src/game/savestate.cpp src/game/actorfacing.cpp src/game/actorpredict.cpp src/game/rebake.cpp)
 target_include_directories(iw2_game PUBLIC src)
 target_link_libraries(iw2_game PUBLIC iw2_fs iw2_script iw2_assets iw2_ui ZLIB::ZLIB)
@@ -935,6 +935,15 @@ target_link_libraries(test_mpdedicatedclient PRIVATE iw2_netgame)
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME mpdedicatedclient_e2e COMMAND test_mpdedicatedclient)
   set_tests_properties(mpdedicatedclient_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}" TIMEOUT 300)
+endif()
+add_executable(test_bytedirs tests/test_bytedirs.cpp)
+target_link_libraries(test_bytedirs PRIVATE iw2_game)
+add_test(NAME bytedirs COMMAND test_bytedirs)
+add_executable(test_mpremoteplayers tests/test_mpremoteplayers.cpp)
+target_link_libraries(test_mpremoteplayers PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpremoteplayers_e2e COMMAND test_mpremoteplayers)
+  set_tests_properties(mpremoteplayers_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
 add_executable(test_mpnetcombat tests/test_mpnetcombat.cpp)
 target_link_libraries(test_mpnetcombat PRIVATE iw2_netgame)

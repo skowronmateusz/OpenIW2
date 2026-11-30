@@ -158,7 +158,7 @@ after the opaque surfaces only because its byte is higher.
 The blend comes from state word 0, not from the technique set name, because every scene state map passes it through: source factor bits 0-3,
 destination bits 4-7, operation bits 8-10 (0 Disable, 1 Add), factors 1 Zero, 2 One, 3 SrcColor, 5 SrcAlpha, 6 InvSrcAlpha. Both
 `effect_multiply_nofog` materials multiply (Zero / SrcColor), and 9 of the 22 `unlit_blend` materials are additive. Depth write follows the blend
-(nofog.sm: Enable only for mtlBlendOp Disable), and all shipped materials test LessEqual.
+(nofog.sm: Enable only for mtlBlendOp Disable), and all shipped world and effect materials test LessEqual; the HUD-style sprites (the numbered head icons, the objective points) use no depth test (value 2 of the depth list 0x1018fa30: 2 Disable, 4 LessEqual, 8 Equal, 0xc Always).
 
 Key details. Technique sets are first allocated at their first use (0x1001c280 on a miss of the name hash 0x101d82e8). The material and technique tables
 restart empty at every level start and at vid_restart (0x100131e0 -> 0x100177b0). The soup loader 0x10002a00 registers each soup's material in soup order

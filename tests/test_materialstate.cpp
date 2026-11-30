@@ -121,6 +121,13 @@ int main() {
     CHECK(foggedTechniqueSlot(kTechLightProbe, true, 2) == 11 && foggedTechniqueSlot(kTechLightProbe, false, 2) == kTechLightProbe);
     CHECK(foggedTechniqueSlot(kTechBuildFloatz, true, 1) == kTechBuildFloatz && foggedTechniqueSlot(26, true, 1) == 27);
 
+    // The depth test of state word 1 (statemap value list of the 1.3 MP renderer): the shipped values 4 (blended effect, no depth
+    // write), 5 (opaque), 2 (no test), 8 and 0xc.
+    CHECK(decodeDepthTest(4) == DepthFunc::LessEqual && !decodeDepthWrite(4));
+    CHECK(decodeDepthTest(5) == DepthFunc::LessEqual && decodeDepthWrite(5));
+    CHECK(decodeDepthTest(2) == DepthFunc::Disable && decodeDepthTest(3) == DepthFunc::Disable);
+    CHECK(decodeDepthTest(8) == DepthFunc::Equal && decodeDepthTest(0xc) == DepthFunc::Always && decodeDepthTest(0) == DepthFunc::Unknown);
+
     if (failures) return 1;
     std::printf("materialstate tests passed\n");
     return 0;

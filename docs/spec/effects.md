@@ -352,7 +352,9 @@ their spawn delay are left out (the original lists every element in its two elem
 - Then the tracer (0x4b8140, `cg_tracerChance`). The impact effects carry the bullet marks as Decal elements.
 - Deliberate deviation from the shipped data: where the impact effect of a bullet has no Decal element, OpenIW2 also runs only the Decal elements of another effect (`World::impactMarkFallback`): the map's `bullet_small` effect for that surface, else the global table's, and for snow and ice the global gravel effect, which carries the snow mark. Shipped maps leave rifle hits on dirt and sand without marks (for example `elalamein`), and every bullet on dirt, sand or snow on some maps. Cloth, flesh, foliage, glass and water are excluded.
 - OpenIW2: `World::bulletImpact` (fx events + sounds), penetration (surface flag 0x10, `combat.cpp`) and the tracers
-  (`FxSystem::addTracer`); TODO(spec): dir-byte quantization, the hit entity of the event.
+  (`FxSystem::addTracer`). Multiplayer: the events and their fields (the hit entity field carries the shooter, the direction bytes index
+  the Quake III table) are in docs/spec/net.md "Bullet hit events". TODO(spec): [stays: single player] the dir-byte quantization (0x420c30) and the
+  hit entity of the single player event.
 
 ## Marks (Decal elements)
 

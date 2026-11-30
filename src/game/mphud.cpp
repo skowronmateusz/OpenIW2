@@ -1,6 +1,8 @@
 // Multiplayer HUD feedback, implemented from the spec in docs/spec/mp-hud.md. Server VAs are VAs in the 1.3 Linux dedicated
 // server; client VAs are VAs in the patch 1.3 MP executable.
 #include "game/mphud.h"
+#include "assets/material.h"
+#include "assets/materialstate.h"
 #include "game/world.h"
 
 #include <cctype>
@@ -144,10 +146,10 @@ ObituaryLine World::mpObituaryLine(const MpObituary& ev) {
                         mp_->localClient);
 }
 
-// Script head icons for the local view (0x4dbcc0 / 0x4dbba0): headicon + headiconteam on every active client but the
-// local one (first person), at origin z + 82, size cg_scriptIconSize + 10. TODO(spec): the head tag position (+21), the
-// voice / connection / killcam icons.
-std::vector<World::MpHeadIcon> World::mpHeadIcons() const {
+// Script head icons for the local view (0x4dbcc0 / 0x4dbba0, docs/spec/mp-hud.md "Head icons"): headicon + headiconteam on every
+// active client but the local one (first person), size cg_scriptIconSize + 10. The sprite stands at the head tag (j_head) of the
+// posed body plus 21 units; a client without a posed body (no model or no tag) gets origin z + 82.
+std::vector<World::MpHeadIcon> World::mpHeadIcons() {
     std::vector<MpHeadIcon> out;
     if (!mp_) return out;
     const int localTeam = mpLocalTeam();
@@ -163,12 +165,41 @@ std::vector<World::MpHeadIcon> World::mpHeadIcons() const {
         if (!mpHeadIconVisible(team, localTeam)) continue;
         MpHeadIcon h;
         h.material = icon.asString();
-        h.pos = cl.ent->obj->get("origin").asVector();
-        h.pos[2] += 82.0f;
+        Vec3 head{};
+        if (entityTagPosition(cl.ent->number, "j_head", head)) {
+            h.pos = head;
+            h.pos[2] += 21.0f;
+        } else {
+            h.pos = cl.ent->obj->get("origin").asVector();
+            h.pos[2] += 82.0f;
+        }
         h.size = size;
+        h.depthTested = mpHeadIconDepthTested(h.material);
         out.push_back(h);
     }
     return out;
+}
+
+// The depth test of the icon's material (state word 1, docs/spec/material.md): the icon is a world sprite drawn with that state.
+bool World::mpHeadIconDepthTested(const std::string& material) {
+    auto it = mp_->headIconDepthTested.find(material);
+    if (it != mp_->headIconDepthTested.end()) return it->second;
+    bool tested = false;
+    if (const auto bytes = vfs_.read("materials/" + material)) {
+        try {
+            const assets::Material m = assets::parseMaterial(*bytes);
+            const assets::DepthFunc f = assets::decodeDepthTest(m.stateBits1);
+            tested = f == assets::DepthFunc::LessEqual || f == assets::DepthFunc::Equal;
+        } catch (const std::exception&) {
+        }
+    }
+    mp_->headIconDepthTested[material] = tested;
+    return tested;
+}
+
+bool World::mpHeadIconSeen(const Vec3& eye, const MpHeadIcon& icon) const {
+    if (!icon.depthTested) return true;
+    return collision().traceWorld(eye, icon.pos, {0, 0, 0}, {0, 0, 0}, Contents::Solid).fraction >= 1.0f;
 }
 
 // Crosshair trace (0x4c9700): view origin + 8192 along the view direction, mask 0x2000001, the local client ignored; a hit

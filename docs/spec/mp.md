@@ -217,7 +217,7 @@ the game; the steps are:
   pm_time becomes 2·knockback clamped to 50..200 and pm_flags gets 0x400 (slide), also without a direction. Unlike the single
   player push it has no self-blast reduction. It runs on the damage as the script passes it, before the god check.
 - Entity flag 1 (god) ends the method here. Flag 2 (demigod) reduces a damage that would kill to leave 1 health.
-- For a weapon with a bullet effect: the flesh-impact events 0xb6 / 0xb7 and 0xb9 / 0xba (not implemented here).
+- For a weapon of weapon type 0 (bullet): the flesh-impact events 0xb6 / 0xb7 (everybody but the victim) and 0xb9 / 0xba (the victim), docs/spec/net.md "Bullet hit events" (implemented as `MpState::BulletHit`, sent from the bullet's trace).
 - The accumulated damage and its direction (from the origin when there is no direction).
 - The damage timer: ps+0x90 grows by damage · `player_dmgtimer_timePerPoint` (100) up to `player_dmgtimer_maxTime` (750);
   ps+0x94 copies it; ps+0x98 is the yaw of the direction (0 when none) minus the view yaw.

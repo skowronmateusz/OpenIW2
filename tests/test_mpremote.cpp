@@ -5,6 +5,7 @@
 #include "game/mphud.h"
 #include "game/world.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -67,6 +68,35 @@ int main() {
     CHECK(w.mpClientEntity(3) == nullptr);  // bravo left the snapshot
     if (eb) CHECK(eb->obj->removed);
     CHECK(w.mpClientEntity(0) == nullptr);
+    // The bullet impact events (docs/spec/net.md section 13): the impact's sound and effects at the event's point along its direction
+    // bytes, the shooter's tracer from near its body to the point; a fire event of the puppet traces nothing itself.
+    if (ea) {
+        w.takeFxEvents();
+        w.takeTracerEvents();
+        const Vec3 at{300, 200, 40}, n{0, -1, 0}, refl{0, 0.6f, 0.8f};
+        w.mpRemoteBulletHit(0xb6, at, n, refl, 5, 1);
+        const auto fx = w.takeFxEvents();
+        const auto tracers = w.takeTracerEvents();
+        CHECK(!fx.empty());
+        for (const auto& e : fx) CHECK(e.origin == at);
+        CHECK(tracers.size() == 1);
+        if (!tracers.empty()) {
+            CHECK(tracers[0].to == at);
+            CHECK(std::fabs(tracers[0].from[0] - 110.0f) < 1e-3f && std::fabs(tracers[0].from[1] - 200.0f) < 1e-3f);
+            CHECK(tracers[0].from[2] > 30.0f);
+        }
+        // The victim's own events play the sound alone, and an unknown event nothing.
+        w.mpRemoteBulletHit(0xb9, at, n, n, 7, 1);
+        CHECK(w.takeFxEvents().empty());
+        w.mpRemoteBulletHit(0xb2, at, n, n, 5, 1);
+        CHECK(w.takeFxEvents().empty());
+        CHECK(w.takeTracerEvents().size() == 1);  // the hit event of the victim carries the tracer too (0x4d7be0 ends in 0x4d7a50)
+        // A fire event: the sound and the flash, no impact.
+        w.mpSetRemotePlayerWeapon(1, "kar98k_mp");
+        w.mpRemotePlayerEvent(1, 0x9e, "kar98k_mp", 0.0f);
+        for (const auto& e : w.takeFxEvents()) CHECK(e.entity >= 0);
+        CHECK(w.takeTracerEvents().empty());
+    }
 
     w.mpSetMenuNames({"ingame", "team_britishgerman"});
     CHECK(w.menuNames().size() == 2 && w.menuNames()[1] == "team_britishgerman");

@@ -76,17 +76,31 @@ Per player entity, for the local client's view:
   `cg_youInKillCamSize` default 6); a client with the connection-interrupted flag (entity flag 0x80,
   `headicondisconnected`, `cg_connectionIconSize`); for a teammate (or with the local client a spectator) the voice icon
   while talking, else `headicontalkballoon` while the entity flag 0x200000 (chatting) is set, size `cg_voiceIconSize`.
-- Placement (0x4dbba0): the local client's own entity is skipped in first person. The icon is a world sprite above
-  the head: origin z + 82 when the client has no posed body; with a body a tag position + 21 is used (TODO(spec): the tag and that branch). Size = size dvar + 10 world units;
-  with `cg_constantSizeHeadIcons` (default 0) the size × 0.0043 is a screen fraction instead. The sprite has a minimum
-  screen radius `cg_headIconMinScreenRadius` (default 0.02, 0..1).
+- Placement (0x4dbba0, called with the icon material, the size dvar, a vertical offset and the constant-size flag): the local client's
+  own entity is skipped in first person (the killcam draws it, 0x4dbcc0). The icon is a world sprite above the head. With a posed body
+  (a drawn body model whose skeleton has the tag, found through the entity's body table) the position is the tag `j_head` of that
+  body (tag word 0x19439b6, resolved at 0x4cce70) with z + 21 (0x5c4494); without one the entity's origin with z + 82 (0x5c4490).
+  The offset (0 for the script icon, 16 more per further icon) is added to z. Size = size dvar + 10 world units (0x5c3d34); with
+  `cg_constantSizeHeadIcons` (default 0) the size × 0.0043 (0x5c4060) is a screen fraction instead and the sprite carries the renderer
+  flags 0x3000 (0x2000: constant screen size, 0x1000: the sprite stands on its point instead of being centred on it, its z raised by
+  half its height; the 1.3 MP renderer 0x1003ff40 / 0x1003fb20). The sprite has a minimum screen radius `cg_headIconMinScreenRadius`
+  (default 0.02, 0..1, passed to the renderer as its fifth argument). The call is the renderer's world-sprite entry (command 0x13,
+  written by 0x100219d0 of the MP renderer; queued as a type 4 draw item).
+- Depth: the sprite is drawn with its material's state, so the depth test is the material's (state word 1, mask 0xe, docs/spec/material.md):
+  the nation icons `headicon_american`, `_british`, `_german`, `_russian`, `headicon_quickmessage` and the talk balloon test LessEqual and
+  are hidden by the map, the numbered and `_xenon` variants, `headicon_dead*`, the voice and disconnected icons and the objective points
+  (`objpoint_*`) use no depth test and show through walls. Nothing writes depth.
 
 The gametypes set the icons in `_friendicons.gsc:69-133` (team games with `scr_drawfriend`) and
 `_quickmessages.gsc:731-767` (the talking icon while a quick message plays).
 
-Implemented: `World::mpHeadIcons()` lists the script head icons for the local view (position origin z + 82, size);
-iw2view projects them and draws them over the scene. TODO(spec): the head tag path, the sprite's depth test, the
-voice / connection / killcam icons (no voice or connection state offline).
+Implemented: `World::mpHeadIcons()` lists the script head icons for the local view (position from the `j_head` tag + 21, else origin z + 82;
+the material's depth test); iw2view projects them and draws them over the scene, and hides an icon whose material tests the depth when the
+map is between the eye and its point (`World::mpHeadIconSeen`). Deliberate deviation: the test is made on the icon's point, so an icon
+half behind a corner is drawn whole or not at all, where the renderer's per-pixel test would cut it; a constant-size icon is raised by
+its half height on the screen. TODO(spec): the screen unit of the constant size and of the minimum radius (the renderer's constant-size
+path 0x1003fd90 is not decoded; iw2view takes fractions of the screen height), the voice / connection / killcam icons (no voice or
+connection state offline).
 
 ## Crosshair names (0x4c97c0)
 

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <set>
 
+#include "game/bytedirs.h"
 #include "game/mphud.h"
 #include "game/playerevents.h"
 #include "game/mpkillcam.h"
@@ -832,6 +833,7 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         pi->move.forwardMove = in.forward;
         pi->move.rightMove = in.right;
         pi->move.slow = m.ps.adsSlow || m.ps.lean != 0;
+        pi->ads = m.ps.ads;
         pi->onGround = m.ps.onGround ? 1 : 0;
     }
 }
@@ -1050,6 +1052,10 @@ void WorldGame::writePlayerEntity(std::vector<uint8_t>& es, int client, const En
     if (hp.isNumber() && hp.asFloat() <= 0) flags |= kEfDead;  // TODO(spec): a dead player is normally not playing
     if (client >= 0 && size_t(client) < w_->mpState().clients.size() && (w_->mpState().clients[size_t(client)].buttons & 1u))
         flags |= kEfFiring;
+    // The aim flag (pm_flags 0x40) of the client's recorded view state goes into eFlags 0x40000 as the player state to entity
+    // state copy does (0x80dfec3..0x80dfef3); the puppets' walk and weapon position follow it (docs/spec/mp-players.md).
+    if (client >= 0 && size_t(client) < w_->mpState().clients.size() && w_->mpState().clients[size_t(client)].view.adsHeld)
+        flags |= kEfAiming;
     if (const game::MpPlayerInput* pi = w_->mpPlayerInput(client); pi && pi->valid) {
         if (pi->move.viewHeightTarget <= 11) flags |= kEfProne;
         else if (pi->move.viewHeightTarget <= 40) flags |= kEfCrouch;
@@ -1199,6 +1205,36 @@ WorldGame::Event WorldGame::explosionEvent(bool rocket, const std::string& weapo
     putI(ev.es, 136, surface & 0xff);
     putI(ev.es, 200, weaponNumber(weapon));
     return ev;
+}
+
+// A bullet impact as a temporary event entity (docs/spec/net.md section 13): eType 10 + the event (0xb5, 0xb6, 0xb7, or 0xb9 / 0xba for
+// the hit client alone) at the impact point, the surface normal and the reflected direction as direction bytes in eventParm and the
+// +216 field, the surface type in surfaceType and the shooter's entity number in otherEntityNum (0x811fe90, 0x80fb55d). The event
+// entities of the bullets stay below a share of the free numbers so that obituaries always find one.
+void WorldGame::pushBulletHit(const game::MpState::BulletHit& h) {
+    constexpr size_t kMaxLiveBulletEvents = 96;
+    size_t live = 0;
+    for (const Event& e : events_) {
+        const int ev = (getI(e.es.data(), 4) & 0xff) - kEtEvents;
+        live += ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge;
+    }
+    if (live >= kMaxLiveBulletEvents) return;
+    Event ev;
+    ev.number = eventNumber();
+    if (ev.number < 0) return;
+    ev.time = serverTime();
+    ev.only = h.only;
+    ev.hidden = h.hidden;
+    ev.es.assign(size_t(net::kEntityStateSize), 0);
+    putI(ev.es, 4, kEtEvents + h.event);
+    putI(ev.es, 84, ev.time);
+    for (int k = 0; k < 3; ++k) putF(ev.es, 24 + 4 * k, h.at[size_t(k)]);
+    putI(ev.es, 160, game::dirToByte(h.normal));
+    putI(ev.es, 216, game::dirToByte(h.reflect));
+    putI(ev.es, 136, h.surface & 0xff);
+    putI(ev.es, 116, h.shooter < 0 ? 1022 : h.shooter);
+    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
+    events_.push_back(std::move(ev));
 }
 
 void WorldGame::pushExplosion(const game::MpState::Explosion& ex) {
@@ -1443,7 +1479,8 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             }
             putF(es, 60, ac.viewAngles[0]);
             putF(es, 64, ac.viewAngles[1]);
-            int flags = getI(es.data(), 8) & ~(kEfFiring | kEfDead | kEfProne | kEfCrouch);
+            int flags = getI(es.data(), 8) & ~(kEfFiring | kEfDead | kEfProne | kEfCrouch | kEfAiming);
+            if (ac.view.adsHeld) flags |= kEfAiming;
             if (ac.view.viewHeightTarget <= 11) flags |= kEfProne;
             else if (ac.view.viewHeightTarget <= 40) flags |= kEfCrouch;
             putI(es, 8, flags);
@@ -1785,6 +1822,10 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     for (const Event& e : events_) {
         const int type = getI(e.es.data(), 4) & 0xff;
         if (kc.frame && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode)) continue;
+        // The bullet impacts: not to the client they are hidden from, only to the one they are meant for, and not in a killcam
+        // (the replay shows the archived frames' shots).
+        const int ev = type - kEtEvents;
+        if (ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && (kc.frame || e.hidden == self || (e.only >= 0 && e.only != self))) continue;
         v.entities[e.number] = e.es;
     }
     if (self >= 0) {
@@ -1925,6 +1966,7 @@ void WorldGame::forwardToClients() {
     for (; obituariesSeen_ < st.obituaryLog.size(); ++obituariesSeen_) pushObituary(st.obituaryLog[obituariesSeen_]);
     if (st.explosionLog.size() < explosionsSeen_) explosionsSeen_ = 0;
     for (; explosionsSeen_ < st.explosionLog.size(); ++explosionsSeen_) pushExplosion(st.explosionLog[explosionsSeen_]);
+    for (const game::MpState::BulletHit& h : w_->mpTakeBulletHits()) pushBulletHit(h);
     if (!sendCommand) {
         printsSent_ = st.prints.size();
         chatSent_ = st.chat.size();

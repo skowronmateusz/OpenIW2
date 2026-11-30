@@ -1,5 +1,6 @@
 // Network client view of a multiplayer map (docs/spec/net.md section 10): the server runs the game, this world only
 // shows the map, the local player and the other players as puppets placed from snapshots.
+#include "game/bytedirs.h"
 #include "game/mpgame.h"
 #include "game/mpplayers.h"
 #include "game/playerevents.h"
@@ -85,6 +86,8 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
             pi->serverLegsNode = p.legsAnim; // a climb, a mantle, a jump (docs/spec/mp-players.md "Ladder and mantle move types")
             pi->remoteTurretMapIndex = p.turretMapIndex;
             pi->remoteFiring = p.firing;
+            pi->ads = p.aiming;
+            pi->move.slow = mpRemoteSlow(p.aiming, p.viewHeight, p.lean);
         }
     }
     for (size_t i = 1; i < mp_->clients.size(); ++i) {
@@ -98,16 +101,15 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
     syncEntityClips();
 }
 
-void World::mpSetRemotePlayerWeapon(int client, const std::string& weapon, float lean) {
+void World::mpSetRemotePlayerWeapon(int client, const std::string& weapon) {
     if (!mp_ || !mpRemote_ || client < 1 || size_t(client) >= mp_->clients.size()) return;
     Entity* e = mp_->clients[size_t(client)].ent;
     if (!e) return;
     if (!weapon.empty() && e->obj->get("$weapon").toString() != weapon) e->obj->set("$weapon", Value(weapon));
-    if (MpPlayerInput* pi = mpPlayerInput(client)) pi->move.slow = lean != 0; // TODO(spec): the aim slow of another player (not in the snapshot)
 }
 
 // Event numbers: the event-name table of the 1.3 Linux dedicated server (0x8183da0), docs/spec/net.md section 13.
-void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon, float pitch) {
+void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon, float /*pitch*/) {
     if (!mp_ || !mpRemote_ || client < 1 || size_t(client) >= mp_->clients.size()) return;
     Entity* e = mp_->clients[size_t(client)].ent;
     if (!e || !e->obj->get("origin").isVector()) return;
@@ -131,14 +133,11 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
     switch (event) {
     case 0x9e:    // EV_FIRE_WEAPON
     case 0xa0: {  // EV_FIRE_WEAPON_LASTSHOT
-        const Value a = e->obj->get("angles");
-        const float yaw = a.isVector() ? a.asVector()[1] : 0.0f;
         const float vh = pi && pi->valid ? float(pi->move.viewHeightTarget) : 60.0f;
-        const float pr = pitch * float(M_PI) / 180.0f, yr = yaw * float(M_PI) / 180.0f;
-        // The shot from the eye along the view: fire sound and compass ping as for a local shooter that is not this client,
-        // and the impact of the trace. TODO(spec): the original's bullet hit events (0xb5..0xba) and the shooter's spread.
-        clientFire(*e, {o[0], o[1], o[2] + vh}, {std::cos(pr) * std::cos(yr), std::cos(pr) * std::sin(yr), -std::sin(pr)},
-                   event == 0xa0, 0.0f);
+        // The fire event plays the weapon's fire sound, pings the compass and starts the flash and the third-person fire animation
+        // (MP 0x4d70b0); it traces nothing: the bullets' impacts, the tracer and the whiz-by come with the server's own hit events
+        // 0xb5..0xba (mpRemoteBulletHit), which carry the shooter's spread.
+        if (const auto* def = this->weapon(wn)) playWeaponFireSound(*e, *def, {o[0], o[1], o[2] + vh}, event == 0xa0, wn);
         if (pi) pi->fired = true;
         break;
     }
@@ -158,6 +157,25 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
         otherPlayerMoveEventSound(*e, event);
         break;
     }
+}
+
+// The bullet impact events 0xb5..0xba (docs/spec/net.md section 13; MP client 0x4e14c2 -> 0x4d7ae0 and 0x4e1506 -> 0x4d7be0): the
+// impact sound and effects at the point, then the shooter's tracer and the whiz-by (0x4d7a50). 0xb6 is the small bullet, 0xb7 the rifle
+// bullet and 0xb5 the pellet of a spread weapon (tables small, large and shotgun, sounds bullet_small / bullet_large / bulletspray_small); 0xb9 and
+// 0xba, sent to the hit client only, play the sound alone (0xb9 the small table, 0xba the spray one, as 0x4d7be0 picks it).
+void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter) {
+    if (!mp_ || !mpRemote_) return;
+    const bool killcam = mpLocalInKillcam();
+    switch (event) {
+    case 0xb6: playBulletImpact(0, surface, "bullet_small_", at, normal, reflect, killcam); break;
+    case 0xb7: playBulletImpact(2, surface, "bullet_large_", at, normal, reflect, killcam); break;
+    case 0xb5: playBulletImpact(4, surface, "bulletspray_small_", at, normal, reflect, killcam); break;
+    case 0xb9: playBulletImpact(-1, surface, "bullet_small_", at, normal, reflect, killcam); break;
+    case 0xba: playBulletImpact(-1, surface, "bulletspray_small_", at, normal, reflect, killcam); break;
+    default: return;
+    }
+    if (shooter >= 1 && size_t(shooter) < mp_->clients.size())
+        if (const Entity* e = mp_->clients[size_t(shooter)].ent) bulletTracer(*e, at, killcam);
 }
 
 void World::mpRemoteFollowEvent(int event, const std::string& weapon) {
@@ -244,19 +262,8 @@ void World::mpRemoteGrenadeBounce(int wire, int surface) {
 }
 
 Vec3 World::mpBounceDirection(int parameter) {
-    // Entries 0..22 of the 162 unit vectors at MP 0x5ce768: the ones a surface type can select.
-    static const float kDir[23][3] = {
-        {-0.525731f, 0.000000f, 0.850651f}, {-0.442863f, 0.238856f, 0.864188f}, {-0.295242f, 0.000000f, 0.955423f},
-        {-0.309017f, 0.500000f, 0.809017f}, {-0.162460f, 0.262866f, 0.951056f}, {0.000000f, 0.000000f, 1.000000f},
-        {0.000000f, 0.850651f, 0.525731f},  {-0.147621f, 0.716567f, 0.681718f}, {0.147621f, 0.716567f, 0.681718f},
-        {0.000000f, 0.525731f, 0.850651f},  {0.309017f, 0.500000f, 0.809017f},  {0.525731f, 0.000000f, 0.850651f},
-        {0.295242f, 0.000000f, 0.955423f},  {0.442863f, 0.238856f, 0.864188f},  {0.162460f, 0.262866f, 0.951056f},
-        {-0.681718f, 0.147621f, 0.716567f}, {-0.809017f, 0.309017f, 0.500000f}, {-0.587785f, 0.425325f, 0.688191f},
-        {-0.850651f, 0.525731f, 0.000000f}, {-0.864188f, 0.442863f, 0.238856f}, {-0.716567f, 0.681718f, 0.147621f},
-        {-0.688191f, 0.587785f, 0.425325f}, {-0.500000f, 0.809017f, 0.309017f},
-    };
-    if (parameter < 0 || parameter >= 23) return Vec3{0, 0, 0};
-    return Vec3{kDir[parameter][0], kDir[parameter][1], kDir[parameter][2]};
+    // The surface type of the event parameter put through the direction-byte table (MP 0x4268c0); only 0..22 occur.
+    return parameter < 0 || parameter >= 23 ? Vec3{0, 0, 0} : byteToDir(parameter);
 }
 
 void World::mpPlaceRemoteModel(int wire, const Vec3& origin, const Vec3* angles) {

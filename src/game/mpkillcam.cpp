@@ -119,7 +119,8 @@ void World::mpSetLocalViewState(const MpViewState& v) {
             if (v.velocity[0] * std::cos(yaw) + v.velocity[1] * std::sin(yaw) < 0) in.move.forwardMove = -1.0f;
         }
     }
-    in.move.slow = v.lean != 0;
+    in.ads = v.adsHeld;
+    in.move.slow = mpRemoteSlow(v.adsHeld, v.viewHeightTarget, v.lean);
 }
 
 void World::mpPushClientEvent(int client, int event, const std::string& weapon) {

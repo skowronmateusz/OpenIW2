@@ -87,6 +87,11 @@ constexpr int kEtTurret = 9;
 constexpr int kEtLoopFx = 8;   // playLoopedFx (observed)   // misc_turret / misc_mg42 (observed)
 constexpr int kEventGrenadeExplode = 0xbc;  // event-name table order (docs/spec/net.md section 13)
 constexpr int kEventRocketExplode = 0xbd;
+constexpr int kEventBulletHitSpread = 0xb5;  // the 1.3 event numbers of the bullet impacts (docs/spec/net.md section 13)
+constexpr int kEventBulletHitSmall = 0xb6;
+constexpr int kEventBulletHitLarge = 0xb7;
+constexpr int kEventBulletHitClientSmall = 0xb9;  // sent to the hit client only
+constexpr int kEventBulletHitClientLarge = 0xba;
 constexpr int kEventObituary = 0xc6;      // the obituary event (docs/spec/mp-hud.md)
 constexpr int kKillcamMissileKey = -(1 << 24); // wire keys of the killcam's archived missiles (minus the number)
 constexpr int kEventLifeMs = 1000;        // an event entity stays in the snapshots this long
@@ -101,6 +106,7 @@ constexpr int kEfDead = 1;
 constexpr int kEfBodyNew = 0x80000;
 constexpr int kEfHidden = 0x20;  // openiw2: a hidden script model (TODO(spec): the 1.3 server does not send those)
 constexpr int kEfFiring = 0x40;
+constexpr int kEfAiming = 0x40000;  // pm_flags 0x40 copied into the entity's eFlags (0x80dfec3..0x80dfef3)
 // The killcam / follow view (docs/spec/mp-hud.md "What the killcam client draws"): the pm_flags bit the copied player
 // state gets (0x80f6c82), which the cgame tests (MP 0x4dfc73, 0x4deb14).
 constexpr int kPmfFollow = 0x400000;
@@ -250,6 +256,7 @@ private:
         int number = 0;
         int time = 0;
         std::vector<uint8_t> es;
+        int only = -1, hidden = -1;  // the one client that gets / does not get the event (-1: all); the 1.3 server's client mask
     };
     void announce(int index, const std::string& value);
     // The archived frame a killcam spectator is shown (frame nullptr when not in a killcam) and the followed MP client.
@@ -265,6 +272,7 @@ private:
     int wireNumber(const game::Entity& e);
     void pushObituary(const game::MpObituary& ob);
     void pushExplosion(const game::MpState::Explosion& ex);
+    void pushBulletHit(const game::MpState::BulletHit& h);
     Event explosionEvent(bool rocket, const std::string& weapon, const script::Vec3& at, const script::Vec3& dir, int surface);
     // A killcam spectator (MP client) -> the newest archived frame whose explosions it was sent, and those event entities.
     std::map<int, int64_t> killcamReplayed_;

@@ -43,6 +43,8 @@ Material parseMaterial(std::span<const uint8_t> d) {
     const uint16_t textureCount = u16(d, 0x34);
     const uint16_t constantCount = u16(d, 0x36);
     m.sortByte = d[0x0d];
+    m.stateBits0 = u32(d, 0x2c);
+    m.stateBits1 = u32(d, 0x30);
     m.techniqueSet = str(d, u32(d, 0x38));
 
     const uint32_t texTable = u32(d, 0x3c);

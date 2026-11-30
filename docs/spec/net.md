@@ -1738,9 +1738,43 @@ the empty one first), reload start / end (0x4e106f / 0x4e10bc) and rechamber (0x
 and fall back to the plain field, without a position; raise, put away and the alt switch have no player variant. Before, openiw2 sent only one reload event at the reload's
 start and none of the others, so a followed kar98k's bolt and another player's bolt were silent.
 The client plays each new event once: the shooter's weapon, the fire sound (positional), the compass ping and the
-third-person fire animation, and it traces the shot from the shooter's eye along its view (pitch in `apos.trBase[0]`)
-for the impact effect, without damage (the client's world never applies damage). `TODO(spec)`: the original sends
-the bullet impacts as their own events (0xb5..0xba).
+third-person fire animation. The fire event traces nothing (MP 0x4d70b0): the impacts come with the bullet hit events
+below.
+
+**Bullet hit events.** Every bullet that hits something makes a temporary event entity (eType 10 + the event, at the
+impact point; the entity stays in the snapshots for the event's life, 1 s, like the other temporary events). VAs in the
+1.3 Linux dedicated server and the patch 1.3 MP executable:
+- Bullet_Fire (0x811fe90; every pass of a penetrating or passing bullet, every pellet of a spread weapon): sent when the
+  trace ends before its full length (fraction < 1), the surface has no surface flag 4 and the hit entity is not a client
+  (0x8120036..0x8120048). The event is 0xb5 for a weapon of weapon class `spread` (class 3, 0x8120065), else 0xb7 for a
+  `rifleBullet` weapon, else 0xb6 (0x812006b..0x812008c). `eventParm` (+160) is the direction byte of the surface normal,
+  the field at +216 the direction byte of the bullet's direction reflected off the normal, `surfaceType` (+136) the surface
+  type (surface flags >> 20 & 0x1f, 7 when the hit entity has type 2, the body of a client, 0x8120110..0x812012c) and
+  `otherEntityNum` (+116) the shooter's entity number, which is its client number.
+- A hit on a client (the damage code, 0x80fb533..0x80fb6d2, after the god check, for a weapon of weapon type 0): two events,
+  the same 0xb7 (`rifleBullet`) / 0xb6 as above with surface type 7, the damage's direction in both direction fields and
+  the shooter, which the snapshot hides from the victim alone (the entity's client mask +0xf4 gets the victim's bit), and
+  0xba (`rifleBullet`) / 0xb9 for the victim alone (the mask is all ones except the victim's bit).
+- Direction bytes index the 162 unit vectors of the Quake III Arena `bytedirs` table (`byteToDir` / `dirToByte`,
+  src/game/bytedirs.h); the client decodes them with MP 0x4268c0.
+The client's handler (event table MP 0x4e1998, event - 0x8b): 0xb5, 0xb6 and 0xb7 go to 0x4d7ae0, 0xb9 and 0xba to 0x4d7be0;
+0xb2 (tracer) and 0xb8 have no handler and print a warning, so the server never sends them. 0x4d7ae0 plays the impact sound of the
+kind (0xb6 `bullet_small_<surface>`, 0xb7 `bullet_large_<surface>`, 0xb5 `bulletspray_small_<surface>`; the three sound tables
+0x14eb624, 0x14eb680, 0x14eb6dc are filled by 0x4bf9b0 with the prefixes bullet_small, bulletspray_small, bullet_large), then the
+effects of the impact table (docs/spec/effects.md "Bullet impacts"): the normal effect along the normal and the reflect effect
+along the reflected direction, groups small (0xb6), large (0xb7) and shotgun (0xb5); on the flesh surface with `cg_blood` off only
+`flesh_hit_noblood` along the normal (0x4d7b4d..0x4d7b67; unlike the single player handler this one does not space the blood by 330 ms). 0x4d7be0 plays the sound alone: 0xb9 from the small
+table, any other (0xba) from the spray table, a choice 0x4d7be0 makes by comparing with 0xb7. Both end in 0x4d7a50 with the
+shooter's entity number: when `cg_tracerChance` is above 0 and the shooter is not the first-person client itself, a tracer by
+chance of that value from the shooter's `tag_flash` (the body's tag, 0x4d7930; else the entity's origin raised by 60, 40 for
+a crouched and 11 for a prone body) to the impact, then the whiz-by of a bullet passing within 140 units of the view
+(0x4d72e0; the same rule as the single player 0x4b79f0).
+OpenIW2: `World::bulletImpact` records the events of a client's (bot's, host's) shots in `MpState::bulletHits`, the network
+server (`WorldGame::pushBulletHit`) sends them as event entities (at most 96 at a time, so that obituaries still find a free
+entity number), and the client's `RemoteView` plays them once (`World::mpRemoteBulletHit`). A client does not play the events of
+its own shots, which its prediction already made (a 1.3 client has no prediction of impacts and plays them): deliberate
+deviation, otherwise every own impact would show twice. The shooter's spread is the server's, so impacts, tracers and blood
+land where the bullets did. Killcam spectators get none of the live events (the replay brings its own).
 
 **Movement events.** The server's player state to entity state copy (0x80e00d2..0x80e01b7, called with the player
 state and the entity state) walks the player state's event ring from the last sequence it copied (ps +0xc8) to the

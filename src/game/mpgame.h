@@ -137,6 +137,7 @@ struct MpState {
     int restarts = 0;                // fast restarts done in this world
     std::vector<std::string> statusIcons; // precacheStatusIcon names; a client's icon index is its position + 1
     MpArchive archive;               // the frame archive of the killcam (src/game/mpkillcam.cpp)
+    std::map<std::string, bool> headIconDepthTested; // head icon material -> its state tests the depth (World::mpHeadIcons)
     std::vector<MpObituary> obituaries; // obituary events not yet taken by the front end (docs/spec/mp-hud.md)
     std::vector<MpObituary> obituaryLog; // every obituary event of this world (the network server forwards them)
     // Every missile explosion of this world (the network server sends them as explosion events, docs/spec/net.md
@@ -148,6 +149,17 @@ struct MpState {
         int surface = 0;
     };
     std::vector<Explosion> explosionLog;
+    // The bullet impacts of the clients' shots (bots and network clients included) since the network server last took them
+    // (World::mpTakeBulletHits): the temporary events 0xb5..0xba of docs/spec/net.md section 13. `event` is the 1.3 event number;
+    // `only` / `hidden` name the one client that gets / does not get it (-1: everybody).
+    struct BulletHit {
+        int event = 0;
+        int shooter = -1;
+        int only = -1, hidden = -1;
+        std::array<float, 3> at{}, normal{}, reflect{};
+        int surface = 0;
+    };
+    std::vector<BulletHit> bulletHits;
 };
 
 } // namespace iw2::game

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game/bytedirs.h"
 #include "game/mphud.h"
 #include "net/netfields.h"
 #include "net/playerstate.h"
@@ -95,6 +96,8 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
         if (const int other = getI(es, 116) & 1023; (flags & 0x300) && other >= kFirstMapEntity && other < 1022)
             rp.turretMapIndex = other - kFirstMapEntity + 1;
         rp.firing = (flags & kEfFiring) != 0;
+        rp.aiming = (flags & kEfAiming) != 0;
+        rp.lean = getF(es, 212);  // leanf (the player state's leanf, copied at 0x80dfeff)
         // solid (+156): x/y half size, down, up + 32 in three bytes (docs/spec/net.md section 11)
         if (const int solid = getI(es, 156); solid && solid != 0xffffff) rp.boxHeight = float(((solid >> 16) & 0xff) - 32);
         if (const auto cs = b.clients.find(e.clientNum); cs != b.clients.end()) {
@@ -120,11 +123,11 @@ void RemoteView::playerEvents(game::World& w, const net::ClientSnapshot& snap, c
         const int client = getI(es, 144) & 0xff;
         const std::string weapon = weaponNameFromList(cs, getI(es, 200));
         if (client == self) {  // the own body of a killcam replay: its archived weapon, no events
-            if (following(snap)) w.mpSetRemotePlayerWeapon(kOwnBodySlot, weapon, 0.0f);
+            if (following(snap)) w.mpSetRemotePlayerWeapon(kOwnBodySlot, weapon);
             continue;
         }
         const int slot = worldSlot(client, self);
-        w.mpSetRemotePlayerWeapon(slot, weapon, getF(es, 212));
+        w.mpSetRemotePlayerWeapon(slot, weapon);
         if (static const bool rt = std::getenv("IW2_REMOTE_TRACE") != nullptr; rt) { // debug: the drawn weapon (docs/debug-flags.md)
             static std::map<int, std::string> lastWeapon;
             if (lastWeapon[client] != weapon)
@@ -459,6 +462,16 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             w.mpRemoteExplosion(type == kEtEvents + kEventRocketExplode, weaponNameFromList(cs, getI(es, 200)),
                                 {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)},
                                 getI(es, 136) & 0xff);
+        } else if (const int ev = type - kEtEvents; ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && ev != 0xb8) {
+            // A bullet impact (docs/spec/net.md section 13): its sound, effects, the shooter's tracer once, without damage. The client's
+            // own shots are not played from here: its prediction already made them (a 1.3 client has no such prediction and plays them).
+            const std::pair<int, int> key{number, getI(es, 84)};
+            live.insert(key);
+            if (seenEvents_.count(key)) continue;
+            const int shooter = getI(es, 116) & 1023;
+            if (shooter == self) continue;
+            w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(getI(es, 160) & 0xff),
+                                game::byteToDir(getI(es, 216) & 0xff), getI(es, 136) & 0xff, shooter < 64 ? worldSlot(shooter, self) : -1);
         } else if (type == kEtCorpse || type == kEtItem) {
             // A body (the body model of its client's client state) or a dropped weapon (its world model).
             game::World::RemoteModel m;

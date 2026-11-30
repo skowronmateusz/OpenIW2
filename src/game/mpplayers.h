@@ -17,6 +17,10 @@ class AnimLibrary;
 class AnimTree;
 class AnimState;
 
+// Whether a puppet walks instead of running (docs/spec/mp-players.md "Aiming and the walk of a puppet"): the aim flag of its
+// entity state outside prone, or a lean.
+inline bool mpRemoteSlow(bool aiming, int viewHeight, float lean) { return (aiming && viewHeight > 11) || lean != 0; }
+
 struct MpPlayerInput {
     bool valid = false;   // filled this life (else the driver derives the movement from the entity velocity)
     PaMovement move;      // stance, speed, command moves, slow flag

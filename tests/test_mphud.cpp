@@ -213,7 +213,42 @@ void worldDm(const iw2::fs::Vfs& vfs) {
     auto icons = w.mpHeadIcons();
     if (p1->obj->get("sessionstate").toString() == "playing") {
         CHECK(icons.size() == 1 && icons[0].material == "talkingicon" && std::fabs(icons[0].size - 10.0f) < 1e-6f);
-        if (!icons.empty()) CHECK(std::fabs(icons[0].pos[2] - (p1->obj->get("origin").asVector()[2] + 82.0f)) < 1e-3f);
+        // The sprite stands 21 units above the head tag of the posed body (0x4dbba0); without a posed body at origin z + 82.
+        Vec3 head{};
+        const bool posed = w.entityTagPosition(p1->number, "j_head", head);
+        CHECK(posed);
+        if (!icons.empty() && posed) {
+            CHECK(std::fabs(icons[0].pos[2] - (head[2] + 21.0f)) < 1e-3f);
+            CHECK(std::fabs(icons[0].pos[0] - head[0]) < 1e-3f && std::fabs(icons[0].pos[1] - head[1]) < 1e-3f);
+        }
+        {
+            const Value model = p1->obj->get("model");
+            p1->obj->set("model", Value(""));
+            const auto bare = w.mpHeadIcons();
+            CHECK(bare.size() == 1);
+            if (!bare.empty()) CHECK(std::fabs(bare[0].pos[2] - (p1->obj->get("origin").asVector()[2] + 82.0f)) < 1e-3f);
+            p1->obj->set("model", model);
+        }
+        // The depth test is the icon material's: the nation's team icon tests it, the numbered and the voice icons do not.
+        p1->obj->set("headicon", Value("headicon_american"));
+        icons = w.mpHeadIcons();
+        CHECK(icons.size() == 1 && icons[0].depthTested);
+        if (!icons.empty()) {
+            const Vec3 eye = p1->obj->get("origin").asVector();
+            World::MpHeadIcon below = icons[0];
+            below.pos = {eye[0], eye[1], eye[2] - 4000.0f};  // under the map: the floor is between the eye and the icon
+            CHECK(!w.mpHeadIconSeen(eye, below));
+            below.depthTested = false;
+            CHECK(w.mpHeadIconSeen(eye, below));
+            World::MpHeadIcon near = icons[0];
+            near.pos = {eye[0], eye[1], eye[2] + 40.0f};
+            CHECK(w.mpHeadIconSeen(eye, near));
+        }
+        p1->obj->set("headicon", Value("headicon_american_1"));
+        icons = w.mpHeadIcons();
+        CHECK(icons.size() == 1 && !icons[0].depthTested);
+        p1->obj->set("headicon", Value("talkingicon"));
+        icons = w.mpHeadIcons();
         p1->obj->set("headiconteam", Value("axis")); // local team 0 is not axis
         CHECK(w.mpHeadIcons().empty());
         p0->obj->set("headicon", Value("talkingicon")); // the local client's own icon is not drawn

@@ -119,6 +119,25 @@ idle becomes a flinch chosen by the hit's yaw (0x80e5672: 315..45 `flinch_forwar
 for run, `stumble_walk_*` for walk, `stumble_crouch_*` for crouch (types 31-40). Prone has no reaction. The movement scale from the
 timer (0x80e1f20) is 1 with the default `player_dmgtimer_minScale` of 0, so it is not implemented.
 
+## Aiming and the walk of a puppet
+
+VAs in the 1.3 Linux dedicated server and the patch 1.3 MP executable. The player state to entity state copy (0x80dfcc2)
+takes the aim flag, pm_flags 0x40, into the entity's eFlags as 0x40000 (0x80dfec3..0x80dfef3, with 0x20000 for a pm_type above
+5 and the lean fraction ps+0x4c into the entity's leanf at +0xd4, 0x80dfeff). The movement's slowdown flag, pm_flags 0x100
+(aiming, not prone, weapon state not 5-9; docs/spec/pmove.md "Aiming"), is not copied. The server's footsteps step reads it
+when it picks walk against run (section "Move type from the movement"), and the animation it chose travels in the entity's
+legsAnim / torsoAnim (ps+0x7c / ps+0x84 to +0xcc / +0xd0, 0x80dfe37, 0x80dfe46) every frame; the 1.3 client plays those nodes
+and has no aim-slow input of its own (the cgame's entity drawing and event code, 0x4d4000..0x4e2000, never tests 0x40000; the
+player script condition `weapon_position` of the local player state reads the same bit of the player state's eFlags, 0x4f958f).
+
+OpenIW2 sends legsAnim only for the animations the client cannot derive (climbs, mantles, jumps, landings), so a puppet runs
+the move-type rule itself, with two inputs from the entity state: the aim flag (the server sets eFlags 0x40000 from the
+client's pm_flags 0x40 as the original does) and the lean fraction. A puppet walks when it aims and is not prone, or leans, and
+its `weapon_position` condition is `ads` while the flag is set. Deliberate deviation: the server's slowdown flag is also off
+in weapon states 5-9 (aim held while the weapon is raised, put away or reloaded), which the client cannot see, so a puppet
+that holds the aim through those states walks where the server's body runs. The killcam's archived puppets carry the archived
+aim flag the same way (`MpViewState::adsHeld`).
+
 ## Ladder and mantle move types
 
 VAs in the 1.3 Linux dedicated server. The footsteps step (0x80e572c, called by the move at 0x80e9066) picks a move

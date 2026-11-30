@@ -41,6 +41,8 @@ struct Material {
     // and the material table comparator 0x10016ae0 sorts by it ascending first (values in the shipped data: 3 opaque default, 4 sky,
     // 5 sun, 7-16 decals, 25-26 effect blends, 27 additive; ties are broken by the techset load order).
     uint8_t sortByte = 0;
+    // The two state-bit words of the file (+0x2c, +0x30; docs/spec/material.md), see materialstate.h for the decoded fields.
+    uint32_t stateBits0 = 0, stateBits1 = 0;
     std::vector<MaterialTexture> textures;
     std::vector<MaterialConstant> constants;
 

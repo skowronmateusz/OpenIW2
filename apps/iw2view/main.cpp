@@ -9049,12 +9049,13 @@ int main(int argc, char** argv) {
             };
             // MP world sprites (docs/spec/mp-hud.md): script head icons (0x4dbcc0 -> 0x4dbba0) and waypoint HUD elements (type 13,
             // 0x4ddd30 -> 0x4ddcb0) are sprites at a world point, radius in world units. Here they are projected and drawn over
-            // the scene. TODO(spec): the sprite's depth test, the screen unit of the constant size (× 0.0043) and of the head
+            // the scene. Head icons whose material tests the depth are hidden by the map (mpHeadIconSeen, decided on the point; the
+            // waypoint sprites are drawn as before). TODO(spec): the screen unit of the constant size (× 0.0043) and of the head
             // icon minimum screen radius (taken as fractions of the screen height).
             if (world && world->multiplayer()) {
                 const Vec3 f = c.forward(), r = c.right(), u = cross(r, f);
                 const float t = 1.0f / std::tan(std::atan(std::tan(c.fovX43 * float(M_PI) / 360.0f) * 0.75f));
-                auto sprite = [&](const script::Vec3& p, float radius, bool constant, float minScreen, const std::string& mat, float alpha) {
+                auto sprite = [&](const script::Vec3& p, float radius, bool constant, float minScreen, const std::string& mat, float alpha, bool standing = false) {
                     const Vec3 d{p[0] - c.pos.x, p[1] - c.pos.y, p[2] - c.pos.z};
                     const float z = dot(d, f);
                     if (z < 1.0f) return;
@@ -9062,7 +9063,8 @@ int main(int argc, char** argv) {
                     const float sx = float(w) * 0.5f + dot(d, r) * k, sy = float(h) * 0.5f - dot(d, u) * k;
                     float rp = constant ? radius * 0.0043f * float(h) : radius * k;
                     rp = std::max(rp, minScreen * float(h));
-                    Quad2D q{sx - rp, sy - rp, sx + rp, sy + rp};
+                    const float lift = standing ? rp : 0.0f; // the constant-size sprite stands on its point (renderer flag 0x1000)
+                    Quad2D q{sx - rp, sy - rp - lift, sx + rp, sy + rp - lift};
                     q.rgba[3] = uint8_t(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
                     q.texture = materialTexture(mat);
                     out.push_back(q);
@@ -9070,7 +9072,8 @@ int main(int argc, char** argv) {
                 const std::string mr = menuEnv.getCvar("cg_headIconMinScreenRadius");
                 const float minR = mr.empty() ? 0.02f : float(std::atof(mr.c_str()));
                 const bool constHead = menuEnv.getCvar("cg_constantSizeHeadIcons") == "1";
-                for (const auto& hi : world->mpHeadIcons()) sprite(hi.pos, hi.size, constHead, minR, hi.material, 1.0f);
+                for (const auto& hi : world->mpHeadIcons())
+                    if (world->mpHeadIconSeen({c.pos.x, c.pos.y, c.pos.z}, hi)) sprite(hi.pos, hi.size, constHead, minR, hi.material, 1.0f, constHead);
                 for (const auto& o : world->hudElems()) {
                     if (!o->get("$waypoint").truthy() || !world->mpHudElemVisible(o) || !o->get("$shader").isString()) continue;
                     const script::Value z = o->get("z");
