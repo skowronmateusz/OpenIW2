@@ -171,7 +171,7 @@ Behavior is specified in [`docs/spec/`](docs/spec); open points are marked `TODO
 | Scripts and game simulation | Mission scripts, movement, weapons, vehicles, turrets |
 | AI | Works; some squad and escort behaviors differ from the original |
 | Audio, menus, cutscenes | Done; reverb and some audio details missing |
-| Campaign | Objectives, saves, difficulty. Nobody has played the full campaign through yet |
+| Campaign | Playable from start to finish: all missions, objectives, saves, difficulty |
 | Multiplayer | Five gametypes on all 15 maps, bots, listen and dedicated server, LAN play |
 
 ## Build from source
