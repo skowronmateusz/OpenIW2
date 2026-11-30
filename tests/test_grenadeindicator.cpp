@@ -98,6 +98,10 @@ int main() {
             }
             ++frames;
             const auto& g = list.front();
+            if (i == 1) { // a flying grenade keeps its launch base (trBase), not the position of the frame
+                CHECK(near(g.base[0], p[0] + 40.0f) && near(g.base[1], p[1]) && near(g.base[2], p[2] + 40.0f));
+                CHECK(near(g.delta[2], 150.0f));
+            }
             const float d2 = g.delta[0] * g.delta[0] + g.delta[1] * g.delta[1] + g.delta[2] * g.delta[2];
             const iw2::game::Vec3 po = p; // a fixed observer (the toujane player rides a vehicle)
             const bool shown = grenadeIndicatorVisible(c, {g.base[0], g.base[1], g.base[2]}, {g.delta[0], g.delta[1], g.delta[2]},

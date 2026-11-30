@@ -10082,8 +10082,9 @@ int main(int argc, char** argv) {
             // Grenade indicator (cgame 0x4be210, after the crosshair, only with pm_type < 4): for each grenade at rest (|trDelta|^2
             // <= 1) within range (src/game/grenadeindicator.h) a hud_grenadepointer box and a hud_grenadeicon box around the screen centre,
             // colour white with the pulsing alpha. Not under a scope overlay unless cg_hudGrenadeIconInScope (0).
-            // TODO(spec): [needs trajectory state in the port] the exe reads the entity state's pos.trBase / pos.trDelta (a flying grenade keeps its launch / last
-            // bounce base) and the 0x793940 / 0x793944 scales are taken as the uniform virtual-unit scale used elsewhere here.
+            // The entity state's pos.trBase / pos.trDelta come from World::hudGrenades (a flying grenade keeps its launch / last bounce base,
+            // a resting one has base = origin and delta 0). TODO(spec): [how the 0x793940 / 0x793944 scales are derived (0x440b70) is not traced] they are taken as
+            // the uniform virtual-unit scale (height / 480) used elsewhere here.
             if (world && world->player() && (!(scopeAlpha() > 0) || std::atof(menuEnv.getCvar("cg_hudGrenadeIconInScope").c_str()) != 0.0) &&
                 !(world->player()->obj->get("health").isNumber() && world->player()->obj->get("health").asInt() <= 0)) {
                 const game::GrenadeIndicatorCfg gcfg;
