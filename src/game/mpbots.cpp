@@ -62,6 +62,34 @@ float botTraverseReach(int flags) { return (flags & NavLinkFlag::Leap) ? 8.0f : 
 
 const BotSkill& botSkill(int skill) { return kSkills[std::clamp(skill, 0, 3)]; }
 
+// Whether a bot `flat` units from a node (horizontally) and `dz` units off its height has passed it: on the floor (or
+// rising) the height difference allowed is 10 units and half the distance (a step and a slope's rise), within 24 units; the
+// start node of a jump link only within 12 units and 12 in height (a bot that cut its corner would jump from the foot of the
+// ledge); falling, within 24 units and 48 in height (a drop); the start node of a ladder, mantle or leap link (`traverseReach`
+// not 0) within the traversal's reach and 48 in height (docs/spec/mp-bots.md "Path following").
+bool botNodeReached(float flat, float dz, bool onFloor, int outFlags, float traverseReach) {
+    if (traverseReach > 0) return flat < traverseReach && std::fabs(dz) < 48.0f;
+    if (!onFloor) return flat < 24.0f && std::fabs(dz) < 48.0f;
+    if (outFlags & NavLinkFlag::Jump) return flat < 12.0f && std::fabs(dz) < 12.0f;
+    return flat < 24.0f && std::fabs(dz) < 10.0f + 0.5f * flat;
+}
+
+// The jump press of a bot that follows a Jump link, one frame at a time (docs/spec/mp-bots.md "Path following"): a press is
+// held on one frame and released on the next, made on a frame whose last move ended on the ground and not within 550 ms of
+// the last jump (pmove ignores it, PM_CheckJump); after a press that did not lift the box (the ground trace alternates at
+// the lip of a steep slope and the press fell on the frame without it) the next one is made on a frame whose last move
+// found no ground. `fails` counts those presses in a row; `latch` is the held press.
+bool botJumpPress(bool want, bool& latch, int& fails, const PlayerState& ps) {
+    if (!want) fails = 0;
+    const bool press = want && !latch && ((fails & 1) ? !ps.onGround : ps.onGround) && ps.stance == Stance::Stand && ps.timeMs - ps.lastJumpMs > 550;
+    latch = press;
+    return press;
+}
+// After the move of a frame with the press `pressed`.
+void botJumpAfter(bool pressed, int& fails, const PlayerState& ps) {
+    if (pressed) fails = ps.velocity[2] > 100.0f ? 0 : fails + 1;
+}
+
 std::array<float, 2> botMoveInput(const std::array<float, 2>& dir, float yawDeg) {
     const float c = std::cos(yawDeg * kDeg), s = std::sin(yawDeg * kDeg);
     float f = dir[0] * c + dir[1] * s;
@@ -195,6 +223,10 @@ void World::mpBotSetCombat(int client, bool enabled) {
     if (!bots_) return;
     for (MpBot& b : bots_->bots)
         if (b.client == client) b.combat = enabled;
+}
+
+void World::mpBotSetHeldEscape(bool enabled) {
+    if (bots_) bots_->heldEscape = enabled;
 }
 
 std::string World::mpBotDescribe(int client) const {
@@ -505,12 +537,17 @@ void World::mpBotFrame(MpBot& b) {
     // Movement goal: the objective, else the enemy's last known position, else a random node.
     std::array<float, 2> moveDir{0, 0};
     bool linkCrouch = false;
-    bool wantJump = b.wantJump;
+    // A press that could not be made on its frame (the last one is still held, the ground is gone) is asked again for 300 ms,
+    // not longer: a request left over would fire at the next node, where the path turns to another link.
+    bool wantJump = b.wantJump && now - b.wantJumpMs <= 300;
+    bool wantJumpNew = false;
     b.wantJump = false;
     // A fight stops the walk, except for a flag carrier and a bot on its last steps to a turret.
     const bool walkObjective = obj.valid && !atUse && !objReached &&
                                (!engage || carrying || b.detour.kind == BotDetour::Turret || b.detour.kind == BotDetour::Cover);
-    if (walkObjective && (dist3(obj.pos, b.planGoal) > 128.0f || now >= b.replanMs)) {
+    // (Not on a ladder or a mantle, or in a traversal: a plan made from the middle of a ladder starts at its foot.)
+    const bool onTraversal = b.traverseSinceMs >= 0 || b.ps.onLadder || b.ps.mantling;
+    if (walkObjective && !onTraversal && (dist3(obj.pos, b.planGoal) > 128.0f || now >= b.replanMs)) {
         b.path.clear(); // the objective moved (a carrier, a new radio) or the periodic replan is due
         b.pathIdx = 0;
     }
@@ -518,7 +555,9 @@ void World::mpBotFrame(MpBot& b) {
     if (!engage || walkObjective) {
         if (!(obj.valid && (atUse || objReached)) && nav.size() > 0) {
             // At most 2 plans per frame for all bots (docs/spec/mp-bots.md "Cost limits"); the others wait.
-            if (b.pathIdx >= b.path.size() && bots_->plansThisFrame < 2) {
+            // (Not while falling: the start node of a plan made in the air is one of the floor above, which the bot lands under.)
+            const bool falling = !b.ps.onGround && !b.ps.onLadder && b.ps.velocity[2] < -100.0f;
+            if (b.pathIdx >= b.path.size() && bots_->plansThisFrame < 2 && !falling) {
                 ++bots_->plansThisFrame;
                 b.planMs = now;
                 b.path.clear();
@@ -544,6 +583,12 @@ void World::mpBotFrame(MpBot& b) {
                 else if (b.enemy >= 0 && b.combat) goal = nav.nearest(b.enemyLastPos, 256.0f, true);
                 if (goal < 0 || (goal == start && !obj.valid)) goal = nextRand() % int(mainCount);
                 if (start >= 0 && goal != start) b.path = paths_.findPath(start, goal);
+                static const char* const kTrace = std::getenv("IW2_BOT_TRACE");
+                if (const char* tr = kTrace)
+                    if (std::atoi(tr) == b.client)
+                        std::fprintf(stderr, "PLAN %lld bot %d at %.1f %.1f %.1f start %d (%.0f %.0f %.0f) goal %d path %zu\n", (long long)now, b.client, b.ps.origin[0],
+                                     b.ps.origin[1], b.ps.origin[2], start, start >= 0 ? nav.nodes[size_t(start)][0] : 0.0f, start >= 0 ? nav.nodes[size_t(start)][1] : 0.0f,
+                                     start >= 0 ? nav.nodes[size_t(start)][2] : 0.0f, goal, b.path.size());
                 b.pathIdx = b.path.size() > 1 ? 1 : 0;
                 if (b.pathIdx == 1) { // the start node first when the way to the second one is not straight
                     const auto& q = nav.nodes[size_t(b.path[1])];
@@ -565,14 +610,22 @@ void World::mpBotFrame(MpBot& b) {
             while (b.pathIdx < b.path.size()) {
                 const auto& tgt = nav.nodes[size_t(b.path[b.pathIdx])];
                 const int out = b.pathIdx + 1 < b.path.size() ? linkFlags(b.path[b.pathIdx], b.path[b.pathIdx + 1]) : 0;
-                const float reach = (out & NavLinkFlag::Special) ? botTraverseReach(out) : 24.0f;
-                if (dist2(Vec3{tgt[0], tgt[1], tgt[2]}, b.ps.origin) < reach && std::fabs(tgt[2] - b.ps.origin[2]) < 48.0f) ++b.pathIdx;
+                // A node counts as reached on its own floor ("botNodeReached"); "in the air" is a fall (the ground trace of pmove
+                // flickers at the lip of a steep slope, which is not one).
+                const bool onFloor = b.ps.onGround || b.ps.velocity[2] > -60.0f;
+                const bool special = (out & NavLinkFlag::Special) != 0;
+                const float flat = dist2(Vec3{tgt[0], tgt[1], tgt[2]}, b.ps.origin);
+                if (botNodeReached(flat, tgt[2] - b.ps.origin[2], onFloor, out, special ? botTraverseReach(out) : 0.0f)) ++b.pathIdx;
                 else break;
             }
             // Off the path (fallen from its floor, knocked under it or to the far side of a wall): the next node is out of a
             // step's and a jump's reach, or farther than a link and not in straight reach; walking at it would press the
             // bot against the wall in between: plan again (at most once a second).
-            if (b.pathIdx < b.path.size() && b.ps.onGround && now - b.planMs >= 1000) {
+            // (A box held without ground against faces, not moving, is as lost as one on the ground: pmove clips every walk
+            // direction there, docs/spec/mp-bots.md "Held in a crevice".)
+            const bool held = !b.ps.onGround && !b.ps.onLadder && !b.ps.mantling && std::fabs(b.ps.velocity[2]) < 1.0f &&
+                              dist3(b.frameStartPos, b.ps.origin) < 0.5f;
+            if (b.pathIdx < b.path.size() && (b.ps.onGround || held) && now - b.planMs >= 1000) {
                 const auto& q = nav.nodes[size_t(b.path[b.pathIdx])];
                 const float rise = q[2] - b.ps.origin[2];
                 const int in = b.pathIdx > 0 ? linkFlags(b.path[b.pathIdx - 1], b.path[b.pathIdx]) : 0;
@@ -619,8 +672,8 @@ void World::mpBotFrame(MpBot& b) {
                 // A jump link ahead: jump when close to the ledge.
                 const auto& nxt = nav.nodes[size_t(b.path[b.pathIdx])];
                 if (b.pathIdx > 0 && (linkFlags(b.path[b.pathIdx - 1], b.path[b.pathIdx]) & NavLinkFlag::Jump) &&
-                    dist2(Vec3{nxt[0], nxt[1], nxt[2]}, b.ps.origin) < 48.0f)
-                    wantJump = true;
+                    dist2(Vec3{nxt[0], nxt[1], nxt[2]}, b.ps.origin) < 48.0f && nxt[2] - b.ps.origin[2] > 12.0f) // not once it stands up there
+                    wantJump = wantJumpNew = true;
             } else if (obj.valid && dist2(obj.pos, b.ps.origin) < 256.0f) {
                 // The last stretch off the graph: straight at the objective (a flag, the middle of a bomb zone).
                 const float dx = obj.pos[0] - b.ps.origin[0], dy = obj.pos[1] - b.ps.origin[1];
@@ -632,7 +685,9 @@ void World::mpBotFrame(MpBot& b) {
     // A ladder / mantle link of the path (navgen): from its start node on, its traversal input replaces the walk.
     const NavLink* traverse = nullptr;
     float traverseFromZ = 0, traverseToZ = 0;
-    const float xySpeed = std::hypot(b.ps.velocity[0], b.ps.velocity[1]);
+    // The speed it really has: a box held against faces keeps the velocity of its last command while it does not move.
+    const float xySpeed = std::min(std::hypot(b.ps.velocity[0], b.ps.velocity[1]),
+                                   std::hypot(b.ps.origin[0] - b.frameStartPos[0], b.ps.origin[1] - b.frameStartPos[1]) / kDt);
     if (!engage && b.pathIdx > 0 && b.pathIdx < b.path.size()) {
         const auto& from = nav.nodes[size_t(b.path[b.pathIdx - 1])];
         for (const NavLink& lk : nav.links[size_t(b.path[b.pathIdx - 1])])
@@ -1049,7 +1104,7 @@ void World::mpBotFrame(MpBot& b) {
             b.path.clear();
             b.pathIdx = 0;
         } else if (walking && !engage && dist2(b.progressPos, b.ps.origin) < 24.0f) {
-            wantJump = true;
+            wantJump = wantJumpNew = true;
             // No way to a detour: it is given up at once (docs/spec/mp-bots.md "Detours").
             if (b.detour.kind != BotDetour::None && !objReached) mpBotDetourStuck(b);
             if (++b.stuck >= 2) {
@@ -1177,9 +1232,12 @@ void World::mpBotFrame(MpBot& b) {
     in.forward = fr[0];
     in.right = fr[1];
     // A jump is a press: held on one frame, released on the next.
-    in.jump = wantJump && !b.jumpLatch && b.ps.onGround && stance == Stance::Stand;
+    in.jump = botJumpPress(wantJump, b.jumpLatch, b.jumpFails, b.ps) && stance == Stance::Stand;
     b.jumpLatch = in.jump;
-    if (wantJump && !in.jump) b.wantJump = true;
+    if (wantJump && !in.jump) {
+        b.wantJump = true;
+        if (wantJumpNew) b.wantJumpMs = now;
+    }
     in.yaw = b.yaw;
     in.pitch = b.pitch;
     // A sidestep crouches every other time (a low ceiling: under a wagon, a crouch-only gap).
@@ -1219,8 +1277,71 @@ void World::mpBotFrame(MpBot& b) {
         mp.hipSpread = info.hip;
     }
     const Vec3 originBefore = b.ps.origin;
+    b.frameStartPos = originBefore;
     for (const KnockbackHit& hit : mpTakeKnockbacks(b.client)) applyKnockback(b.ps, hit, cvarFloat("g_knockback", 1000.0f));
+    // A step that would leave the box held (no ground, not moved: the box touches two faces and starts inside them by the
+    // trace epsilon, docs/spec/mp-bots.md "Held in a crevice") is tried first on a copy and made along another direction:
+    // the first of the walk direction turned by 30, 60, 90, 135 and 180 degrees to either side that does not hold it, else the one
+    // that moves the box most.
+    // (Only when the last move ended without ground: a held box has none, and a bot on the ground costs nothing.)
+    if (!traverse && (in.forward != 0 || in.right != 0) && !b.ps.onGround && !b.ps.onLadder && !b.ps.mantling && b.ps.pmType == 0) {
+        // How far the copy moves, or 1000 when it ends on the ground, ladder or mantle (not held).
+        auto moved = [&](const PlayerInput& pin) {
+            PlayerState t = b.ps;
+            playerMove(*collision_, t, pin, kDt, mp);
+            return !t.onGround && !t.onLadder && !t.mantling ? dist3(t.origin, b.ps.origin) : 1000.0f;
+        };
+        const float own = moved(in);
+        if (bots_->heldEscape && own < 0.5f) {
+            // The first direction that gets the box free; else the one that moves it most, when it moves at all (a box held
+            // by faces on all sides but one starts to move there by a fraction of a unit in the first step).
+            PlayerInput best = in;
+            float bestMoved = std::max(own * 3.0f, 0.2f);
+            float bestDeg = 0;
+            for (const float deg : {30.0f, -30.0f, 60.0f, -60.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f}) {
+                const float c = std::cos(deg * kDeg), sn = std::sin(deg * kDeg);
+                const auto fr2 = botMoveInput({moveDir[0] * c - moveDir[1] * sn, moveDir[0] * sn + moveDir[1] * c}, b.yaw);
+                PlayerInput alt = in;
+                alt.forward = fr2[0];
+                alt.right = fr2[1];
+                const float m = moved(alt);
+                if (m <= bestMoved) continue;
+                best = alt, bestMoved = m, bestDeg = deg;
+                if (m >= 0.5f) break;
+            }
+            if (bestMoved > std::max(own * 3.0f, 0.2f)) {
+                in = best;
+                ++b.stats.heldAvoids;
+                if (std::getenv("IW2_BOT_STUCKDBG")) {
+                    std::fprintf(stderr, "HELD t=%lld bot %d at %.2f %.2f %.2f move %.2f %.2f turned %.0f vel %.1f %.1f %.1f ground %d path %zu/%zu", (long long)now, b.client,
+                                 b.ps.origin[0], b.ps.origin[1], b.ps.origin[2], moveDir[0], moveDir[1], bestDeg, b.ps.velocity[0], b.ps.velocity[1], b.ps.velocity[2],
+                                 int(b.ps.onGround), b.pathIdx, b.path.size());
+                    for (size_t k = b.pathIdx > 0 ? b.pathIdx - 1 : 0; k < b.path.size() && k < b.pathIdx + 1; ++k) {
+                        const Vec3& q = bots_->nav->nodes[size_t(b.path[k])];
+                        std::fprintf(stderr, " n%d(%.0f %.0f %.0f)", b.path[k], q[0], q[1], q[2]);
+                    }
+                    std::fprintf(stderr, "\n");
+                }
+            }
+        }
+    }
     playerMove(*collision_, b.ps, in, kDt, mp);
+    if (!traverse) botJumpAfter(in.jump, b.jumpFails, b.ps);
+    static const char* const kTrace = std::getenv("IW2_BOT_TRACE");
+    if (const char* tr = kTrace) { // client:fromMs:toMs, a per-frame trace of one bot (debugging)
+        int tc = 0;
+        long long t0 = 0, t1 = 0;
+        if (std::sscanf(tr, "%d:%lld:%lld", &tc, &t0, &t1) == 3 && tc == b.client && now >= t0 && now <= t1)
+            std::fprintf(stderr, "TRACE %lld at %.2f %.2f %.2f vel %.1f %.1f %.1f ground %d move %.2f %.2f jump %d want %d path %zu/%zu", (long long)now, b.ps.origin[0],
+                         b.ps.origin[1], b.ps.origin[2], b.ps.velocity[0], b.ps.velocity[1], b.ps.velocity[2], int(b.ps.onGround), moveDir[0], moveDir[1],
+                         int(in.jump), int(wantJump), b.pathIdx, b.path.size());
+        if (traverse) std::fprintf(stderr, " TRAV flags %d yaw %.0f in.yaw %.0f fwd %.1f", int(traverse->flags), traverse->yaw, in.yaw, in.forward);
+        if (b.pathIdx < b.path.size())
+            for (size_t k = b.pathIdx > 0 ? b.pathIdx - 1 : 0; k < b.path.size() && k < b.pathIdx + 2; ++k)
+                std::fprintf(stderr, "  n%d(%.0f %.0f %.0f)", b.path[k], bots_->nav->nodes[size_t(b.path[k])][0], bots_->nav->nodes[size_t(b.path[k])][1],
+                             bots_->nav->nodes[size_t(b.path[k])][2]);
+        std::fprintf(stderr, "\n");
+    }
     mpBotMeasureStall(b, !engage && !traverse && (in.forward != 0 || in.right != 0), dist3(originBefore, b.ps.origin), moveDir);
     // The step's landing events give fall damage like any client's (ClientEvents, docs/spec/mp-pmove.md).
     if (b.ps.eventSeq - b.eventsDone > 4) b.eventsDone = b.ps.eventSeq - 4;
@@ -1398,10 +1519,19 @@ bool World::mpBotUnwedge(MpBot& b, Entity& e, const std::array<float, 2>& moveDi
         }
     }
     if (dir[0] == 0 && dir[1] == 0) return false;
+    if (std::getenv("IW2_BOT_STUCKDBG")) {
+        std::fprintf(stderr, "UNWEDGE t=%lld bot %d at %.2f %.2f %.2f lifted to %.2f %.2f %.2f move %.2f %.2f vel %.1f %.1f %.1f path %zu/%zu", (long long)timeMs_, b.client, b.ps.origin[0],
+                     b.ps.origin[1], b.ps.origin[2], out[0], out[1], out[2], moveDir[0], moveDir[1], b.ps.velocity[0], b.ps.velocity[1], b.ps.velocity[2],
+                     b.pathIdx, b.path.size());
+        for (size_t k = b.pathIdx > 0 ? b.pathIdx - 1 : 0; k < b.path.size() && k < b.pathIdx + 2; ++k) {
+            const Vec3& q = bots_->nav->nodes[size_t(b.path[k])];
+            std::fprintf(stderr, " n%d(%.0f %.0f %.0f)", b.path[k], q[0], q[1], q[2]);
+        }
+        std::fprintf(stderr, "\n");
+    }
     b.ps.origin = out;
     b.ps.velocity = {dir[0] * 150.0f, dir[1] * 150.0f, 270.0f}; // a jump's speed (jump_height 39), flying out of the crevice
     ++b.stats.unwedges;
-    if (std::getenv("IW2_BOT_STUCKDBG")) std::fprintf(stderr, "UNWEDGE bot %d at %.1f %.1f %.1f\n", b.client, b.ps.origin[0], b.ps.origin[1], b.ps.origin[2]);
     return true;
 }
 

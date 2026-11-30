@@ -234,6 +234,7 @@ struct MpBotStats {
     int retreats = 0;           // spells of falling back to cover when hurt
     int giveWays = 0;           // steps out of a team mate's way
     int unwedges = 0;           // times the bot was lifted out of a spot pmove holds it without ground (docs/spec/mp-bots.md "Stuck watch")
+    int heldAvoids = 0;         // steps that would have held the box (no ground, not moved) made along another direction (docs/spec/mp-bots.md "Held in a crevice")
     int heardCue[int(BotCue::Count)] = {}; // cues that made an enemy known, by kind
     int grenadeFlees = 0;       // runs from a live grenade that landed close by
 };
@@ -335,11 +336,14 @@ struct MpBot {
     bool holdingUse = false;
     bool combat = true;
     bool jumpLatch = false;
+    script::Vec3 frameStartPos{};  // where the bot stood at the start of its last move (the speed it really has, not the velocity pmove keeps while the box is held)
+    int jumpFails = 0;            // jump presses in a row that did not leave the ground (the ground flickers at a lip: docs/spec/mp-bots.md "Path following")
     int eventsDone = 0; // player-state events already handed to the game (fall damage)
     script::Vec3 progressPos{};
     int64_t progressMs = 0;
     int stuck = 0;
     bool wantJump = false;
+    int64_t wantJumpMs = 0;       // when the jump request now pending was last made
     int64_t traverseSinceMs = -1; // on a ladder / mantle link of the path since (navgen), -1 when not
     script::Vec3 traverseProgressPos{}; // where the traversal last moved the bot 8 units, and when
     int64_t traverseProgressMs = 0;
@@ -514,6 +518,7 @@ struct BotSystem {
     std::vector<MpBot> bots;
     int skill = 1;
     int counter = 0;
+    bool heldEscape = true; // a step that would hold the box is made along another direction (tests turn it off: World::mpBotSetHeldEscape)
     // Cost limits (docs/spec/mp-bots.md "Cost limits")
     int plansThisFrame = 0, maxPlansInAFrame = 0;
     std::map<uint64_t, int> linkFailures; // ladder / mantle / leap links that failed, by (from << 32 | to)
@@ -529,6 +534,13 @@ struct BotSystem {
 // from the mate to the bot.
 bool botPushedBy(const std::array<float, 2>& toMe, float dz, const std::array<float, 2>& mateMove);
 
+// The node-passing and jump-press decisions of the path follower (docs/spec/mp-bots.md "Path following").
+bool botNodeReached(float flat, float dz, bool onFloor, int outFlags, float traverseReach);
+// One frame of the press of a bot that follows a Jump link: a press is held on one frame and released on the next, made on a
+// frame whose last move ended on the ground and not within 550 ms of the last jump; after a press that did not lift the box
+// the next is made on a frame whose last move found no ground. `fails` counts those presses in a row, `latch` is the held press.
+bool botJumpPress(bool want, bool& latch, int& fails, const PlayerState& ps);
+void botJumpAfter(bool pressed, int& fails, const PlayerState& ps); // after the move of a frame with the press `pressed`
 // Converts a world-space move direction to the forward / right inputs for the view yaw (degrees), scaled so that the
 // larger of the two is 1 (exposed for tests).
 std::array<float, 2> botMoveInput(const std::array<float, 2>& dir, float yawDeg);

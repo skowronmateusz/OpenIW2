@@ -575,6 +575,7 @@ public:
     void mpSetAllowedWeaponClasses(const std::vector<std::string>& classes);
     std::vector<std::string> mpAllowedWeapons(const std::string& menu); // the menu's weapons whose cvar is not 0
     void mpBotSetCombat(int client, bool enabled);       // test / debug: false = never shoots
+    void mpBotSetHeldEscape(bool enabled);               // test / debug: false = a held step is not made along another way (the lift remains)
     std::string mpBotDescribe(int client) const;
     // Bot counters (shots, hits, grenades, ... docs/spec/mp-bots.md "Combat behaviour"); nullptr for a non-bot.
     const MpBotStats* mpBotStats(int client) const;

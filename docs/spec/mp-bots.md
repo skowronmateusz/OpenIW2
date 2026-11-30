@@ -177,9 +177,10 @@ Runs in the multiplayer frame step (after the scripts of the server frame) for e
   session team). The bot notices what is inside the view of its screen at the current zoom with a clear line, after a
   time; what it hears or is hit by gives it a believed place only. See "Perception" and "Hearing" below.
 - **Goals and walking.** Without a visible enemy the bot plans an A* path to the enemy's last seen position, else to a
-  random node; the path starts at the node nearest to the bot (within 512 units). Nodes within 24 units are passed;
-  the bot steers at the farthest of the next 4 nodes reached over plain links (no jump or drop, height within 20).
-  Close (48 units) to a jump link it presses jump for one frame and releases it the next (a held jump does not jump again). With
+  random node; the path starts at the node nearest to the bot (within 512 units). A node is passed when the bot stands
+  on its floor ("Path following" under "Stuck watch"); the bot steers at the farthest of the next 4 nodes reached over
+  plain links (no jump or drop, height within 20). Close (48 units) to the end node of a jump link, and below it, it
+  presses jump for one frame and releases it the next (a held jump does not jump again). With
   no progress of 24 units in a second it jumps; after three such seconds it plans a new goal.
 - **Ladders, mantles and leaps.** When the next link of the path is a ladder, mantle or leap link, the bot first stops
   on its start node (within 20 units, 8 for a leap, horizontal speed under 40), then takes the link's view yaw and
@@ -572,6 +573,7 @@ chest every 150 ms with an aim error of up to about 1.5°; it is the same before
 *Defenceless* is the time a bot had an enemy in sight and nothing to fight with (the held weapon ready with an empty
 clip, or no weapon; not a reload, a weapon change, a melee or a throw). *Outside the view* is the share of the enemies
 noticed by sight that were outside the picture of the bot's screen at that moment.
+The run also prints the lifts out of a held box and the held steps made along another direction (`unwedges`, `heldAvoids`, "Held in a crevice"); with `IW2_BOT_STUCKDBG=1` each is logged with its place, and `IW2_BOT_NOHELD=1` turns the walk along another direction off.
 
 *Hit rate* is the share of the bots' hand-weapon shots that hit an enemy (`MpBotStats::hits` / `shots`): a shot counts
 once whatever its pellets or passes, a killing hit once, a team mate hit not at all; `classShots` / `classHits` and
@@ -705,6 +707,41 @@ twice is removed as a failed traversal is.
 Off the graph (no node within 32 units) for 3 s while not fighting, a bot drops its path, so the next plan starts from
 the nearest node in straight reach (`offGraphReplans`), long before the 20 s watch.
 
+#### Path following
+
+Rules of the walk along the path, found by the soaks of mp_matmata, toujane and burgundy (the clusters of lifts below),
+each at a spot where the bot believed it was somewhere else than it was (`botNodeReached`, `botJumpPress`):
+
+- **A node is passed on its floor.** Within 24 units (flat) and, on the ground or rising, within 10 units plus half the
+  flat distance in height (a step, a slope's rise over the distance): the bot at the foot of a 25-unit ledge 21 units from
+  the node on top of it (the old rule: 24 flat and 48 in height) had passed it and walked into the slope towards the next
+  node (mp_matmata at 5000 7750, the ledge between the trench and the block). Falling (vertical speed under -60) the 48
+  units of height remain: a drop passes the node it falls by. The ground trace of pmove flickers at the lip of a steep
+  slope, so "in the air" is a fall, not a missing ground flag. The start node of a jump link is passed only within 12 units
+  and 12 in height: the jump is made from the node, not from where the corner was cut. Ladder, mantle and leap nodes
+  keep their reach ("Controller").
+- **The jump is made once the node it goes to is above.** The press is asked for within 48 units of the link's end node
+  only while the bot is more than 12 units under it (it had pressed again on landing on the node and flown off the
+  ledge past the next node, into the pit under the block). A request that could not be made on its frame (the last press
+  still held, no ground) is asked again for 300 ms, not longer: a request left over fired at the next node, where the
+  path turned to a leap.
+- **The press waits for pmove.** pmove ignores a jump within 500 ms of the last one (`PM_CheckJump`, docs/spec/pmove.md); the
+  bot presses 550 ms after the last jump at the earliest. A press that did not lift the box (vertical speed under 100 after
+  the move) is a failure; after one failure the next press is made on a frame whose last move found no ground: at the lip
+  of a steep slope the ground trace alternates found / not found from frame to frame, and the press always fell on the
+  frame without it (`jumpFails`; a held bot looked stuck at the lip for seconds).
+- **No plan from the air.** A bot that falls (no ground, vertical speed under -100) does not plan: the start node of that
+  plan was one of the floor it fell through, and it landed under it (the pit under the block of mp_matmata).
+- **The speed it has is the speed it moves.** The bot's coasting rule for a ladder, mantle or leap start node (a run stops
+  in speed / 5.5 units) and the rule that a leap starts only from a standstill use the smaller of the velocity and
+  the last frame's displacement: a box held against faces keeps the velocity of its last command while it does not move,
+  and a bot that "coasted" for ever (the walk direction 0) was never lifted either.
+- **No periodic replan on a ladder or a mantle.** The replan of the objective's path every 3 to 4 s was made from the
+  middle of a ladder when it fell there: the start node was the ladder's foot and the bot lost its detour (test: `behaviour`
+  scenario 18 took 40 s instead of 16).
+- **A held box plans again.** The off-path test (the next node more than 30 units up, ...) also runs for a box that is held
+  without ground (no ground, vertical speed under 1 unit, not moved), after the second since the plan.
+
 #### Held in a crevice
 
 The crevice of mp_matmata at about 4913 7695 37 held a bot for the whole 20 s watch (a recorded run: stuck 24.8 s). Its
@@ -715,16 +752,58 @@ ground. A bot reached the spot by a leap that landed on the rim (45) short of it
 target across the crack. The same box lifted by 0.03 units walks out in every direction, so this is a numerical trap of
 the box against the faces, not a wall.
 
-The graph generator drops the rim node over this crack ("Navigation graph"). The recovery (`World::mpBotUnwedge`) is for any
-spot of the kind: when the stuck watch's second finds a walking bot (not fighting, not on a traversal) without ground, not
-having moved a unit, it lifts the box to the first of 1, 2, 4, 8, 12, 18 and 24 units above where it stands in which the
-box is clear (nudged sideways by up to 2 units when the faces hold it at every height), gives it a jump's upward speed
-(270) and 150 units a second along the first of eight directions, the walk direction first, in which the box raised by a
-step gets 40 units, and plans the path again (`unwedges`, "UNWEDGE" with `IW2_BOT_STUCKDBG`). A run of mp_matmata sd with 14
-bots for 1800 s at four skills: 3 to 9 lifts per run at other spots of the rock fields, no stuck event, the
-longest still spell 8.7 to 15.8 s (it was 25 s). Those spots are not removed from the graph: TODO(spec) the nodes there.
-Test: `test_mpbotcombat crevice` (ctest `mpbotcrevice_matmata`): no node on the rim; a bot put into the crevice is held
-(no ground) and is 64 units away within 8 s, with a lift and no stuck event (2.3 s measured).
+The graph generator drops the rim node over this crack ("Navigation graph"). Other spots of the kind are in the rock fields
+of the maps (a place the box is pushed into at the foot of a steep slope, at the lip of a ledge, in the corner of a pit, or
+where a rock wall meets a slope): pmove holds the box there without ground for a step, or for ever. They are not removed
+from the graph: a bot meets them wherever it is pushed along a face, and the nodes near them are good floor. Two things
+deal with them, in this order:
+
+1. **The held step is made along another direction.** A bot on the walk (not on a traversal, not on a ladder or mantle)
+   whose last move ended without ground tries its step on a copy of its player state first. When the copy is held (no
+   ground and not moved 0.5 units) the walk direction is turned by 30, -30, 60, -60, 90, -90, 135, -135 and 180 degrees, each
+   tried on a copy, and the first that does not hold the box is made; when all hold it, the one that moves it most, if that is
+   over 0.2 units and three times what the walk direction moves it (a box held on every side but one starts to move there by a
+   fraction of a unit in its first step) (`heldAvoids`, "HELD" with `IW2_BOT_STUCKDBG`: its place, direction and path nodes). A box that is held by faces but free in another direction (the corner of a pit, a lip,
+   the foot of a slope) is out in the next step, as a player turns away; the stuck watch does not see it.
+2. **The lift.** The recovery (`World::mpBotUnwedge`) is for a spot every direction is held at (the crevice): when the stuck
+   watch's second finds a walking bot (not fighting, not on a traversal) without ground, not having moved a unit, it lifts
+   the box to the first of 1, 2, 4, 8, 12, 18 and 24 units above where it stands in which the box is clear (nudged
+   sideways by up to 2 units when the faces hold it at every height), gives it a jump's upward speed (270) and 150 units a
+   second along the first of eight directions, the walk direction first, in which the box raised by a step gets 40 units,
+   and plans the path again (`unwedges`, "UNWEDGE" with `IW2_BOT_STUCKDBG`, with the place before the lift and the path).
+
+Measured (`test_mpbotcombat stats <map> <gametype> 14 <skill> 1800`, 30 game minutes of 14 bots):
+
+- Before (the lift alone, the old follower; 14 bots, sd): mp_matmata skill 1: 9 lifts, skill 3: 3; toujane and burgundy
+  at skills 1 and 3: none. The 12 lifts sat at five spots: the lip of the ledge at 5000 7750 47 (5), the corner of the pit
+  under it at 4961 7794 16 (3: after a jump that flew off the ledge, a plan made in the air and a walk into the
+  corner), the node of the ledge at 4988 7760 51 (2), the wall foot at 2979 5910 -8 (1) and 5667 6882 0 (1).
+- The follower rules above alone (no held step turned): 3 and 2 lifts in the same two runs, and other spots in other runs
+  (rock fields at 5756 6503 and 5743 6602 of mp_matmata, 1103 1452 of toujane in ctf): the spots are many, small and
+  different from run to run, each a lip or a corner where the step is held, so the rest is the rule of the walk along
+  another direction.
+- With both (the same two runs and 14 others, 30 game minutes each, 8 h in all, 14 bots): no lift in any run, no stuck event,
+  no trapped bot. mp_matmata sd skills 1 to 4 (held steps turned: 19, 38, 18, 18), ctf skills 1 and 3 (8, 13), dm skill 2
+  (10); toujane sd 1 and 3 (15, 6), ctf 2 (14), dm 3 (17); burgundy sd 1 and 3 (8, 1), dm 1 (13); dawnville sd 3 (14);
+  carentan sd 3 (1). The longest still spell 3.9 to 13.95 s. A run of the same set before the periodic replan was kept off
+  ladders and mantles (below) had 2 lifts (toujane sd 3: 676 2031 47, falling slowly, and 1747 1316 49, a lip where the
+  ground flag flickers; not traced), one at the first try of the walk rule before it took "the direction that moves the
+  box most" (4850 7541 13, a spot held on every side but one that gives 0.4 units in the first step): such spots come
+  and go with the run.
+- A held step turned is a bot that stood in a spot for one step; the places are in the log (`IW2_BOT_STUCKDBG`, "HELD"
+  lines with the path nodes) and are not traced one by one.
+- The bots' cost: the trial move runs only after a move that ended without ground; "bots mean" of 14 bots on toujane 0.18 ms
+  (turning off) to 0.22 ms (on) per frame.
+
+Tests (ctest): `mpbotcrevice_matmata` (`test_mpbotcombat crevice`): no node on the rim; a bot put into the crevice is held
+(no ground) with the walk along another direction off, and is 64 units away within 8 s with a lift and no stuck event
+(2.3 s measured); with it on, the bot walks out of the slot in 1.1 s without a lift. `mpbotrockspots_matmata`
+(`test_mpbotcombat rockspots`): five spots found by the soaks are held by a step along the walk direction (checked on pmove
+itself); a bot put on each is 24 units away within 6 s without a lift or a stuck event, the two static traps (5756 6503,
+5743 6602) only by turning (with it off the lift is needed there); 37 walks up the trench of mp_matmata to the ledge
+nodes and the pit, with the turning off, arrive without a lift (these did not fail with the old follower: the faults
+need a run-in at the right frame, which the pure tests of `botNodeReached` and `botJumpPress` in the default
+`test_mpbotcombat` cover instead).
 
 ### Giving way
 

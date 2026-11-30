@@ -9,9 +9,14 @@
 //   test_mpbotcombat behaviour       the humanlike behaviour scenarios on mp_toujane (ammunition, melee, pickups, turrets,
 //                                    perception, aim), each a bot against a client that stands where the test puts it;
 //                                    giving way on mp_dawnville, the loft gun of mp_farmhouse
-//   test_mpbotcombat giveway | crevice | hearing | turretloft   one of those scenarios (hearing: the more sounds of the fights)
+//   test_mpbotcombat giveway | crevice | rockspots | hearing | turretloft   one of those scenarios (hearing: the more sounds of the fights)
 //   test_mpbotcombat stats <map> <gametype> <bots> <skill> <seconds> [scripted]   measurement run (docs/spec/mp-bots.md
-//                                    "Measurement"): bots against each other, with `scripted` also against a scripted player
+//                                    "Measurement"): bots against each other, with `scripted` also against a scripted player;
+//                                    with IW2_BOT_STUCKDBG=1 each lift is logged (UNWEDGE) and with IW2_BOT_TRACE=<client>:<from ms>:<to ms>
+//                                    one bot's frames (TRACE) and plans (PLAN), each held step turned (HELD); IW2_BOT_NOHELD=1 turns the
+//                                    walk along another direction off
+//   test_mpbotcombat navnear <map> x y z r | floormap <map> x y z half step | trapscan <map> x0 y0 x1 y1 step [zlo zhi] |
+//   wedgeat <map> x y z dx dy frames [jump]   look at the graph and at pmove around a spot (debugging)
 
 #include "game/mpbots.h"
 #include "game/world.h"
@@ -397,6 +402,50 @@ void purePlayerTests() {
     // A heard place: turned around the listener and scaled.
     const V3 heard = iw2::game::botHeardPosition({100, 100, 0}, {1100, 100, 50}, 90, 0.5f);
     CHECK(std::fabs(heard[0] - 100) < 0.01f && std::fabs(heard[1] - 600) < 0.01f && std::fabs(heard[2] - 25) < 0.01f);
+    // Passing a node ("Path following"): on its own floor; not from the foot of a ledge (the lip of mp_matmata at 5000 7750: the
+    // node of the next ledge 25 up and 21 away was passed, and the bot walked into the slope); a jump link's start node
+    // only close by; a fall passes a node it drops by.
+    using iw2::game::botNodeReached;
+    CHECK(botNodeReached(20.0f, 3.0f, true, 0, 0));         // the same floor
+    CHECK(botNodeReached(20.0f, 12.0f, true, 0, 0));        // a slope's rise over the distance
+    CHECK(!botNodeReached(21.0f, 24.6f, true, 0, 0));       // the foot of a 25-unit ledge
+    CHECK(!botNodeReached(30.0f, 0.0f, true, 0, 0));        // too far
+    CHECK(botNodeReached(10.0f, 4.0f, true, iw2::game::NavLinkFlag::Jump, 0));
+    CHECK(!botNodeReached(16.0f, 4.0f, true, iw2::game::NavLinkFlag::Jump, 0)); // a jump starts on its node
+    CHECK(!botNodeReached(8.0f, 20.0f, true, iw2::game::NavLinkFlag::Jump, 0));
+    CHECK(botNodeReached(20.0f, 40.0f, false, 0, 0));       // falling past it
+    CHECK(botNodeReached(6.0f, 30.0f, true, iw2::game::NavLinkFlag::Ladder, 20.0f)); // a ladder's start node within its reach
+    CHECK(!botNodeReached(30.0f, 0.0f, true, iw2::game::NavLinkFlag::Ladder, 20.0f));
+    // The jump press: on a frame that ended on the ground, held for one frame, not within 550 ms of the last jump; after a
+    // press that did not lift the box on a frame that found no ground (the ground trace alternates at the lip of a slope).
+    using iw2::game::botJumpPress;
+    iw2::game::PlayerState jp;
+    jp.onGround = true;
+    jp.timeMs = 10000;
+    jp.lastJumpMs = 0;
+    bool latch = false;
+    int fails = 0;
+    CHECK(botJumpPress(true, latch, fails, jp));                 // pressed
+    CHECK(!botJumpPress(true, latch, fails, jp));                // released on the next frame
+    iw2::game::botJumpAfter(true, fails, jp);                    // it did not lift the box (velocity 0)
+    CHECK(fails == 1);
+    jp.onGround = true;
+    CHECK(!botJumpPress(true, latch, fails, jp));                // the frame after a failure: on the other phase, so not on a ground frame
+    jp.onGround = false;
+    CHECK(botJumpPress(true, latch, fails, jp));                 // on a frame without ground
+    jp.velocity[2] = 210.0f;
+    iw2::game::botJumpAfter(true, fails, jp);
+    CHECK(fails == 0);
+    latch = false;
+    jp.onGround = true;
+    jp.lastJumpMs = 9800;                                        // 200 ms ago: pmove would ignore it
+    CHECK(!botJumpPress(true, latch, fails, jp));
+    jp.lastJumpMs = 9000;
+    CHECK(botJumpPress(true, latch, fails, jp));
+    CHECK(fails == 0);
+    latch = false;
+    fails = 1;
+    CHECK(!botJumpPress(false, latch, fails, jp) && fails == 0); // no longer wanted: the phase is forgotten
 }
 
 // A world with the local client as a spectator (it never spawns) and `bots` bots at `skill`.
@@ -429,6 +478,7 @@ struct Game {
                 s.turretKills += b->turretKills, s.acquired += b->acquired, s.acquiredOutsideView += b->acquiredOutsideView;
                 s.turretHits += b->turretHits;
                 s.retreats += b->retreats;
+                s.unwedges += b->unwedges, s.heldAvoids += b->heldAvoids;
             }
         return s;
     }
@@ -1123,10 +1173,12 @@ void creviceTest(iw2::fs::Vfs& vfs) {
     g.w.mpBotSetCombat(c, false);
     Entity* e = g.w.mpClientEntity(c);
     const V3 slot{4913, 7695, 37};
-    e->obj->set("origin", Value(iw2::script::Vec3{slot[0], slot[1], slot[2]}));
     const int far = nav.nearest(V3{4656, 7760, 3}, 64.0f, true);
     CHECK(far >= 0);
     if (far < 0) return;
+    // Without the walk along another direction (the fallback): held, then lifted out by the recovery.
+    g.w.mpBotSetHeldEscape(false);
+    e->obj->set("origin", Value(iw2::script::Vec3{slot[0], slot[1], slot[2]}));
     g.w.mpBotSetGoal(c, nav.nodes[size_t(far)], 32.0f);
     run(g.w, 3);
     const auto* b = g.w.mpBot(c);
@@ -1137,6 +1189,131 @@ void creviceTest(iw2::fs::Vfs& vfs) {
     CHECK(flat(e->obj->get("origin").asVector(), slot) >= 64.0f);
     CHECK(g.w.mpBotStats(c)->unwedges >= 1);
     CHECK(g.w.mpBotStats(c)->stuckEvents == 0);
+    // With it: the bot walks out of the slot, as a player does, without the lift.
+    g.w.mpBotSetHeldEscape(true);
+    run(g.w, 20 * 3);
+    e->obj->set("origin", Value(iw2::script::Vec3{slot[0], slot[1], slot[2]}));
+    const int lifts = g.w.mpBotStats(c)->unwedges;
+    g.w.mpBotSetGoal(c, nav.nodes[size_t(far)], 32.0f);
+    for (f = 0; f < 20 * 8 && flat(e->obj->get("origin").asVector(), slot) < 64.0f; ++f) g.w.frame();
+    std::cout << "crevice, walking out: out of the slot after " << f / 20.0f << " s, lifts " << g.w.mpBotStats(c)->unwedges - lifts << "\n";
+    CHECK(flat(e->obj->get("origin").asVector(), slot) >= 64.0f);
+    CHECK(g.w.mpBotStats(c)->unwedges == lifts);
+    CHECK(g.w.mpBotStats(c)->stuckEvents == 0);
+}
+
+// 21b. Rock spots of mp_matmata where pmove holds the box without ground (docs/spec/mp-bots.md "Held in a crevice"): found by
+//     the soaks as the places the recovery lifted a bot from. A bot put on such a spot is held by a step in the direction of
+//     its walk (no ground, not moved); the step is tried on a copy and the bot walks another way at once, so it is away
+//     within seconds without a lift (a lift is for a spot every direction is held at, the crevice above).
+struct RockSpot {
+    const char* what;
+    V3 spot;      // where the box is held
+    float dx, dy; // the walk direction that holds it
+    V3 goal;      // a place to walk to beyond it
+    bool escapes; // the walk to the goal runs into the held step first (else the bot's path leaves by another way)
+};
+void rockSpotTest(iw2::fs::Vfs& vfs) {
+    static const RockSpot kSpots[] = {
+        {"lip of the 33-unit ledge", {5000.78f, 7750.51f, 47.29f}, -0.74f, -0.67f, {4976, 7728, 81}, false},
+        {"corner of the pit under the ledge", {4960.87f, 7793.52f, 15.58f}, -0.94f, -0.34f, {4928, 7792, 49}, false},
+        {"foot of the wall near the leap", {2984.11f, 5913.56f, -7.17f}, 0.73f, 0.68f, {3040, 5944, 3}, false},
+        {"rock field at 5756 6503", {5756.39f, 6503.40f, -13.23f}, 0.64f, -0.77f, {5776, 6464, -14}, true},
+        {"rock field at 5743 6602", {5743.12f, 6602.57f, -15.29f}, 0.78f, -0.63f, {5776, 6544, -13}, true},
+    };
+    Game g(vfs, "mp_matmata", "sd", 1, 2);
+    run(g.w, 60);
+    const NavGraph& nav = g.w.mpNav();
+    const int c = g.bots[0];
+    g.w.mpBotSetCombat(c, false);
+    Entity* e = g.w.mpClientEntity(c);
+    iw2::game::MoveParams mp = iw2::game::multiplayerMoveParams();
+    for (const RockSpot& r : kSpots) {
+        // The spot is what the test is about: a box put there and walked in the direction is held.
+        iw2::game::PlayerState ps;
+        ps.origin = {r.spot[0], r.spot[1], r.spot[2]};
+        ps.timeMs = 100000;
+        iw2::game::PlayerInput in;
+        in.yaw = std::atan2(r.dy, r.dx) * 57.29578f;
+        in.forward = 1.0f;
+        iw2::game::playerMove(g.w.collision(), ps, in, 0.05f, mp);
+        const float moved = std::sqrt((ps.origin[0] - r.spot[0]) * (ps.origin[0] - r.spot[0]) + (ps.origin[1] - r.spot[1]) * (ps.origin[1] - r.spot[1]) +
+                                      (ps.origin[2] - r.spot[2]) * (ps.origin[2] - r.spot[2]));
+        CHECK(!ps.onGround && moved < 0.5f);
+        e->obj->set("origin", Value(iw2::script::Vec3{r.spot[0], r.spot[1], r.spot[2]}));
+        e->velocity = {0, 0, 0};
+        const int goal = nav.nearest(r.goal, 64.0f, true);
+        CHECK(goal >= 0);
+        if (goal < 0) continue;
+        if (r.escapes) { // without the walk along another direction a spot of this kind needs the lift
+            g.w.mpBotSetHeldEscape(false);
+            const int lifts = g.w.mpBotStats(c)->unwedges;
+            g.w.mpBotSetGoal(c, nav.nodes[size_t(goal)], 8.0f);
+            run(g.w, 20 * 3);
+            CHECK(g.w.mpBotStats(c)->unwedges > lifts);
+            g.w.mpBotSetHeldEscape(true);
+            // Back on the spot: the bot's own state follows a move of the entity only from 64 units on, so it is sent far first.
+            e->obj->set("origin", Value(iw2::script::Vec3{kSpots[0].spot[0], kSpots[0].spot[1], kSpots[0].spot[2]}));
+            run(g.w, 2);
+            e->obj->set("origin", Value(iw2::script::Vec3{r.spot[0], r.spot[1], r.spot[2]}));
+            e->velocity = {0, 0, 0};
+        }
+        const int before = g.w.mpBotStats(c)->unwedges, avoided = g.w.mpBotStats(c)->heldAvoids;
+        g.w.mpBotSetGoal(c, nav.nodes[size_t(goal)], 8.0f);
+        int f = 0;
+        for (; f < 20 * 6 && flat(e->obj->get("origin").asVector(), r.spot) < 24.0f; ++f) g.w.frame();
+        std::cout << "rock spot '" << r.what << "': away after " << f / 20.0f << " s, lifts " << g.w.mpBotStats(c)->unwedges - before
+                  << ", held steps escaped " << g.w.mpBotStats(c)->heldAvoids - avoided << "\n";
+        CHECK(flat(e->obj->get("origin").asVector(), r.spot) >= 24.0f);
+        CHECK(g.w.mpBotStats(c)->unwedges == before); // no lift
+        CHECK(!r.escapes || g.w.mpBotStats(c)->heldAvoids > avoided);
+        CHECK(g.w.mpBotStats(c)->stuckEvents == 0);
+        run(g.w, 20 * 3);
+    }
+}
+
+// 21c. The walks that ended in those spots, from the start of the run-in, with the walk along another direction off (so
+//     only what the path follower does counts): up the trench of mp_matmata to the ledge nodes (the corner of the node, a
+//     jump pressed where the ground flickers, a plan made in the air) and along the wall foot to the leap. Each must arrive
+//     within seconds with no lift and no stuck event.
+void rockApproachTest(iw2::fs::Vfs& vfs) {
+    struct Walk { const char* what; V3 from, to; };
+    // The trench is walked from several starting places (the run-in decides where the bot meets the ledge); every walk goes to
+    // one of the nodes on the block and back down to the pit under it.
+    std::vector<Walk> walks;
+    for (const float x : {5260.0f, 5200.0f, 5150.0f, 5100.0f})
+        for (const float dy : {-6.0f, 0.0f, 6.0f})
+            for (const V3 to : {V3{4960, 7744, 75}, V3{4960, 7728, 81}, V3{4960, 7824, 16}})
+                walks.push_back({"trench", {x, 7712 + dy, 15.5f}, to});
+    walks.push_back({"wall foot", {2912, 5872, -12}, {3072, 5936, 2}});
+    Game g(vfs, "mp_matmata", "sd", 1, 2);
+    run(g.w, 60);
+    const NavGraph& nav = g.w.mpNav();
+    const int c = g.bots[0];
+    g.w.mpBotSetCombat(c, false);
+    g.w.mpBotSetHeldEscape(false);
+    Entity* e = g.w.mpClientEntity(c);
+    int arrived = 0, liftsTotal = 0;
+    for (const Walk& w : walks) {
+        const int goal = nav.nearest(w.to, 24.0f, true);
+        CHECK(goal >= 0);
+        if (goal < 0) continue;
+        // Sent far first: the bot's own state follows a move of the entity only from 64 units on.
+        e->obj->set("origin", Value(iw2::script::Vec3{4000, 7000, 10}));
+        run(g.w, 2);
+        e->obj->set("origin", Value(iw2::script::Vec3{w.from[0], w.from[1], w.from[2]}));
+        e->velocity = {0, 0, 0};
+        const int lifts = g.w.mpBotStats(c)->unwedges, stuck = g.w.mpBotStats(c)->stuckEvents;
+        g.w.mpBotSetGoal(c, nav.nodes[size_t(goal)], 24.0f);
+        int f = 0;
+        for (; f < 20 * 12 && flat(e->obj->get("origin").asVector(), nav.nodes[size_t(goal)]) > 40.0f; ++f) g.w.frame();
+        arrived += flat(e->obj->get("origin").asVector(), nav.nodes[size_t(goal)]) <= 40.0f;
+        liftsTotal += g.w.mpBotStats(c)->unwedges - lifts;
+        CHECK(g.w.mpBotStats(c)->stuckEvents == stuck);
+    }
+    std::cout << "rock approaches: " << walks.size() << " walks, arrived " << arrived << ", lifts " << liftsTotal << "\n";
+    CHECK(liftsTotal == 0);
+    CHECK(arrived * 10 >= int(walks.size()) * 9);
 }
 
 // 21. A turret whose use place was off the graph (docs/spec/mp-bots.md "Turrets"): the machine gun in the loft of
@@ -2176,6 +2353,7 @@ int statsRun(iw2::fs::Vfs& vfs, const std::string& map, const std::string& gt, i
     std::unique_ptr<Scripted> sp;
     if (scripted) sp = std::make_unique<Scripted>(g.w);
     for (int i = 0; i < nbots; ++i) g.bots.push_back(g.w.mpAddBot());
+    if (std::getenv("IW2_BOT_NOHELD")) g.w.mpBotSetHeldEscape(false); // the held step is not made along another way (the lift remains)
     if (const char* cls = std::getenv("IW2_BOT_CLASS")) // every bot takes a weapon of this class (sniper, smg ...)
         for (int c : g.bots) g.w.mpBotSetWeaponClass(c, cls);
     double worst = 0, sum = 0;
@@ -2225,6 +2403,7 @@ int statsRun(iw2::fs::Vfs& vfs, const std::string& map, const std::string& gt, i
               << s.turretFrames / 20.0 << " s shots " << s.turretShots << " hits " << s.turretHits << " kills " << s.turretKills << "\n"
               << "  noticed by sight " << s.acquired << ", outside the view " << s.acquiredOutsideView << " ("
               << (s.acquired ? 100.0 * s.acquiredOutsideView / s.acquired : 0.0) << "%); heard " << s.heard << "; retreats " << s.retreats << "\n"
+              << "  unwedges " << s.unwedges << " held steps avoided " << s.heldAvoids << "\n"
               << "  stuck events " << s.stuckEvents << " trapped " << s.trapped << " longest still " << s.longestStillMs / 1000.0
               << " s; frame mean " << sum / (20.0 * secs) << " ms max " << worst << " ms; bots mean " << g.w.mpBotCost().meanUs / 1000.0 << " ms max "
               << g.w.mpBotCost().maxUs / 1000.0 << " ms\n";
@@ -2312,6 +2491,91 @@ int main(int argc, char** argv) {
         std::cout << "ceiling " << up.endPos[2] << "\n";
         return 0;
     }
+    if (mode == "navnear" && argc > 6) { // navnear <map> x y z r: nodes and links around a point (debugging)
+        Game g(vfs, argv[2], "sd", 1, 1);
+        run(g.w, 5);
+        const NavGraph& nav = g.w.mpNav();
+        const V3 c{float(std::atof(argv[3])), float(std::atof(argv[4])), float(std::atof(argv[5]))};
+        const float r = float(std::atof(argv[6]));
+        for (size_t i = 0; i < nav.nodes.size(); ++i) {
+            const V3& q = nav.nodes[i];
+            if (std::fabs(q[0] - c[0]) > r || std::fabs(q[1] - c[1]) > r || std::fabs(q[2] - c[2]) > 40) continue;
+            std::cout << "node " << i << " (" << q[0] << " " << q[1] << " " << q[2] << ")";
+            for (const auto& l : nav.links[i]) std::cout << " ->" << l.target << "[" << int(l.flags) << "]";
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    if (mode == "floormap" && argc > 6) { // floormap <map> x y z0 half step: resting box height per spot, 'x' = ground trace finds none
+        World w(vfs, argv[2], true);
+        const float cx = float(std::atof(argv[3])), cy = float(std::atof(argv[4])), z0 = float(std::atof(argv[5]));
+        const float half = float(std::atof(argv[6])), st = argc > 7 ? float(std::atof(argv[7])) : 2.0f;
+        for (float y = cy + half; y >= cy - half; y -= st) {
+            std::printf("%7.1f:", y);
+            for (float x = cx - half; x <= cx + half; x += st) {
+                const auto t = w.collision().trace({x, y, z0 + 60}, {x, y, z0 - 60}, {-15, -15, 0}, {15, 15, 70}, iw2::game::Contents::PlayerSolid, -1);
+                if (t.startSolid) { std::printf("  S   "); continue; }
+                const V3 r = t.endPos;
+                const auto g = w.collision().trace({r[0], r[1], r[2] + 0.25f}, {r[0], r[1], r[2] - 0.25f}, {-15, -15, 0}, {15, 15, 70}, iw2::game::Contents::PlayerSolid, -1);
+                std::printf(" %5.1f%c", r[2], (g.startSolid || g.fraction >= 1.0f || g.normal[2] < 0.7f) ? 'x' : ' ');
+            }
+            std::printf("\n");
+        }
+        return 0;
+    }
+    if (mode == "trapscan" && argc > 7) { // trapscan <map> x0 y0 x1 y1 step [zlo zhi]: spots where a standing box, dropped there, rests without ground
+        World w(vfs, argv[2], true);
+        const float x0 = float(std::atof(argv[3])), y0 = float(std::atof(argv[4])), x1 = float(std::atof(argv[5])), y1 = float(std::atof(argv[6]));
+        const float st = float(std::atof(argv[7]));
+        const float zlo = argc > 8 ? float(std::atof(argv[8])) : -2000.0f, zhi = argc > 9 ? float(std::atof(argv[9])) : 2000.0f;
+        iw2::game::MoveParams mp = iw2::game::multiplayerMoveParams();
+        int traps = 0;
+        for (float y = y0; y <= y1; y += st)
+            for (float x = x0; x <= x1; x += st) {
+                float top = zhi;
+                for (int lvl = 0; lvl < 6; ++lvl) {
+                    const auto t = w.collision().trace({x, y, top}, {x, y, zlo}, {-15, -15, 0}, {15, 15, 70}, mp.traceMask, -1);
+                    if (t.startSolid || t.fraction >= 1.0f) break;
+                    const float rz = t.endPos[2];
+                    if (t.fraction <= 0.0f) break;
+                    iw2::game::PlayerState ps;
+                    ps.origin = {x, y, rz + 1.0f};
+                    ps.timeMs = 100000;
+                    for (int f = 0; f < 40; ++f) {
+                        iw2::game::playerMove(w.collision(), ps, iw2::game::PlayerInput{}, 0.05f, mp);
+                        ps.timeMs += 50;
+                    }
+                    const float sp = std::sqrt(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1] + ps.velocity[2] * ps.velocity[2]);
+                    if (!ps.onGround && sp < 1.0f) {
+                        ++traps;
+                        std::printf("TRAP %.2f %.2f %.2f (dropped from %.1f)\n", ps.origin[0], ps.origin[1], ps.origin[2], rz);
+                    }
+                    top = rz - 20.0f;
+                }
+            }
+        std::printf("traps %d\n", traps);
+        return 0;
+    }
+    if (mode == "wedgeat" && argc > 8) { // wedgeat <map> x y z dx dy frames [jump]: pmove from a spot with a walk direction (debugging)
+        World w(vfs, argv[2], true);
+        iw2::game::MoveParams mp = iw2::game::multiplayerMoveParams();
+        iw2::game::PlayerState ps;
+        ps.origin = {float(std::atof(argv[3])), float(std::atof(argv[4])), float(std::atof(argv[5]))};
+        ps.timeMs = 100000;
+        const float dx = float(std::atof(argv[6])), dy = float(std::atof(argv[7]));
+        iw2::game::PlayerInput in;
+        in.yaw = std::atan2(dy, dx) * 180.0f / 3.14159265f;
+        in.forward = 1.0f;
+        const int frames = std::atoi(argv[8]);
+        for (int f = 0; f < frames; ++f) {
+            in.jump = argc > 9 && ps.onGround && !(f > 0 && in.jump); // as the bot: pressed on a ground frame, never two frames running
+            iw2::game::playerMove(w.collision(), ps, in, 0.05f, mp);
+            ps.timeMs += 50;
+            std::printf("f%02d origin %.3f %.3f %.3f vel %.1f %.1f %.1f ground %d\n", f, ps.origin[0], ps.origin[1], ps.origin[2], ps.velocity[0], ps.velocity[1],
+                        ps.velocity[2], int(ps.onGround));
+        }
+        return 0;
+    }
     if (mode == "perf" && argc > 2) perfTest(vfs, argv[2]);
     else if (mode == "soak" && argc > 2) soakTest(vfs, argv[2]);
     else if (mode == "stall" && argc > 2) stallReport(vfs, argv[2], argc > 3 ? argv[3] : "dm", false);
@@ -2321,6 +2585,7 @@ int main(int argc, char** argv) {
     else if (mode == "behaviour") behaviourTests(vfs);
     else if (mode == "giveway") giveWayTest(vfs);
     else if (mode == "crevice") creviceTest(vfs);
+    else if (mode == "rockspots") rockSpotTest(vfs), rockApproachTest(vfs);
     else if (mode == "hearing") hearingTests(vfs);
     else if (mode == "turretloft") turretLoftTest(vfs);
     else if (mode == "weapons") weaponTests(vfs);
