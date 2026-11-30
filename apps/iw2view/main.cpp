@@ -13563,10 +13563,12 @@ int main(int argc, char** argv) {
                     gameClock -= game::kServerFrameSeconds;
                 }
                 lerpFrac = game::serverFrameLerp(gameClock);
+                world->refreshSoundBlends(lerpFrac); // sound_blend voices follow the render fraction (0xf708d0)
                 if (world->takePlayerNoInterp() && world->player()) { // dontinterpolate: no interpolation from the previous snapshot (0x4b9940)
                     prevPlayerO = world->player()->obj->get("origin").asVector();
                     lerpPrev.erase(world->player()->number);
                     linkView.clear();
+                    linkView.flushHeld(cam.pitch, cam.yaw); // no interpolation: the look shows at once
                 }
                 if (camLinkLerp && world->player()) { // see prevPlayerO
                     const script::Vec3 po = world->player()->obj->get("origin").asVector();

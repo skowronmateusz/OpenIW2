@@ -1020,8 +1020,9 @@ void World::vehicleJolt(Entity& e, const Vec3& dir, float intensity, float speed
 // ET_SOUND_BLEND (eType 6), client side (cgame 0x4ac8a0, run per entity every frame by the dispatcher 0x4acf30): nothing plays until both alias
 // indices are set (setsoundblend 0x4f7d10); then the two aliases are looked up and picked (0x428320 / 0x428a20), and a missing one ends the
 // call. The loop is started or refreshed through the generic play (0x442900 -> 0x4423d0) with the entity's origin and the blend fraction.
-// Rain emitters: the "_null" alias has the same file at volume 0, so the blend fades the rain in and out. TODO(spec): the exe lerps the fraction
-// between the previous and current snapshot value by the frame interpolation (0xf708d0); here the latest value is used.
+// Rain emitters: the "_null" alias has the same file at volume 0, so the blend fades the rain in and out. The fraction played is the previous
+// snapshot's value (+0x94) plus (the current one's (+0x134) minus it) times the frame interpolation (0xf708d0, the client render fraction), so
+// the host refreshes it every rendered frame (refreshSoundBlends); the server frame only moves the previous / current pair on.
 void World::updateSoundBlend(Entity& e) {
     const Value a = e.obj->get("$soundblend1"), b = e.obj->get("$soundblend2");
     int handle = e.obj->get("$blendhandle").isNumber() ? e.obj->get("$blendhandle").asInt() : 0;
@@ -1031,10 +1032,35 @@ void World::updateSoundBlend(Entity& e) {
         e.obj->set("$blendhandle", Value());
         return;
     }
-    const float f = e.obj->get("$soundblend").isNumber() ? e.obj->get("$soundblend").asFloat() : 0.0f;
+    const float cur = e.obj->get("$soundblend").isNumber() ? e.obj->get("$soundblend").asFloat() : 0.0f;
+    const Value was = e.obj->get("$blendcur"); // the value of the last server frame becomes the previous snapshot's; a new entity has none
+    e.obj->set("$blendprev", Value(was.isNumber() ? was.asFloat() : cur));
+    e.obj->set("$blendcur", Value(cur));
+    const float f = soundBlendValue(e);
     const Vec3 origin = e.obj->get("origin").asVector();
     if (!handle || !setBlendSound(handle, f, origin)) handle = playBlendSound(lo, hi, f, origin, e.number);
     e.obj->set("$blendhandle", handle ? Value(int32_t(handle)) : Value());
+}
+
+// The blend fraction shown at the current client render fraction (see updateSoundBlend).
+float World::soundBlendValue(const Entity& e) const {
+    const Value p = e.obj->get("$blendprev"), c = e.obj->get("$blendcur");
+    if (!p.isNumber() || !c.isNumber()) return 0.0f;
+    return p.asFloat() + (c.asFloat() - p.asFloat()) * soundBlendFrac_;
+}
+
+// Every rendered frame: the frame interpolation 0xf708d0 is `frac`; the playing blend voices take the interpolated fraction. A voice the mixer
+// dropped (out of range) is started again by the next server frame, as before.
+void World::refreshSoundBlends(float frac) {
+    soundBlendFrac_ = std::clamp(frac, 0.0f, 1.0f);
+    for (const auto& ep : entities_) {
+        Entity& e = *ep;
+        if (e.classname != "sound_blend" || e.obj->removed) continue;
+        const Value h = e.obj->get("$blendhandle");
+        if (!h.isNumber() || h.asInt() == 0) continue;
+        const Value o = e.obj->get("origin");
+        if (o.isVector()) setBlendSound(h.asInt(), soundBlendValue(e), o.asVector());
+    }
 }
 
 void World::updateVehicleEngineSound(Entity& e) {

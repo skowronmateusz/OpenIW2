@@ -686,6 +686,8 @@ public:
     // 0x4fc550: the actor drop to floor of every actor spawn and of the level-start spawner drop (0x5325f0); true when the
     // trace is allsolid (the origin is then left 1 higher).
     bool dropActorToFloor(Entity& e);
+    // Client render fraction of this frame (0xf708d0): the sound_blend voices play the value interpolated between the last two server frames.
+    void refreshSoundBlends(float frac);
     void runLevelMain();
     // Savegame state (src/game/savestate.cpp, docs/spec/savegame.md section 5). saveState only between frames.
     void saveState(script::StateWriter& w);
@@ -1132,6 +1134,8 @@ public:
     static std::string corpseCollmap(const Entity& e); // the collmap brush ("*N") a freed vehicle keeps, else empty
     bool tryPushEntity(Entity& ent, Entity& pusher, const Vec3& move, const Vec3& turn);
     void updateVehicleEngineSound(Entity& e);
+    float soundBlendValue(const Entity& e) const;
+    float soundBlendFrac_ = 1.0f; // the client render fraction of the last refresh; 1 = the latest value (hosts that never refresh)
     void updateSoundBlend(Entity& e); // client side of a sound_blend entity (ET_SOUND_BLEND, cgame 0x4ac8a0)
     void vehicleJolt(Entity& e, const Vec3& dir, float intensity, float speedFraction = 0.0f, float decel = 0.0f);
     void vehicleTouch(Entity& e, const Vec3& prevOrigin, const Vec3& prevAngles);

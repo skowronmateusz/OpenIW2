@@ -274,8 +274,10 @@ A voice that is not refreshed in a frame is removed by the loop sweep, so an ent
 start when it comes back in range.
 The shipped rain emitters pair `<alias>_null` (same file, volume 0) with `<alias>`, so a fraction of 0 is silent and 1 is the loud rain.
 Implementation: `World::updateSoundBlend` (per server frame; a persistent mixer handle stands for the refresh loop, `Mixer::setBlend`
-reports a culled voice so the caller starts it again; freeing the entity stops the voice). TODO(spec): the snapshot interpolation of the
-fraction is not applied (the latest value is used; the scripts step it by 1/(20*seconds) per server frame).
+reports a culled voice so the caller starts it again; freeing the entity stops the voice). The fraction played is the previous snapshot's value
+(entity +0x94) plus (the current one's (+0x134) minus it) times the frame interpolation 0xf708d0 (cgame 0x4ac921..0x4ac94f), so a script's step
+of 1/(20*seconds) per server frame is spread over the render frames. `World::refreshSoundBlends(lerpFrac)` is called by the host once per rendered
+frame; the server frame only moves the previous / current pair on (test `soundblend`).
 
 ## Channel volume slots and level changes
 
