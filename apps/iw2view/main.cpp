@@ -7922,6 +7922,17 @@ int main(int argc, char** argv) {
         };
         menuEnv.multiplayer = [&] { return world && world->multiplayer(); };
         auto lowerAscii = [](std::string t) { for (auto& ch : t) ch = char(std::tolower(static_cast<unsigned char>(ch))); return t; };
+        // The console command fast_restart and the end-of-match rotation without a map restart the running MP level in place when the
+        // original would: this process runs the server (not a network client), the gametype is the one running (a changed g_gametype
+        // spawns the server anew, 0x808be3e) and no level load is waiting. True when the restart was queued for the end of the next
+        // server frame (docs/spec/mp.md "Fast restart"); false means the map loads again.
+        auto restartInPlace = [&]() {
+            if (!world || netClient || pendingLevel || !world->multiplayer()) return false;
+            const std::string wanted = menuEnv.getCvar("g_gametype");
+            if (wanted.empty() || lowerAscii(wanted) != lowerAscii(world->mpState().gametype)) return false;
+            return world->mpQueueFastRestart();
+        };
+        char netRestartCommand = 0; // a network client's server command 'B' / 'n': the server restarted its level in place
         menuEnv.scriptMenuResponse = [&](const std::string& menu, const std::string& response) {
             // "cmd mr <menu index> <response>" (0x4c8e20); the index is the menu's precache slot.
             if (!world) return;
@@ -8050,8 +8061,13 @@ int main(int argc, char** argv) {
                 }
                 // "closemenu name" (console command registered at 0x4c3a80, string 0x58135c) closes that menu; used by difficulty.menu's ui_selected_map.
                 else if (c == "closemenu") menuEnv.close(a1);
-                // TODO(spec): [handler not read] fast_restart (reloads the current map here).
-                else if (c == "fast_restart" && !currentMap.empty()) pendingLevel = std::make_pair(currentMap, false);
+                // fast_restart (0x451f40 -> 0x451ca0, the routine the server console's 0x808be3e shares): needs a server running in
+                // this process. Of the same gametype it restarts the running level in place at the end of the next server frame,
+                // the clients stay; otherwise the map loads again (docs/spec/mp.md "Fast restart"). A network client has no server.
+                else if (c == "fast_restart") {
+                    if (netClient || !world) std::cout << "Server is not running.\n";
+                    else if (!restartInPlace() && !currentMap.empty()) pendingLevel = std::make_pair(currentMap, false);
+                }
                 // vid_restart (0x40cd10) / snd_restart (0x40ce30) while a level runs: queue the save internal/<cmd> (type 0, flags 4);
                 // once written, "disconnect;<cmd>;loadgame internal/<cmd>" runs (0x44a050). Without a level: the restart itself, which
                 // openiw2 does not implement (TODO: renderer / mixer re-init), so it only logs.
@@ -12250,6 +12266,7 @@ int main(int argc, char** argv) {
                         } else menuCommand("popupopen", tok[1]);
                     }
                     else if (letter == 'a') netgame::NetWeaponSelection::serverCommand(tok, netClient->configstrings, weaponSelect); // 0x4d1bd5
+                    else if (letter == 'B' || letter == 'n') netRestartCommand = letter; // the server restarted the level in place (cgame 0x4d0f40)
                     else if (letter == 'u') menuCommand("popupclose", ""); // TODO(spec): the close-menu letter
                     else if (letter == 'v' && tok.size() >= 3) menuEnv.setCvar(tok[1], tok[2]);
                     else if (letter == 's' && tok.size() >= 2) { // playLocalSound: sound index, configstring 590 + index
@@ -13701,9 +13718,16 @@ int main(int argc, char** argv) {
                 // A fast restart (map_restart, sd rounds) rebuilds the level inside the same World: every entity is new, so the
                 // client-side caches keyed by entity number and the view weapon start over as after a load (docs/spec/mp.md).
                 static std::pair<int, int> seenRestarts{0, 0}; // (world generation, restart count): a new World may reuse the old one's address
-                if (world->multiplayer() && seenRestarts.first == worldGeneration && seenRestarts.second != world->mpRestarts()) {
+                // A network client learns of it by the server command B / n (the persist flavour), which the server sends to every client.
+                const bool netRestart = netRestartCommand != 0;
+                const bool netRestartPersist = netRestartCommand == 'n';
+                netRestartCommand = 0;
+                if (world->multiplayer() && ((seenRestarts.first == worldGeneration && seenRestarts.second != world->mpRestarts()) || netRestart)) {
                     std::cout << "fast restart " << world->mpRestarts() << " of " << currentMap << "\n";
-                    if (netClient) log::Event("life") << "map_restart " << world->mpRestarts() << " of " << currentMap; // a local server logs its own
+                    if (netClient) log::Event("life") << "map_restart " << (netRestart ? "(server command) " : "") << world->mpRestarts() << " of " << currentMap; // a local server logs its own
+                    // The cgame's restart (0x4d0f40) closes the open script menus unless the restart keeps the players' state; the gametype's
+                    // connect opens the team menu again.
+                    if (netRestart && !netRestartPersist) menuCommand("popupclose", "");
                     lerpPrev.clear();
                     prevAnim.clear();
                     prevTurret.clear();
@@ -13719,13 +13743,17 @@ int main(int argc, char** argv) {
                     viewImp.reset();
                 }
                 seenRestarts = {worldGeneration, world->mpRestarts()};
-                static int rotatedGeneration = 0; // map_rotate runs once per exitLevel (per world generation: a new World may reuse the old one's address)
-                if (world->multiplayer() && world->mpState().exitRequested && rotatedGeneration != worldGeneration && !pendingLevel) {
-                    rotatedGeneration = worldGeneration;
+                // map_rotate runs once per exitLevel (per world generation and restart: a new World may reuse the old one's address,
+                // and a fast restart builds a new level inside the same one).
+                static std::pair<int, int> rotatedGeneration{0, 0};
+                if (world->multiplayer() && world->mpState().exitRequested && rotatedGeneration != std::make_pair(worldGeneration, world->mpRestarts()) && !pendingLevel) {
+                    rotatedGeneration = {worldGeneration, world->mpRestarts()};
                     const game::MapRotateResult rot = game::mapRotate(menuEnv.getCvar, menuEnv.setCvar);
                     for (const std::string& l : rot.console) std::cout << l;
                     if (rot.kind == game::MapRotateResult::Kind::Restart)
-                        pendingLevel = std::make_pair(currentMap, false); // TODO(spec): fast_restart keeps the server running; here the map reloads
+                    { // the rotation's forced restart is the console command fast_restart (docs/spec/mp.md "Map rotation")
+                        if (!restartInPlace()) pendingLevel = std::make_pair(currentMap, false);
+                    }
                     else if (vfs.exists("maps/mp/" + rot.map + ".d3dbsp"))
                         pendingLevel = std::make_pair("mp/" + rot.map, false);
                     else

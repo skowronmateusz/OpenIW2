@@ -145,11 +145,14 @@ void latch(const char* mainDir) {
             return false;
         };
         // A change while the map runs waits; a fast_restart of the same gametype keeps the slots.
+        // It restarts the running level in place (docs/spec/mp.md "Fast restart"): no new gamestate, the snapshot restart flag flips.
         const int gamestates = client.gamestates;
+        const int restartFlag = client.latest() ? client.latest()->snapFlags & 4 : -1;
         type("set sv_maxclients 6");
         type("fast_restart");
-        for (int i = 0; i < 300 && client.gamestates == gamestates; ++i) pollFor(100);
-        CHECK(client.gamestates > gamestates);
+        for (int i = 0; i < 300 && client.latest() && (client.latest()->snapFlags & 4) == restartFlag; ++i) pollFor(100);
+        CHECK(client.latest() && (client.latest()->snapFlags & 4) != restartFlag);
+        CHECK(client.gamestates == gamestates);
         pollFor(1000);
         CHECK(infoKey(port, "sv_maxclients") == "4" && infoKey(port, "clients") == "4");
         // The next map load applies it: the client keeps its connection, the three bots come back, two slots stay free.

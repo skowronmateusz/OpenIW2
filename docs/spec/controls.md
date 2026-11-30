@@ -49,8 +49,8 @@ Each keeps its own key table and its own file in the same profile folder `player
   reading: the client does not run the server itself) is 0. The command handler of `unbindall` is only registered
   (0x40b6fe, 0x434537), never called directly; the `exec` texts given to the command buffer (0x420ad0) are only those of the start, the profile
   load (0x4343a0, 0x42d2ff) and this restart (`exec %s` 0x5a553c, `exec language.cfg`, `exec safemode_mp.cfg`,
-  `exec configure_mp.cfg`). TODO(spec): whether a map_restart sends a new gamestate in the original (the keys stay
-  either way).
+  `exec configure_mp.cfg`). A fast restart sends no new gamestate (the server's restart routine 0x808be3e only sends the
+  command `B` / `n`, docs/spec/mp.md "Fast restart"); the keys stay either way.
 
 openiw2 (one program for both, src/game/profilekeys.{h,cpp}, used by iw2view). Deviation by design: one key table for
 single player and multiplayer, so a key changed in either menu set applies in both modes.

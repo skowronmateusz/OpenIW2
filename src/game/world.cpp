@@ -876,7 +876,7 @@ void World::frame(bool advanceTime) {
     runDeathScreen();
     processSaves(); // 0x44a230 at the server frame end (0x44a91f), after G_RunFrame and before the snapshot
     if (mp_) mpKillcamEndFrame(); // spectator follow, archivetime trimming and the frame archive (src/game/mpkillcam.cpp)
-    if (mp_ && mp_->restartState == 1) mpFastRestart(); // the queued fast_restart (map_restart, src/game/mpgametypes.cpp)
+    if (mp_ && (mp_->restartState == 1 || mp_->restartQueued)) mpFastRestart(); // the queued fast_restart (map_restart, src/game/mpgametypes.cpp)
 }
 
 // G_RunEntity (0x4da7e0): once per frame (+0x130 == level.framenum returns at once); a linked entity runs its parent

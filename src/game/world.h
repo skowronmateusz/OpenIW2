@@ -447,6 +447,12 @@ public:
     // MP built-ins the MP layer registered more than once (each should have one implementation); empty when sound.
     const std::vector<std::string>& mpDuplicateBuiltins() const { return mpDuplicateBuiltins_; }
     int mpRestarts() const { return mp_ ? mp_->restarts : 0; }
+    // The console command fast_restart (docs/spec/mp.md "Fast restart"): queues the in-place restart for the end of the
+    // frame that runs next, as the script's map_restart does; a second request before it runs changes nothing. False when
+    // this is not a running MP level. The caller decides whether the original would restart in place at all (the same
+    // g_gametype, no modified sv_maxclients) or load the map again.
+    bool mpQueueFastRestart();
+    bool mpFastRestartQueued() const { return mp_ && (mp_->restartQueued || mp_->restartState == 1); }
     // Debug / test: damage to a client's entity from another client (-1 = the world), through the MP damage path.
     void mpDebugDamage(int victim, int attacker, int amount, const std::string& mod, const std::string& location = "torso_upper");
     // MP HUD feedback (src/game/mphud.cpp, docs/spec/mp-hud.md). Obituary events for the local front end and their lines,

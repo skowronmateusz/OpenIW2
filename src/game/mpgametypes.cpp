@@ -364,10 +364,15 @@ Value plainCopy(const Value& v) {
 // Fast restart (the fast_restart command, 0x808be3e, after map_restart): the level is rebuilt from the map as at a map
 // start, the clients stay connected. Kept: the cvars, the game array (sd.gsc:285-298 reads its round counters and team
 // scores back), the client slots with their names and, when persist was set, their pers arrays (else every client gets a
-// new one, 0x808efce). Then game init runs the gametype again and every connected client is connected again
-// (CodeCallback_PlayerConnect, 0x80f8e7a) and the active ones begin (0x808f628), after three settling server frames of
-// 100 ms each. The level time goes on.
-// TODO(spec): the snapshot/configstring side and the exact level time after the restart.
+// new one, 0x808efce). Then game init runs the gametype again, three server frames of 100 ms run, every client gets the
+// server command 'B' (persist: 'n'), is connected again (CodeCallback_PlayerConnect, 0x80f8e7a) and the active ones
+// begin (0x808f628). The level time goes on (docs/spec/mp.md "Fast restart").
+bool World::mpQueueFastRestart() {
+    if (!mp_) return false;
+    mp_->restartQueued = true;
+    return true;
+}
+
 void World::mpFastRestart() {
     struct Carried {
         MpClientState state;
@@ -432,11 +437,12 @@ void World::mpFastRestart() {
     }
     for (size_t i = 0; i < clients.size(); ++i) {
         if (clients[i].state == MpClientState::Free) continue;
+        // The restart command goes out before the client connects again (0x808bffb..0x808c019, letter 0x42, 0x6e with persist).
+        mp_->clientCommands.push_back({int(i), persist ? "n" : "B"});
         mpConnectSlot(int(i), clients[i].name, clients[i].pers);
         mp_->clients[i].cvars = clients[i].cvars;
+        if (clients[i].state == MpClientState::Active) mpBegin(int(i)); // a client in the game enters it at once (0x808c071)
     }
-    for (size_t i = 0; i < clients.size(); ++i)
-        if (clients[i].state == MpClientState::Active) mpBegin(int(i));
     bots_ = bots; // after the reconnect: the bot frame drops bots whose slot is free
     if (bots_ && bots_->nav) paths_ = bots_->nav->toPathGraph();
     if (bots_) {

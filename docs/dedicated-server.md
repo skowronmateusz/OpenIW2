@@ -226,7 +226,7 @@ them, and in the team gametypes a team can have at most half of them. A value ou
 - Changed while a map runs (`set sv_maxclients 32` in the console or by rcon) it waits: the server prints
   `sv_maxclients will be changed upon restarting.` and keeps the old number until the next map loads (`map`,
   `map_rotate` or the next map of `sv_mapRotation`, or `map_restart`). `fast_restart` keeps the old number unless the
-  gametype changed, and so does the end of a match without a rotation (the same map starts again as a fast restart). `status` and the server list show the number in force.
+  gametype changed (it restarts in place then, without a map load), and so does the end of a match without a rotation (the same map starts again as a fast restart). `status` and the server list show the number in force.
 - A smaller number never removes a connected player: the new number is raised to the highest slot in use + 1. The
   bots are added again after the players, as many as fit.
 
@@ -262,7 +262,8 @@ and from rcon.
 | `status` | the map and a table of players and bots (number, score, ping, name, address) |
 | `map <name>` | loads a map with the current `g_gametype` (also `devmap`) |
 | `map_rotate` | loads the next entry of `sv_mapRotation` |
-| `map_restart`, `fast_restart` | loads the current map again (`map_restart` also applies a waiting `sv_maxclients`) |
+| `map_restart` | loads the current map again, which applies a waiting `sv_maxclients` |
+| `fast_restart` | restarts the running level in place: the players stay connected and play a new round, every entity is new and the scores start again; with a changed `g_gametype` it loads the map again |
 | `kick <name>`, `kick all` | removes a player or bot by name (colour codes ignored, case insensitive) |
 | `clientkick <number>` | removes the client with that number from `status` |
 | `say <text>` | message to everybody, shown as `console: <text>` |

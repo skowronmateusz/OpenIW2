@@ -534,20 +534,50 @@ command `fast_restart`, which restarts the level after the server frame (below, 
 
 openiw2: the restart rebuilds the world but keeps the function names read from all scripts (they depend on the files only), which were most of its time.
 The `fast_restart` command (handler 0x808c0bc → 0x808be3e with "fast" set) restarts the level without dropping the
-clients:
-1. the game module is shut down and initialised again on the same map; game init (0x810954c) gives every connected
+clients. VAs in the 1.3 Linux dedicated server (the MP executable has the same routine behind its own `map_restart` /
+`fast_restart` commands, 0x451f30 / 0x451f40 → 0x451ca0, which begin with the same "server running" test and print
+`Server is not running.` otherwise):
+0. a server that is not running prints `Server is not running.` and does nothing. Whether the restart is in place or
+   spawns the server anew is decided first (docs/spec/mp.md "sv_maxclients"): anew when sv_maxclients is marked
+   modified, when `g_gametype` differs from the running gametype, or when the command is `map_restart` (the other mode
+   of the same routine). A fast restart that finds the value at 0x81a21b8 unchanged since the last one (stored at
+   0x808bf5f, compared at 0x808bf04) does nothing; TODO(spec): what that value is (taken to be the engine's frame time,
+   so a second request in the same frame is dropped; openiw2 queues one restart per frame).
+1. the game module is shut down and initialised again on the same map (0x809267e: shutdown 0x81094e8, then init 0x80925e6
+   with the persist flag); game init (0x810954c) gives every connected
    client a new, empty `pers` array (0x808efce) unless the restart persists. The `game` array keeps its contents over
    a persistent restart: `sd.gsc:285-298` only fills the round counters and the team scores when they are undefined
-   and `sd.gsc:1164` restarts with persist on. TODO(spec): where the `game` array is kept. The team scores are cleared
-   by game init like at a map start; sd sets them again from `game`.
-2. three server frames run, each 100 ms later (0x808bf83..0x808bfa3);
-3. every client slot in use is connected again (the game's connect 0x80f8e7a, so `CodeCallback_PlayerConnect` runs),
-   and the clients that were in the game (state 4) enter it again (0x808f628: the `begin` notify).
+   and `sd.gsc:1164` restarts with persist on. The team scores are cleared
+   by game init like at a map start; sd sets them again from `game`. The level's entities are built again by the game init. TODO(spec): where the `game` array is kept.
+   Server side bookkeeping at the same step (0x808bf16..0x808bf6e): the snapshot flag bit 4 flips (0x8423088), the low
+   nibble of the server id byte goes up by one modulo 16 and is written to `sv_serverid` (the high nibble, which
+   tells a new map, stays), and the snapshot-side counters are cleared (0x809338e).
+2. three server frames run, each with the server time 100 ms later (0x808bf83..0x808bfa3), so the level time goes on
+   and is 300 ms later when the clients come back; no new gamestate is sent;
+3. every client slot in use (state above 1) is sent the reliable server command with the single letter `B` (0x42), or
+   `n` (0x6e) when the restart persists (format `%c`, 0x814942b; 0x808bffb..0x808c019), connected again (the game's
+   connect 0x80f8e7a, so `CodeCallback_PlayerConnect` runs, the clients' own userinfo is read again) and, when it was
+   in the game (state 4), enters it again at once (0x808f628: the `begin` notify). A connect the game denies drops the
+   client with `SV_MapRestart_f: dropped client %i - denied!`. The restart is over when the loop ends (state 2).
+4. a client reads `B` / `n` in the cgame's server command switch (0x4d1bb8, jump table 0x4d205c) and runs the cgame
+   restart (0x4d0f40, persist 0 or 1): it empties its local entity pools (0x4d8b70, 0x4ce170), the effect and HUD
+   state (0x4932f0, 0x44f940, 0x4c0360) and the block at 0x1519ef4, and unless the restart persists closes the open
+   script menu (0x4d12e0, twice; taken to be the menu close, docs/spec/net.md section 10) so that the gametype's connect opens the team menu again. The client keeps its
+   connection, its clock and its level (it does not run the cgame init 0x4c0dd0 that clears the chat ring: the chat
+   lines stay). Its snapshots go on with the restart flag flipped.
 Implemented in `World::mpFastRestart` (src/game/mpgametypes.cpp): the World is rebuilt in place from the map, keeping
 the cvars, the `game` array (plain values; entity references inside it become undefined), the client slots with their
 names, client cvars and (persist) `pers`, the log, the script and engine random sequences and the level time.
 Bots keep their controllers. Every `Entity*` taken before the restart is invalid afterwards (`World::mpRestarts()`
-counts the restarts).
+counts the restarts). The restart runs at the end of the server frame, as the script's `map_restart` does, for both
+callers: `World::mpQueueFastRestart()` is the console command (the dedicated server's `fast_restart` and the end of a
+match with an empty rotation, iw2view's console and its rotation step); a request while one is queued changes nothing.
+Each client gets `B` / `n` through the World's client command log before its connect, so it arrives before the menus
+the connect opens (`WorldGame` forwards it like every other command; the snapshot flag flip is its `onRestart`).
+iw2view's host and a network client reset the same client state on a restart: the entity interpolation caches, the view
+weapon and the weapon selection, the damage and landing events, and (without persist) the open script menu. The
+restart without a server of its own (a network client typing `fast_restart`) prints `Server is not running.`.
+The server id's low nibble is not raised (docs/spec/net.md section 4: the clients keep the id they have).
 
 ### sv_maxclients
 Evidence: VAs in the 1.3 Linux dedicated server; the MP executable registers the same dvar with the same range for the
@@ -643,8 +673,10 @@ The `map` command with a missing map prints "Can't find map %s" and changes noth
 
 Implemented: `game::mapRotate` (src/game/maprotation.cpp) on the cvars; iw2view runs it once after `exitLevel`, loads
 the next map (`mp/<map>`) with the new `g_gametype`, the local client and the menu's bots connect again. The
-`fast_restart` case reloads the map in iw2view. TODO(spec): run it as the in-place fast restart (`World::mpFastRestart`)
-and the rotation's token reader's comment rules. A fast restart inside a World (sd rounds) leaves every entity
+`fast_restart` case (no map in the rotation) is the in-place fast restart when `g_gametype` is the running one (iw2view
+queues `World::mpQueueFastRestart()`; the rotation walk's own `g_gametype` change loads the map as the original spawns the server
+anew). TODO(spec): the rotation's token reader's comment rules.
+A fast restart inside a World (sd rounds) leaves every entity
 reference invalid; iw2view drops its per-entity interpolation and view-weapon state when `World::mpRestarts()` changes.
 
 ## Leaving the game

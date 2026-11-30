@@ -133,6 +133,7 @@ struct MpState {
     int teamScore[2] = {0, 0};       // setTeamScore: [0] allies, [1] axis (reset at game init)
     int restartState = 0;            // 1 map_restart called, 2 exitLevel called (one-shot per level)
     bool restartPersist = false;     // map_restart(persist): keep the game array and the clients' pers
+    bool restartQueued = false;      // the console command fast_restart: restart at the end of this frame (World::mpQueueFastRestart)
     int restarts = 0;                // fast restarts done in this world
     std::vector<std::string> statusIcons; // precacheStatusIcon names; a client's icon index is its position + 1
     MpArchive archive;               // the frame archive of the killcam (src/game/mpkillcam.cpp)

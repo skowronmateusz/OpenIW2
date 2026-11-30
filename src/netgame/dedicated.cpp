@@ -118,13 +118,14 @@ public:
         return true;
     }
     void restartMap(bool fast) override {
-        // TODO(spec): fast_restart keeps the loaded level in the original; openiw2 reloads in both cases.
         // The shared restart (0x808be3e) spawns the server anew, which applies a waiting sv_maxclients, for map_restart,
         // for a changed g_gametype and when sv_maxclients is marked modified (its byte +7, which the latched set does not
-        // touch); a fast_restart of the same gametype keeps the slots (docs/spec/mp.md "sv_maxclients").
+        // touch). Only a fast_restart of the same gametype restarts the running level in place: the clients stay
+        // connected and the game restarts at the end of the next server frame (docs/spec/mp.md "Fast restart").
         if (map_.empty()) return;
         std::string gt = console->cvar("g_gametype");
         if (gt.empty() || iequals(gt, "random")) gt = "dm";
+        if (fast && iequals(gt, gametype_) && world_ && world_->mpQueueFastRestart()) return;
         keepMaxClients_ = fast && iequals(gt, gametype_);
         loadMap(map_);
         keepMaxClients_ = false;
@@ -481,7 +482,7 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
             for (const auto& line : s.frontEnd()) console.executeTyped("window", line);
         host.showScriptErrors();
         // A gametype that ended its round with exitLevel goes on with the rotation.
-        if (host.world() && host.world()->mpState().exitRequested) console.mapRotate();
+        if (host.world() && host.world()->mpState().exitRequested && !host.world()->mpFastRestartQueued()) console.mapRotate();
         std::fflush(stdout);
     }
     // quit / the end of --seconds: the clients learn that the server quit (docs/spec/net.md section 14).

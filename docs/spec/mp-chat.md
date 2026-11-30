@@ -52,7 +52,9 @@ Evidence: VAs in the patch 1.3 MP executable (it contains both the client and th
 - The lines are lost at every map load: the cgame init (0x4c0dd0, called by 0x402bd0, which loads `maps/mp/<mapname>`)
   zeroes 0xaa55 dwords from 0x14c3700, the area that holds the chat ring (positions at 0x14eb294 / 0x14eb298, touched only
   by the add 0x4d0e10 and the draw 0x4c7760). openiw2 empties the chat lines with the client state at each level change.
-  TODO(spec): whether a map_restart (server command 0x451f30) reaches the cgame init in the original.
+  A fast restart does not reach it: the server's command `B` / `n` runs the cgame restart 0x4d0f40, which does not call the
+  init (docs/spec/mp.md "Fast restart"), so the chat lines stay (the console commands `map_restart` / `fast_restart` of the
+  client are 0x451f30 / 0x451f40, they act on a server of the process itself).
 
 ## Server: say / say_team (game module)
 - ClientCommand (0x503ad0) handles `say` and `say_team` with at least one argument: the arguments from 1 on are joined

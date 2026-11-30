@@ -1339,6 +1339,14 @@ if(IW2_TEST_MAIN)
   set_tests_properties(mplanding PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
 
+# fast_restart in place through the dedicated server loop with a network client (tests/test_mpfastrestart.cpp, docs/spec/mp.md "Fast restart").
+add_executable(test_mpfastrestart tests/test_mpfastrestart.cpp)
+target_link_libraries(test_mpfastrestart PRIVATE iw2_dedicated iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpfastrestart_e2e COMMAND test_mpfastrestart)
+  set_tests_properties(mpfastrestart_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
+
 # 64 clients (tests/test_mp64.cpp, docs/spec/mp.md "sv_maxclients"): the latched sv_maxclients through the dedicated
 # server loop, and a soak with 31 bots, idle clients and one network client that prints the CPU, snapshot and memory measurements.
 add_executable(test_mp64 tests/test_mp64.cpp)

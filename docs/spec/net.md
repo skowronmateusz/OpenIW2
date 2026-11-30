@@ -216,7 +216,7 @@ After the 9 header bytes the rest is unscrambled and Huffman-decompressed; then 
   again by the id alone. The byte lives in zero-initialised storage and no other writer was found, so the first map
   gets 0x10; `TODO(spec)`: a clear of the structure around it at a server shutdown was not looked for. openiw2
   (`net::nextMapServerId`, used by the dedicated server and iw2view's listen server) applies the map-load rule to every
-  level it loads, the restarts included, since it reloads the level for those too (docs/spec/mp.md, map rotation). Before,
+  level it loads, a restart that reloads the level included (a restart in place keeps the id, below). Before,
   openiw2 took a time-based byte, which repeated the previous id about once in 256 loads; the clients then kept the
   old level under the new map's snapshots (seen in the network soak: an sd map turret that dm had deleted stayed
   hidden after a change from dm to sd on mp_toujane).
@@ -237,7 +237,7 @@ After the 9 header bytes the rest is unscrambled and Huffman-decompressed; then 
   message with no operation but the end mark.
 - Implemented: openiw2's server keeps the states free / connected / primed / active; connected and primed clients get
   a message without commands and without a snapshot; the map-restart
-  nibble case is not modelled (a fast restart keeps the server id here). A client still on the old id is also treated
+  nibble case is not modelled (a fast restart keeps the server id here, the clients stay on the gamestate they have). A client still on the old id is also treated
   as such when its stale id happens to equal the new one while it has not been sent the gamestate.
 
 ## 4a. Timeouts, send cadence, reliable-command limits (VAs in the 1.3 Linux dedicated server)
@@ -1645,7 +1645,8 @@ flips it on a new map and on a map_restart.
   setClientCvar, all to the receiving client; the client's `say` / `say_team` go to the game's say function. A
   localized message carries its parameters behind 0x15 (observed: `MP_CONNECTED` 0x15 name, `v cg_objectiveText`
   with `MP_GAIN_POINTS_BY_ELIMINATING` 0x15 `50`). Further letters (VAs in the 1.3 Linux dedicated server):
-  `K` from closeInGameMenu (0x80fbed2); `I "1"` when giveWeapon gives a weapon the player did not have (0x80f9b8c,
+  `B` (`n` with persist) to every client at a fast restart, right before its connect (0x808bffb..0x808c019; the client's
+  handler is the cgame restart 0x4d0f40, docs/spec/mp.md "Fast restart"); `K` from closeInGameMenu (0x80fbed2); `I "1"` when giveWeapon gives a weapon the player did not have (0x80f9b8c,
   0x80f9cf5); `C <weapon number>` when the offhand weapon changes (0x8120e44, from the give at 0x8120c0f /
   0x8120c9d and a script method at 0x80fa381); openiw2 sends all three (`C` from the change it sees each frame). The 1.3 server sent the connect message
   with a space instead of a command letter (observed), openiw2 sends `f`.

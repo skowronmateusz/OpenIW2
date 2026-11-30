@@ -13,6 +13,8 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <unistd.h>
 
@@ -226,6 +228,64 @@ int main(int argc, char** argv) {
         CHECK(w.mpTeamScore("axis") == 0); // game init clears the team scores (tdm does not set them again)
     }
 
+    // The console command fast_restart restarts the running level in place (docs/spec/mp.md "Fast restart"): the clients stay
+    // connected under their names, every entity is new, the game array and the level time go on, the scores and the team
+    // choice start again (no persist), and each client is sent the restart command before its connect.
+    {
+        World w(vfs, "mp_toujane", true);
+        w.mpStart("dm");
+        w.mpConnect("alpha");
+        w.mpBegin(0);
+        w.frame();
+        w.mpConnect("bravo");
+        w.mpBegin(1);
+        w.frame();
+        w.mpAutoJoin(0);
+        w.mpAutoJoin(1);
+        run(w, 40);
+        CHECK(field(w.mpClientEntity(0), "sessionstate") == "playing" && field(w.mpClientEntity(1), "sessionstate") == "playing");
+        w.mpDebugDamage(1, 0, 500, "MOD_RIFLE_BULLET"); // a kill: the score of the killer
+        run(w, 4);
+        CHECK(ifield(w.mpClientEntity(0), "score") >= 1);
+        w.vm().game()->set("iw2test_keep", Value(int32_t(5)));
+        w.vm().level()->set("iw2test_level", Value(int32_t(9)));
+        const int64_t before = w.timeMs();
+        CHECK(!w.mpFastRestartQueued());
+        CHECK(w.mpQueueFastRestart());
+        CHECK(w.mpFastRestartQueued());
+        CHECK(w.mpQueueFastRestart()); // a second request before it runs changes nothing
+        CHECK(w.mpRestarts() == 0);     // nothing runs before the end of the frame
+        w.frame();
+        CHECK(w.mpRestarts() == 1);
+        CHECK(!w.mpFastRestartQueued());
+        CHECK(w.vm().game()->get("iw2test_keep") == Value(int32_t(5)));
+        CHECK(!w.vm().level()->get("iw2test_level").truthy()); // the level object is new
+        CHECK(w.timeMs() >= before + 300);                      // three settling frames of 100 ms: the level time goes on
+        CHECK(w.mpState().clients[0].name == "alpha" && w.mpState().clients[1].name == "bravo");
+        CHECK(w.mpState().clients[0].state == iw2::game::MpClientState::Active && w.mpState().clients[1].state == iw2::game::MpClientState::Active);
+        CHECK(w.mpClientEntity(0) == w.player());
+        CHECK(ifield(w.mpClientEntity(0), "score") <= 0); // pers is new
+        // The command letter 'B' (no persist) of each client goes out right before its connect, which opens the menus.
+        int firstB = -1, secondB = -1, nB = 0;
+        for (size_t i = 0; i < w.mpState().clientCommands.size(); ++i) {
+            const auto& [cl, text] = w.mpState().clientCommands[i];
+            if (text != "B") continue;
+            ++nB;
+            (cl == 0 ? firstB : secondB) = int(i);
+        }
+        CHECK(nB == 2 && firstB == 0 && secondB > firstB);
+        // The gametype runs again: the clients can play again and the restart goes on to a second one.
+        w.mpAutoJoin(0);
+        w.mpAutoJoin(1);
+        run(w, 40);
+        CHECK(field(w.mpClientEntity(0), "sessionstate") == "playing" && field(w.mpClientEntity(1), "sessionstate") == "playing");
+        CHECK(w.mpQueueFastRestart());
+        w.frame();
+        CHECK(w.mpRestarts() == 2);
+        if (!w.vm().errors().empty()) printErrors(w);
+        CHECK(w.vm().errors().empty());
+    }
+
     // sd: the first round is a "reset" round once both teams have a player; its end restarts the map with persist on.
     // The clients come back with their pers (team, weapon), the game array keeps matchstarted and the round counter.
     {
@@ -258,6 +318,11 @@ int main(int argc, char** argv) {
         w.mpDebugDamage(1 - killer, killer, 500, "MOD_RIFLE_BULLET");
         for (int i = 0; i < 400 && w.mpRestarts() == 1; ++i) w.frame();
         CHECK(w.mpRestarts() == 2);
+        { // the restart keeps pers (map_restart(true)): the clients are sent 'n'
+            bool n = false;
+            for (const auto& c : w.mpState().clientCommands) n = n || c.second == "n";
+            CHECK(n);
+        }
         // The restart reuses the script function names: the same stubs as a world that parsed all scripts.
         CHECK(w.stubbedBuiltins() == World(vfs, "mp_toujane", true).stubbedBuiltins());
         CHECK(w.mpTeamScore(attackers) == 1);
