@@ -37,6 +37,23 @@ bool parseAccuracyGraph(const std::string& text, AccuracyGraph& out);
 // (i >= 1) gives the linear blend between points i−1 and i; −1 when no point qualifies or there are fewer than 2.
 float evalAccuracyGraph(const AccuracyGraph& g, float distance);
 
+// The player's accuracy for the threat score (0x550da0, entity without an actor block): 5 times a clamped blend of the
+// dvars ai_playerNearAccuracy / ai_playerNearRange / ai_playerFarAccuracy / ai_playerFarRange (defaults 0.5, 800, 0.1, 2000):
+// the near accuracy up to the near range, the far accuracy from the far range, linear between (the far one outright when both
+// accuracies are equal).
+float playerThreatAccuracy(float distance, float nearAcc, float nearRange, float farAcc, float farRange);
+
+// The accuracy term of the threat score (0x54e0e5 / 0x54de10): the difference actor accuracy - target accuracy times -100,
+// truncated to an integer and clamped to -500..1000.
+int threatAccuracyTerm(float accuracyDifference);
+
+// The three aim weights of aimatpos (0x53cf00) from the z component of the unit vector eye -> target: the vertical sine, not
+// the pitch angle. A downward look weights `down` with -z, an upward one `up` with z; `straight` is 1 - |z| in both.
+struct AimWeights {
+    float down, straight, up;
+};
+AimWeights aimWeightsForDirectionZ(float unitZ);
+
 // Hit chance of an AI shot at an enemy (0x54fde0 → 0x54fb90; ai_vsPlayerUseAccuGraphOnly default 1 and AI targets):
 // graph(distance) · actor accuracy · the shoot() accuracy argument, clamped to 0..1. The shot hits when this is larger
 // than a random number in [0, 1) (0x550bad).

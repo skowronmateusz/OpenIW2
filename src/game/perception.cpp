@@ -2,6 +2,8 @@
 // enemy selection by threat (0x54e230 / 0x54dea0). docs/spec/ai.md, "Perception".
 #include "game/world.h"
 
+#include "game/bulletdamage.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -149,7 +151,7 @@ bool World::sightCheck(Entity& actor, Entity& target) {
     info.visible = vis;
     info.lastCheckMs = timeMs_;
     if (!vis) return traced;
-    const bool onTurret = actor.usingTurret != nullptr; // 0x54afd0 (TODO: also check turret ownership)
+    const bool onTurret = actorOwnsTurret(actor); // 0x54afd0 (0x54cc42)
     info.lastSeenMs = timeMs_;
     if (!onTurret) info.ignoreUntilMs = 0;
     auto remember = [this](Entity& who, Entity& about, SentientInfo& in) { // 0x500c50
@@ -159,7 +161,8 @@ bool World::sightCheck(Entity& actor, Entity& target) {
         in.ownPosThen = who.obj->get("origin").asVector();
     };
     remember(actor, target, info);
-    if (target.isActor && !target.usingTurret) {
+    // 0x54cd3e..0x54cd6b: the target's own sighting of the actor is skipped when either of them owns a turret.
+    if (target.isActor && !onTurret && !actorOwnsTurret(target)) {
         const bool tvis = sightTest(target, targetEye, targetFwd, eye, fieldFloat(target.obj, "fovcosine", 0.0f),
                                     fieldFloat(target.obj, "maxsightdistsqrd", 0.0f));
         SentientInfo& back = target.sentientInfo[actor.obj.get()];
@@ -185,6 +188,29 @@ int World::nearestNodeWithin(const Vec3& p, float radius) const {
     return best;
 }
 
+// 0x54afd0: the actor has a turret recorded (+0x2114) and that turret's owner (+0xf4) is the actor itself. A turret handed over with
+// useturret is not owned until the actor's turret state takes it on its next think.
+bool World::actorOwnsTurret(const Entity& actor) {
+    if (!actor.usingTurret) return false;
+    const Entity* t = entityOf(Value(actor.usingTurret));
+    return t && t->turret && t->turret->owner == actor.obj;
+}
+
+// Accuracy of a sentient at a distance for the threat score (0x550da0). An actor's is its weapon's "AI vs AI" graph (not the
+// graph of the kind of target, not the actor's accuracy field); the player's comes from the ai_player* dvars. The exe raises a
+// drop error for an actor whose weapon has no such graph (0x550e29); here it counts 0.
+float World::threatAccuracy(Entity& who, float dist) {
+    if (!who.isActor) {
+        auto dv = [this](const char* name, float def, float lo, float hi) { return std::clamp(cvarFloat(name, def), lo, hi); };
+        const float big = std::numeric_limits<float>::max();
+        return playerThreatAccuracy(dist, dv("ai_playerNearAccuracy", 0.5f, 0.0f, 1.0f), dv("ai_playerNearRange", 800.0f, 0.0f, big),
+                                    dv("ai_playerFarAccuracy", 0.1f, 0.0f, 1.0f), dv("ai_playerFarRange", 2000.0f, 0.0f, big));
+    }
+    const Value w = who.obj->get("weapon");
+    const AccuracyGraph* g = w.isString() ? accuracyGraph(w.asString(), false) : nullptr;
+    return g ? evalAccuracyGraph(*g, dist) : 0.0f;
+}
+
 // Threat of a sentient for the actor (0x54dea0). INT_MIN: ignore it.
 int World::threatOf(Entity& actor, Entity& target) {
     SentientInfo& info = actor.sentientInfo[target.obj.get()];
@@ -193,7 +219,9 @@ int World::threatOf(Entity& actor, Entity& target) {
         if (info.lastAttackedMs == 0 || wait <= timeMs_ - info.lastAttackedMs) return std::numeric_limits<int>::min();
     }
     const Vec3 a = actor.obj->get("origin").asVector(), b = target.obj->get("origin").asVector();
-    const float dist = std::sqrt(dot(sub(a, b), sub(a, b)));
+    // 0x54df08..0x54df55: the distance is from the actor to the position it last knew of the target (record +0x18), not to the
+    // target's live origin; it feeds the accuracy term and the proximity term alike.
+    const float dist = std::sqrt(dot(sub(a, info.lastKnownPos), sub(a, info.lastKnownPos)));
     const Value cur = actor.obj->get("enemy");
     const bool current = cur.isObject() && cur.asObject() == target.obj;
     const bool vis = info.visible;
@@ -223,8 +251,8 @@ int World::threatOf(Entity& actor, Entity& target) {
     }
     int score = target.obj->get("threatbias").isNumber() ? target.obj->get("threatbias").asInt() : 0;
     score += vis ? 1000 : aware ? 500 : recent ? 250 : 0;
-    // TODO: accuracy term clamp(-100 · (accuracy(actor, dist) − accuracy(target, dist)), −500, 1000) from the
-    // weapons' accuracy graphs and the player accuracy cvars (0x550da0); 0 here.
+    // 0x54e023 / 0x54e0e5: the accuracy term only counts for a target that is seen, aware or recent (0x54e083, 0x54e0c1 force 0).
+    if (vis || aware || recent) score += threatAccuracyTerm(threatAccuracy(actor, dist) - threatAccuracy(target, dist));
     score += dist >= 2000.0f ? 0 : int(std::lround((2000.0f - dist) * (2000.0f - dist) * 0.00125f)); // 0x54de40
     int count = target.attackers;
     if (current) --count;
@@ -278,7 +306,7 @@ void World::updateLastEnemySightPos(Entity& actor) {
 void World::selectEnemy(Entity& actor) {
     const std::string other = enemyTeam(actor.obj->get("team").toString());
     if (other.empty()) return;
-    const bool onTurret = actor.usingTurret != nullptr;
+    const bool onTurret = actorOwnsTurret(actor); // the inline copy of 0x54afd0 at 0x54e2a0
     const Value fav = actor.obj->get("favoriteenemy");
     int bestScore = std::numeric_limits<int>::min() + 1;
     Entity* best = nullptr;

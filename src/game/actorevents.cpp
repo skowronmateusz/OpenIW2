@@ -77,7 +77,7 @@ void World::aiEventDispatch(Entity& source, Entity& target, int type) {
     case 3: // pain / death of `source` (its attacker is `source` itself here): the actors around learn the attacker
         if (actorKnowsRecently(target, source, 2000)) break;
         // 0x54afd0 + 0x535dab: an actor using a turret only updates while it knew the source within 3 s
-        if (target.usingTurret && !actorKnowsRecently(target, source, 3000)) break;
+        if (actorOwnsTurret(target) && !actorKnowsRecently(target, source, 3000)) break;
         actorLearns(target, source);
         break;
     case 4: { // weapon fired (0x550a70 → 0x535ba0)

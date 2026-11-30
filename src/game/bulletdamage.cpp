@@ -54,6 +54,27 @@ float evalAccuracyGraph(const AccuracyGraph& g, float distance) {
     return -1.0f;
 }
 
+float playerThreatAccuracy(float distance, float nearAcc, float nearRange, float farAcc, float farRange) {
+    constexpr float kScale = 5.0f; // 0x591ef0
+    if (!(distance > nearRange)) return nearAcc * kScale;
+    if (distance < farRange && nearAcc != farAcc) // 0x550e8e / 0x550ea4
+        return ((distance - nearRange) / (farRange - nearRange) * (farAcc - nearAcc) + nearAcc) * kScale;
+    return farAcc * kScale;
+}
+
+int threatAccuracyTerm(float accuracyDifference) {
+    const float v = accuracyDifference * -100.0f;
+    if (!(v > -500.0f)) return -500; // also a NaN
+    if (v > 1000.0f) return 1000;
+    return int(v); // _ftol2 truncates toward zero
+}
+
+AimWeights aimWeightsForDirectionZ(float unitZ) {
+    const float down = -unitZ;
+    if (down >= 0.0f) return {down, 1.0f - down, 0.0f}; // 0x53cfd9: -z compared with 0
+    return {0.0f, 1.0f - unitZ, unitZ};
+}
+
 float aiHitChance(const AccuracyGraph& g, float distance, float actorAccuracy, float shootAccuracyArg) {
     const float acc = evalAccuracyGraph(g, distance) * actorAccuracy * shootAccuracyArg;
     return std::clamp(acc, 0.0f, 1.0f);

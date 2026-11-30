@@ -734,6 +734,11 @@ void World::prepareStart() {
     // ai_corpseCount (0x4d8889, range 0..64, flags 0x1003). DELIBERATE DEVIATION: the exe's default is 5, openiw2's is 20 (corpses.h).
     if (cvars.find("ai_corpseCount") == cvars.end()) cvars["ai_corpseCount"] = std::to_string(kCorpseCountDefault);
     corpses_.setCount(corpseCountDvar()); // G_InitGame 0x4d9a9b
+    // ai_playerNearAccuracy / ai_playerNearRange / ai_playerFarAccuracy / ai_playerFarRange (0x4d88c7..0x4d8934, flags 0x1002; float dvars
+    // 0..1, 0..max, 0..1, 0..max): the player's accuracy in the AI threat score, see World::threatAccuracy.
+    for (const auto& [name, def] : {std::pair<const char*, const char*>{"ai_playerNearAccuracy", "0.5"}, {"ai_playerNearRange", "800"},
+                                    {"ai_playerFarAccuracy", "0.1"}, {"ai_playerFarRange", "2000"}})
+        if (cvars.find(name) == cvars.end()) cvars[name] = def;
     cvars["player_healthEasy"] = "500";
     cvars["player_healthMedium"] = "275";
     cvars["player_healthHard"] = "165";

@@ -1207,7 +1207,7 @@ void World::registerCombatBuiltins() {
         return Value(eyePosition(*e));
     });
     // cansee(entity [, seconds]) (0x53d930) on an actor: for a sentient target the cached sight of 0x54ce10 no older
-    // than the seconds × 1000 (0x591e50, truncated by _ftol2 0x565994), else 250 ms (0x53da00). TODO(spec): [stays: the shipped calls pass sentients] a non-sentient
+    // than the seconds × 1000 (0x591e50, truncated by _ftol2 0x565994), else 250 ms (0x53da00). TODO(spec) [stays: the shipped calls pass sentients]: a non-sentient
     // target goes straight to 0x54ca60 (0x53da1f; it aims at the centre of the entity's absolute bounds, 0x54cc87),
     // here still the eye-to-eye trace.
     vm_.registerBuiltin("cansee", [this](CallContext& c) {
@@ -1333,38 +1333,43 @@ void World::registerCombatBuiltins() {
         for (size_t i = 0; i < 6; ++i) o->set(keys[i], c.arg(i));
         return Value();
     });
+    // aimatpos(point) (0x53cf00): the aim and shoot weights come from the unit vector from the eye to the point (0x4210d0 normalises it
+    // in place): the vertical component z decides, a look down gives the down nodes -z, a look up the up nodes z, and the straight
+    // nodes 1 - |z| (see aimWeightsForDirectionZ). The nodes are the six set by setaimanims, the shoot ones with weights below 0.001
+    // dropped to 0, all with blend time 0.1; the script gets 0.1 back (0x53d194). The eye is the actor's tag_eye (0x500910).
     vm_.registerBuiltin("aimatpos", [this](CallContext& c) {
         Entity* e = entityOf(c.self);
-        if (!e || !e->anim || !c.arg(0).isVector()) return Value(0.2f);
-        const Vec3 from = eyePosition(*e), to = c.arg(0).asVector();
+        if (!e || !e->anim || !c.arg(0).isVector()) return Value(0.1f);
+        const Vec3 from = e->isActor ? sightEye(*e, nullptr) : eyePosition(*e), to = c.arg(0).asVector();
         const Vec3 d = sub(to, from);
-        const float pitch = std::atan2(d[2], std::sqrt(d[0] * d[0] + d[1] * d[1])) * 180.0f / float(M_PI); // up positive
-        const float up = std::clamp(pitch / 45.0f, 0.0f, 1.0f), down = std::clamp(-pitch / 45.0f, 0.0f, 1.0f);
-        const float straight = 1.0f - up - down;
-        auto setW = [&](const char* key, float w) {
+        const float len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        const float len = std::sqrt(len2);
+        const float unitZ = len != 0.0f ? d[2] * (1.0f / len) : 0.0f; // 0x421132: a zero vector stays zero
+        const AimWeights w = aimWeightsForDirectionZ(unitZ);
+        auto setW = [&](const char* key, float wt) {
             const Value a = e->obj->get(key);
             if (!std::holds_alternative<script::AnimRef>(a.v)) return;
             const int n = e->anim->tree().find(std::get<script::AnimRef>(a.v).name);
             if (n < 0) return;
             AnimState::SetArgs args;
-            args.weight = w;
+            args.weight = wt;
             args.blendTime = 0.1f; // 0x3dcccccd in all six calls of 0x53cf00
             e->anim->set(n, args);
         };
-        setW("$aim_up", up);
-        setW("$aim_straight", straight);
-        setW("$aim_down", down);
-        // 0x53cf00 sets SIX nodes: the three aim nodes (0x4795e0) and the three shoot nodes (0x478f10 + 0x4794b0) with the same
-        // three weights (a weight ≤ 0.001 becomes 0), all with blend time 0.1. Without the shoot weights a shooting actor has no
-        // weighted leaf under %stand_shoot and shows the bind pose (T-pose). TODO(spec): only the pitch → weight scale constant (0x4210d0) is not decoded.
-        auto thin = [](float w) { return w > 0.001f ? w : 0.0f; };
-        setW("$shoot_up", thin(up));
-        setW("$shoot_straight", thin(straight));
-        setW("$shoot_down", thin(down));
-        // Face the target.
+        setW("$aim_down", w.down);
+        setW("$aim_straight", w.straight);
+        setW("$aim_up", w.up);
+        // The shoot nodes (0x478f10 + 0x4794b0) take the same three weights, a weight below 0.001 (0x591e30) becoming 0. Without the
+        // shoot weights a shooting actor has no weighted leaf under %stand_shoot and shows the bind pose (T-pose).
+        auto thin = [](float wt) { return wt >= 0.001f ? wt : 0.0f; };
+        setW("$shoot_down", thin(w.down));
+        setW("$shoot_straight", thin(w.straight));
+        setW("$shoot_up", thin(w.up));
+        // Face the target. TODO(spec) [guess]: 0x53cf00 itself does not write the angles; the actor's facing is set by the facing modes
+        // (0x504aa0, 0x505630), which are not modelled, so this yaw stands in for them.
         const float yaw = std::atan2(d[1], d[0]) * 180.0f / float(M_PI);
         e->obj->set("angles", Value(Vec3{0, yaw, 0}));
-        return Value(0.2f);
+        return Value(0.1f);
     });
     // Stances are allowed unless scripts restricted them with allowedstances() (inferred defaults).
     vm_.registerBuiltin("isstanceallowed", [](CallContext& c) {

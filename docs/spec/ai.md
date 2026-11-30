@@ -152,10 +152,14 @@ Once per frame (0x4fe890):
    radius², visibility) whose projection t = (origin − start) · dir has |t − half| ≤ half and whose closest-point
    distance² is below radius² multiplies the result by its visibility. World geometry plays no part in it.
 3. Update: visible, last check = now; if visible: last seen = now, ignore-until = 0 (not on a turret), last known time,
-   position and own position (0x500c50). If the target is an actor not on a turret, it gets the same update about this
-   actor when this actor is inside its own distance/cone limits (no second trace).
+   position and own position (0x500c50). If the target is an actor, it gets the same update about this
+   actor when this actor is inside its own distance/cone limits (no second trace), except when either of the two owns a turret
+   (0x54cd3e..0x54cd6b; "owns" below).
 4. Enemy (0x54e230): over enemy-team sentients with
-   a known position, not `ignoreme`: aware = (on a turret or seen within 5 s) and ignore-until ≤ now. Unaware candidates
+   a known position, not `ignoreme`: aware = (owns a turret or seen within 5 s) and ignore-until ≤ now. "Owns a turret" is 0x54afd0
+   (its callers: 0x54cc42, 0x54cd64, 0x54ae65, 0x535da2; the loop of 0x54e230 and 0x54ca60 hold inline copies at 0x54e2a0 and
+   0x54caef): the actor has a turret recorded (+0x2114) and that turret's owner (+0xf4, an entity number) is the actor itself, so a turret
+   handed over by `useturret` counts only once the actor's turret state has taken it. Unaware candidates
    are skipped once an aware one is the best. The best has the highest threat, aware beats unaware, and `favoriteenemy`
    always wins. The enemy is set (0x515150): attacker counts follow and the actor is notified "enemy".
 5. Threat (0x54dea0): `pacifist` actors ignore
@@ -164,7 +168,18 @@ Once per frame (0x4fe890):
    (0x517e40: bit n·min + max of the node visibility), else as "recent" when known within 10 s; others are aware when known
    within 5 s. Score = threatbias + (visible 1000 | aware 500 | recent 250) + clamp(−100 · accuracy difference, −500,
    1000) + (dist < 2000 ? round((2000 − dist)² · 0.00125) : 0) + max(−100 · attackers (minus itself when current), −400)
-   + (current enemy: visible/aware 1000, recent 500, else 100). The node visibility table (0x1c8da44) is the
+   + (current enemy: visible/aware 1000, recent 500, else 100). `dist` is from the actor's origin to the position it last knew of the
+   target (record +0x18, 0x54df08..0x54df55), not to the target's live origin; the accuracy term and the proximity term share it.
+   The accuracy difference is accuracy(actor) − accuracy(target) at that distance (0x54e023 → 0x550da0 twice) and is only
+   computed for a target that is visible, aware or recent; otherwise it is 0 (0x54e083, 0x54e0c1). The result is converted with a
+   truncating float-to-int (0x565994), not rounded. Accuracy of a sentient (0x550da0, x = min(dist · 0.00025, 1)): an actor's is
+   its weapon's `aiVsAiAccuracyGraph` (weapon def +0x514 / +0x51c, evaluated by 0x420b40, the same point lookup as the shot
+   chance; whoever the target is, and without the actor's `accuracy` field); a weapon without that graph is a drop error in the exe
+   ("No 'AI vs AI' accuracy graph for weapon '%s'", 0x550e29) and counts 0 here. The player's (an entity with no actor block) is 5.0
+   (0x591ef0) times a blend of four float dvars (0x4d88c7..0x4d8934, flags 0x1002, not saved): `ai_playerNearAccuracy` (default
+   0.5, 0..1), `ai_playerNearRange` (800), `ai_playerFarAccuracy` (0.1, 0..1) and `ai_playerFarRange` (2000): the near accuracy at
+   a distance up to the near range, the far accuracy from the far range, linear in between (the far one at once when both
+   accuracies are equal, 0x550e8e..0x550ec9). The node visibility table (0x1c8da44) is the
    lump-38 bit set loaded by 0x52e3c0 (0x516c86); only with the developer dvar `g_connectpaths` (0x1c148b4,
    registered at 0x4d9339) does 0x516c03 → 0x52ee40 regenerate links and visibility at load ("Map does not have paths
    generated. Run the game with "g_connectpaths 1" …", 0x58ef50). Shipped maps therefore use the compiler's bits as
@@ -198,10 +213,14 @@ The hit and miss point generators (0x54ff90 / 0x550390) work in the shot context
 (`aiShooterUp`), so an actor looking down at the player scatters its shots along the tilted up axis, not along world up; the body
 angles are not used (test_bulletdamage).
 
-TODO: the accuracy term (0x550da0: weapon accuracy graphs, player accuracy cvars), the fog
-limit, `notarget` (entity flag 4 at +0x128), the actor fields +0x1738 / +0x1764 cleared with an enemy change, the
-`clearenemy` builtin (OpenIW2 clears the field directly, bypassing 0x515150), the node visibility derivation of
-0x52ee40 (developer path only), and using a turret's eye for gunners (0x51b940).
+`notarget` (entity flag 4 at +0x128) is honoured by the enemy loop (0x54e326; the port keeps the flag as the entity field `$notarget`).
+The sight check of an actor that owns a turret (0x54ca60 at 0x54caef) takes its eye from the turret (0x51b940, then 0x51ba20 and
+0x500a30) instead of its own tag_eye.
+
+TODO(spec): the gunner's sight eye (0x51b940 / 0x51ba20 / 0x500a30 inside 0x54ca60; not modelled, a gunner sights from its own eye),
+the fog limit, the actor fields +0x1738 / +0x1764 cleared with an enemy change (not fields here), and the `clearenemy` builtin
+(OpenIW2 clears the field directly, bypassing 0x515150). TODO(spec) [stays: only a developer path reads it]: the node visibility
+derivation of 0x52ee40.
 
 ## AI states (observed; objdump where Ghidra has no function)
 
@@ -272,9 +291,16 @@ limit 0x1c61038 it fails).
 - Script sight builtins: `canshoot(target [, offset])` (0x53d800) is 0x54cf40 from tag_flash + offset (script error
   "Couldn't find tag_flash in entity %d" without the tag); `cansee(ent [, seconds])` (0x53d930) on a sentient is the cached
   sight 0x54ce10 no older than seconds × 1000 (truncated; default 250 ms: the push 0xfa at 0x53da00, also used by 0x54ce70;
-the engine has no 1 s sight age), refreshed by 0x54ca60 (TODO(spec): non-sentient
+the engine has no 1 s sight age), refreshed by 0x54ca60 (TODO(spec) [stays: the shipped calls pass sentients]: non-sentient
   targets, 0x54cc87); `geteye()` (0x4eee60) of an actor is tag_eye (0x500910, scr const 0x1c7f156) looked up in the whole
   DObj, so the head model's tag_eye counts; without one, origin + 64 (warning 0x589b84).
+- `aimatpos(point)` (0x53cf00): v = point − eye (the actor's `tag_eye`, 0x500910; the player's 0x4e8b70), normalised in place by 0x4210d0
+  (a zero vector stays zero), z its vertical component. The three aim nodes set by `setaimanims` (down, straight, up: actor +0x134,
+  +0x136, +0x138) get weights, all with blend time 0.1 (0x3dcccccd): looking down (−z ≥ 0, 0x53cfd9) down = −z, straight = 1 + z, up = 0;
+  looking up down = 0, straight = 1 − z, up = z. So the weights follow the sine of the pitch, not the pitch angle. The three shoot
+  nodes (+0x13a, +0x13c, +0x13e) get the same weights with any weight below 0.001 (0x591e30) set to 0. The call returns the float 0.1
+  (0x53d194) to the script, which `aim.gsc` uses as the aim time. The function does not touch the actor's angles; the port still
+  turns the actor's yaw towards the point (TODO(spec) [guess]: the facing modes 0x504aa0 / 0x505630 are not modelled).
 - Combat 100: path update 0x503490; with a path and the enemy seen (0x54ce70): clear the path when +0x728 or +0x2148 is set, or when
   the position holds (0x502850). No path → 0x548c70: 0x53b050, then, holding the position, 0x548be0 and (enemy not seen for 5 s,
   claimed node flagged 0x8000 whose cover check fails or names a script) facing 6; otherwise facing 3. With a path: facing 4 and path follow (run).

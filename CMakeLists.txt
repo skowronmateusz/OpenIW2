@@ -628,6 +628,9 @@ add_test(NAME nodedrop COMMAND test_nodedrop)
 add_executable(test_aisight tests/test_aisight.cpp)
 target_link_libraries(test_aisight PRIVATE iw2_game)
 add_test(NAME aisight COMMAND test_aisight)
+add_executable(test_aitarget tests/test_aitarget.cpp)
+target_link_libraries(test_aitarget PRIVATE iw2_game)
+add_test(NAME aitarget COMMAND test_aitarget)
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(nodedrop PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
@@ -988,7 +991,9 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # (the shells' radius damage reaches the tank's origin from below the terrain, traced from the target to the explosion).
   add_test(NAME artillery_binoculars COMMAND iw2game ${IW2_TEST_MAIN} decoytown 50 --god --spawn-all --answer-menus ok
            --level-call 20 maps/_artillery.gsc SetRadioMan=@macgregor --level-call 20.1 maps/_artillery.gsc EnableUse --binoc-strike 41 axis)
-  set_tests_properties(artillery_binoculars PROPERTIES ENVIRONMENT "IW2_SCRIPT_SEED=1"
+  # --spawn-all puts every actor of the map into one fight, and the map's "failed to defend" mission failure comes at a time that
+  # depends on the seed and on the AI's target choice; the strike at 41 s needs a seed whose failure comes later (or never).
+  set_tests_properties(artillery_binoculars PROPERTIES ENVIRONMENT "IW2_SCRIPT_SEED=6"
     PASS_REGULAR_EXPRESSION "binoc-strike: target #[0-9]+ destroyed by shell 1,.*runtime errors 0" TIMEOUT 240)
 endif()
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")

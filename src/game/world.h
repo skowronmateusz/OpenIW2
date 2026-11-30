@@ -716,6 +716,10 @@ public:
     void debugDeliverTouches() { deliverActorTouches(); }
     void debugTouchFriendlyChain(Entity& trigger, Entity& other) { touchFriendlyChain(trigger, other); }
     int debugChainNode(const Entity& e) const { return e.friendlyChain; }
+    // Target choice (src/game/perception.cpp), exposed for tests/test_aitarget.cpp.
+    int debugThreat(Entity& actor, Entity& target) { return threatOf(actor, target); }
+    bool debugActorOwnsTurret(const Entity& actor) { return actorOwnsTurret(actor); }
+    const AccuracyGraph* debugAccuracyGraph(const std::string& weapon, bool targetClient) { return accuracyGraph(weapon, targetClient); }
     size_t debugTouchCount() const { return actorTouches_.size(); }
     void debugFree(Entity& e) { freeEntity(e); }
     MoverChannel& debugMoverPos(Entity& e) { return movers_[e.number].pos; }
@@ -1580,6 +1584,8 @@ private:
     bool sightCheck(Entity& actor, Entity& target);
     bool seesWithin(Entity& actor, Entity& target, int64_t withinMs); // 0x54ce10
     int threatOf(Entity& actor, Entity& target);
+    bool actorOwnsTurret(const Entity& actor);
+    float threatAccuracy(Entity& who, float dist);
     void selectEnemy(Entity& actor);
     void setEnemy(Entity& actor, Entity* enemy, bool notify);
     void updateLastEnemySightPos(Entity& actor); // 0x4fe830

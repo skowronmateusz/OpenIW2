@@ -65,7 +65,7 @@ int main() {
     // Hold fire through the real player command path: the turret turns to the view and FireTurret's bullet
     // must damage the enemy. Before the range-default fix every hit dealt minDamage 0.
     const Vec3 eye = w.player()->obj->get("origin").asVector();
-    const Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] + 40.0f - eye[2]};
+    const Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] + 20.0f - eye[2]}; // low enough for a crouching target too (the actor picks its stance)
     const float yaw = std::atan2(d[1], d[0]) * 180.0f / float(M_PI);
     const float pitch = -std::atan2(d[2], std::sqrt(d[0] * d[0] + d[1] * d[1])) * 180.0f / float(M_PI);
     const int shots0 = w.stats.shots;
