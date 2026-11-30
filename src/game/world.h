@@ -1374,6 +1374,9 @@ public:
     // The player's weapon inventory (throws for non-players).
     // Out-of-ammo weapon switch (cgame 0x4b7090): the weapon to select, or empty to keep the current one.
     std::string outOfAmmoSwitch(const Inventory& inv, const std::string& current);
+    // The last round of a clipOnly weapon was fired (PM_Weapon 0x4de4c0): the weapon is taken from the player's inventory (0x4dc8a0) and
+    // leaves the hand at once, as takeweapon does (docs/spec/inventory.md).
+    void weaponExhausted(Entity& player, const std::string& weapon);
     // Debug: spawns a weapon_<name> item at the player (iw2view IW2_DEBUG_ITEM, to exercise the touch pickup live).
     void debugSpawnWeaponItem(const std::string& name);
     Inventory& inventory(Entity& player);

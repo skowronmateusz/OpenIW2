@@ -374,6 +374,10 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
             if (!next.empty()) select_ = next;
             break;
         }
+        case K::WeaponGone: // the last round of a clipOnly weapon (0x4de4c0): the weapon leaves the inventory and the hand
+            w.weaponExhausted(*e, ev.weapon);
+            weapon_.weaponTaken();
+            break;
         case K::NoAmmo: ring_.push(kEvNoAmmo, windex); break;
         case K::WeaponRaised: ps.aimSpread = ev.alt ? std::max(ps.aimSpread, 128.0f) : 255.0f; break;
         default: break;

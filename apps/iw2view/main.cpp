@@ -19,6 +19,7 @@
 #include "fs/vfs.h"
 #include "fs/gamedir.h"
 #include "audio/sound.h"
+#include "game/invalidcmdhint.h"
 #include "game/itempickup.h"
 #include "game/mpbots.h"
 #include "game/clienttime.h"
@@ -84,6 +85,7 @@
 #include "netgame/weaponselect.h"
 #include "game/healthoverlay.h"
 #include "ui/menu.h"
+#include "ui/scrplace.h"
 #include "ui/iw2options.h"
 #include "ui/menurun.h"
 #include "game/maprotation.h"
@@ -7815,11 +7817,8 @@ int main(int argc, char** argv) {
         if (const ui::Menu* m = hudMenus.find("InvalidCmdHint"))
             for (const auto& it : m->items)
                 if (it->name == "chRect") invalidCmdItem = it.get();
-        int invalidCmdState = 0;       // 0xf79694: 1 no ammo, 2 no frag grenade, 3 no smoke grenade, 4 stand blocked, 5 crouch blocked
-        int64_t invalidCmdStartMs = 0; // 0xf79698
-        auto setInvalidCmd = [&](int state, int64_t nowMs) { // 0x4ba860: restarts only when the state changes
-            if (invalidCmdState != state) invalidCmdState = state, invalidCmdStartMs = nowMs;
-        };
+        game::InvalidCmdHint invalidCmd; // 0xf79694 / 0xf79698: 1 no ammo, 2 no frag grenade, 3 no smoke grenade, 4 stand blocked, 5 crouch blocked
+        auto setInvalidCmd = [&](int state, int64_t nowMs) { invalidCmd.set(state, nowMs); }; // 0x4ba860: restarts only when the state changes
         // Objectives screen (menu "objectiveinfo", ui/objective_info.menu): ownerdraw 97 CG_MISSION_OBJECTIVE_LIST (item
         // "objectivecheckbox") and 96 CG_MISSION_OBJECTIVE_HEADER (item "objectiveheader"). The menu rect (-2, -2) is added to the
         // item rects (LEFT / TOP aligned).
@@ -8921,7 +8920,11 @@ int main(int argc, char** argv) {
                 return t ? *t : k;
             };
             in.textWidth = tw;
-            in.textHeight = [](float s) { return 48.0f * s; }; // TODO(spec): the renderer's font height query (0x68a318)
+            // The font's pixel height (0x68a318) times the normalised scale (0x68a310), truncated (0x57f114): docs/spec/screen-placement.md.
+            in.textHeight = [&](float s) {
+                const assets::Font* f = pickFont(s);
+                return float(ui::textHeightPx(f ? f->pixelHeight : 48, s));
+            };
             in.statusIconMaterial = [&](int i) { return i >= 1 && size_t(i) <= mps.statusIcons.size() ? mps.statusIcons[size_t(i) - 1] : std::string(); };
             // Network game: the server info's g_gametype (configstring 0), as the load screen reads it.
             const std::string gt = netClient ? net::infoValueForKey(netClient->configstrings[0], "g_gametype") : menuEnv.getCvar("g_gametype");
@@ -8933,7 +8936,9 @@ int main(int argc, char** argv) {
                 if (gtName.size() >= 2 && gtName.front() == '"' && gtName.back() == '"') gtName = gtName.substr(1, gtName.size() - 2);
             }
             in.gametypeName = locKey(gtName);
-            in.mapName = menuEnv.getCvar("mapname"); // TODO(spec): the display name lookup of 0x532cd0
+            // The map's long name from the arena files, else the map name itself (0x532cd0; docs/spec/mp-ui.md): the same lookup as the
+            // server browser and the load screen.
+            in.mapName = browserText(gt, menuEnv.getCvar("mapname")).map;
             in.hostName = menuEnv.getCvar("sv_hostname");
             in.objectiveText = world->mpLocalCvar("cg_objectiveText") ? *world->mpLocalCvar("cg_objectiveText") : std::string();
             {   // setClientCvar joins a localized string and its arguments with spaces ("KEY 100"): the key's text with &&1.. filled.
@@ -9032,6 +9037,7 @@ int main(int argc, char** argv) {
             size_t hudElemStart = 0;
             const float sc = float(h) / 480.0f;               // virtual pixel to screen pixel
             const float left43 = (float(w) - 640.0f * sc) * 0.5f; // left edge of the 4:3 area
+            const ui::ScrPlace place = ui::ScrPlace::forWindow(float(w), float(h)); // docs/spec/screen-placement.md
             auto field = [](const script::ObjectPtr& o, const char* k, float def) {
                 const script::Value v = o->get(k);
                 return v.isNumber() ? v.asFloat() : def;
@@ -9098,18 +9104,11 @@ int main(int argc, char** argv) {
                         x = field(o, "$movex", x) + (x - field(o, "$movex", x)) * t;
                         y = field(o, "$movey", y) + (y - field(o, "$movey", y)) * t;
                     }
-                    std::string ha = o->get("horzalign").toString(), va = o->get("vertalign").toString();
-                    // "center_safearea" (the MP scripts, e.g. _killcam.gsc:102) centres on the safe area; with no safe-area
-                    // inset on a PC screen it is the centre. TODO(spec): the safe-area margins.
-                    if (ha == "center_safearea") ha = "center";
-                    if (va == "center_safearea") va = "middle";
+                    // The alignment names are the placement codes (docs/spec/screen-placement.md; the element draw 0x4dd8ed reads them from the element's
+                    // packed alignment word): "left" and "right" are the window edges, "subleft" the left edge of the 4:3 box, "center_safearea" the
+                    // window centre. A new element has subleft / subtop (0x525320).
+                    const int hCode = ui::horzAlignCode(o->get("horzalign").toString()), vCode = ui::vertAlignCode(o->get("vertalign").toString());
                     const std::string ax = o->get("alignx").toString(), ay = o->get("aligny").toString();
-                    const bool fullX = ha == "fullscreen", fullY = va == "fullscreen";
-                    const float sx = fullX ? float(w) / 640.0f : sc, sy = fullY ? float(h) / 480.0f : sc;
-                    const float baseX = fullX ? 0.0f : ha == "center" ? float(w) * 0.5f : ha == "right" ? left43 + 640.0f * sc
-                                      : ha == "subleft" ? 0.0f : ha == "subright" ? float(w) : left43;
-                    const float baseY = fullY ? 0.0f : va == "middle" ? float(h) * 0.5f : va == "bottom" ? float(h) : 0.0f;
-                    const float px = baseX + x * sx, py = baseY + y * sy;
                     const float fx = ax == "center" ? 0.5f : ax == "right" ? 1.0f : 0.0f;
                     const float fy = ay == "middle" ? 0.5f : ay == "bottom" ? 1.0f : 0.0f;
                     const uint8_t rgba[4] = {uint8_t(std::clamp(color[0], 0.0f, 1.0f) * 255), uint8_t(std::clamp(color[1], 0.0f, 1.0f) * 255),
@@ -9121,9 +9120,10 @@ int main(int argc, char** argv) {
                             hh = field(o, "$scaleh", hh) + (hh - field(o, "$scaleh", hh)) * t;
                         }
                         const std::string shader = o->get("$shader").asString();
-                        Quad2D q{px - fx * ww * sx, py - fy * hh * sy, 0, 0};
-                        q.x1 = q.x0 + ww * sx;
-                        q.y1 = q.y0 + hh * sy;
+                        const ui::Placed pl = place.place(hCode, vCode, x, y, ww, hh);
+                        Quad2D q{pl.x - fx * pl.w, pl.y - fy * pl.h, 0, 0};
+                        q.x1 = q.x0 + pl.w;
+                        q.y1 = q.y0 + pl.h;
                         std::memcpy(q.rgba, rgba, 4);
                         q.texture = materialTexture(shader);
                         if (shader == "black") q.rgba[0] = q.rgba[1] = q.rgba[2] = 0;
@@ -9201,7 +9201,10 @@ int main(int argc, char** argv) {
                     else if (fontType == 1)
                         hudFont = s <= uiF("ui_smallFont", 0.25f) ? "smallFont" : s < uiF("ui_bigFont", 0.4f) ? "normalFont" : "boldFont";
                     const assets::Font* f = font(hudFont);
-                    if (f) hudText(dst, text, px, py, textScale * 48.0f / float(f->pixelHeight) * sc, *f, rgba, fx, fy);
+                    if (f) {
+                        const ui::Placed pl = place.place(hCode, vCode, x, y, 0.0f, 0.0f);
+                        hudText(dst, text, pl.x, pl.y, textScale * 48.0f / float(f->pixelHeight) * sc, *f, rgba, fx, fy);
+                    }
                 }
             }
             {
@@ -9266,8 +9269,8 @@ int main(int argc, char** argv) {
                         const uint8_t col[4] = {base[0], base[1], base[2], uint8_t(base[3] * a)};
                         if (const ScreenMessage::Obit* ob = it->obit) {
                             // Obituary row: the attacker name and the victim name in their team colours with the kill icon between
-                            // them, iconH x iconW line heights, mirrored with flipKillIcon. TODO(spec): the exact gaps of the
-                            // console glyph run (0x405530).
+                            // them, iconH x iconW line heights, mirrored with flipKillIcon. The gaps are one space glyph on each side
+                            // of the icon, in the default colour (0x405530, docs/spec/screen-placement.md).
                             const float gs = charH * glyphScale / float(f.pixelHeight) * sc;
                             auto textW = [&](const std::string& t) {
                                 float wsum = 0;
@@ -9332,7 +9335,7 @@ int main(int argc, char** argv) {
                         const float csz = cv == world->cvars.end() || cv->second.empty() ? 1.0f : float(std::atof(cv->second.c_str()));
                         msgY = 480.0f + game::mpGameMessageWindowY(cr.y, cr.h, csz);
                     }
-                    if (msgAlpha > 0) drawWindow(windowRows(false, 70, 9), left43 + 6.0f * sc, msgY, 12.0f, *f, whiteMsg, 0);
+                    if (msgAlpha > 0) drawWindow(windowRows(false, 70, 9), place.placeX(ui::kHLeft, 6.0f), msgY, 12.0f, *f, whiteMsg, 0);
                 }
                 // Bold messages (client command gmb = iprintlnbold, 0x4a6c3f → 0x4a2750 → window type 2 at 0x5cc2b0+0x6a0,
                 // 9 lines (struct 0x5cc954, +0x10 = 0x5cc964; corrected: 0x5ccff4 is the subtitle window), cg_gameBoldMessageWidth 60, con_boldgamemessagetime 8 s): drawn by 0x4bf210 →
@@ -9345,13 +9348,17 @@ int main(int argc, char** argv) {
                 {
                     const float scale = 12.0f / 48.0f * float(h) / 480.0f;
                     if (const assets::Font* f = font(scale <= 0.25f ? "smallFont" : scale < 0.4f ? "normalFont" : "boldFont")) {
-                        if (msgAlpha > 0) drawWindow(windowRows(true, 60, 9), left43 + 320.0f * sc, 180.0f, 16.0f, *f, whiteMsg, 0);
+                        if (msgAlpha > 0) drawWindow(windowRows(true, 60, 9), place.placeX(ui::kHCenterSafe, 0.0f), 180.0f, 16.0f, *f, whiteMsg, 0);
                     }
                 }
-                // MP centre print (0x4c8360): the text localized, at most 75 characters per row, scale ftol(9.6) / 32, shadowed,
-                // each row centred on the screen centre at y = cg_centerPrintY (default -60) - rows × row height × 1.2 below the
-                // centre; shown 2000 ms with the alpha of 0x4c2860 (100 ms fade). TODO(spec): the alignment codes of 0x5322c0
-                // and the start / fade arguments of 0x4c2860 here.
+                // MP centre print (0x4c8360; docs/spec/screen-placement.md "HUD text calls"): the text localized, rows of at most 75
+                // characters (a row ends at a line feed), scale ftol(9.6) / 32, shadowed, white with the alpha of 0x4c2860 (100 ms
+                // fade at the end of its 2000 ms). Each row is placed with horizontal code 7 (the centre of the window) and vertical code
+                // 3 (BOTTOM): x = -0.5 * the row's width (the width in font pixels times the normalised scale, truncated), baseline y =
+                // cg_centerPrintY (default -60) - rows * row height + row * row height, row height 1.2 * the text height (0x57f114
+                // truncation of the font height times the scale). So the text sits near the bottom of the window. TODO(spec): the time
+                // it is shown: 0x4c8020 stores cg.time + 2000 and 0x4c8360 hands that and ftol(cg_centertime * 1000) (default 5 s) to 0x4c2860,
+                // which read literally is 7 s; the port keeps 2 s (docs/spec/mp-hud.md).
                 if (world && world->multiplayer() && mpCenterStartMs >= 0) {
                     const int64_t el = cgNowMs() - mpCenterStartMs;
                     if (el < 0 || el >= 2000) mpCenterStartMs = -1;
@@ -9359,20 +9366,36 @@ int main(int argc, char** argv) {
                         const float a = 2000 - el < 100 ? float(2000 - el) / 100.0f : 1.0f;
                         const std::string text = game::localizeTextMessage(mpCenterText, [&](const std::string& k) { return loc.find(k); });
                         const float scale = 9.0f / 32.0f;
-                        const float vscale = scale * float(h) / 480.0f;
+                        const float vscale = scale * place.sy;
                         if (const assets::Font* f = font(vscale <= 0.25f ? "smallFont" : vscale < 0.4f ? "normalFont" : "bigFont")) {
-                            const float gs = scale * 48.0f / float(f->pixelHeight) * sc;
-                            const float rowH = float(f->pixelHeight) * scale * 48.0f / float(f->pixelHeight) * 1.2f;
+                            const float ns = ui::normalizedTextScale(scale, f->pixelHeight);
+                            const float rowH = float(ui::textHeightPx(f->pixelHeight, scale)) * 1.2f;
+                            std::vector<std::string> rows(1);
+                            for (char ch : text) {
+                                if (ch == '\n') rows.emplace_back();
+                                else if (rows.back().size() < 75) rows.back() += ch;
+                            }
                             const std::string cy = menuEnv.getCvar("cg_centerPrintY");
-                            const float y0 = 240.0f + (cy.empty() ? -60.0f : float(std::atof(cy.c_str()))) - rowH;
+                            float y = (cy.empty() ? -60.0f : float(std::atof(cy.c_str()))) - float(rows.size()) * rowH;
                             const uint8_t col[4] = {255, 255, 255, uint8_t(std::clamp(a, 0.0f, 1.0f) * 255.0f)};
-                            hudText(out, text.substr(0, 75), float(w) * 0.5f, y0 * sc, gs, *f, col, 0.5f, 0, 3);
+                            for (const std::string& row : rows) {
+                                float adv = 0;
+                                for (size_t i = 0; i < row.size(); ++i) {
+                                    if (row[i] == '^' && i + 1 < row.size() && row[i + 1] >= '0' && row[i + 1] <= '9') { ++i; continue; }
+                                    if (const auto* g = f->find((unsigned char)row[i])) adv += float(g->dx);
+                                }
+                                const float x = -0.5f * float(int(adv * ns));
+                                const ui::Placed pl = place.place(ui::kHCenterSafe, ui::kVBottom, x, y, ns, ns);
+                                hudText(out, row, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, col, 0.0f, 1.0f, 3);
+                                y += rowH;
+                            }
                         }
                     }
                 }
                 // MP crosshair names (0x4c97c0 / 0x4c9700): the trace each frame, the teammate's name 150 ms after the last hit
                 // with a 100 ms fade, at (cg_drawCrosshairNamesPosX 300, cg_drawCrosshairNamesPosY 180 + 16), scale 1/3,
-                // shadowed, white. TODO(spec): the alignment codes of 0x5322c0 (here the left of the 4:3 area / top).
+                // shadowed, white. The text call passes horizontal code 0 and vertical code 0 (SUBLEFT / SUBTOP: the left of the 4:3 box,
+                // the top), so the position is the baseline's.
                 if (world && world->multiplayer() && menuEnv.getCvar("cg_drawCrosshairNames") != "0") {
                     const Vec3 fw = c.forward();
                     const int hit = world->mpCrosshairClient({c.pos.x, c.pos.y, c.pos.z}, {fw.x, fw.y, fw.z});
@@ -9382,18 +9405,20 @@ int main(int argc, char** argv) {
                     if (te && game::mpCrosshairNameVisible(world->mpLocalTeam(), world->mpTeamOf(te))) {
                         const std::string nm = world->mpState().clients[size_t(mpCrossClient)].name;
                         auto num = [&](const char* n, float def) { const std::string v = menuEnv.getCvar(n); return v.empty() ? def : float(std::atof(v.c_str())); };
-                        const float scale = 1.0f / 3.0f, vscale = scale * float(h) / 480.0f;
+                        const float scale = 1.0f / 3.0f, vscale = scale * place.sy;
                         if (const assets::Font* f = font(vscale <= 0.25f ? "smallFont" : vscale < 0.4f ? "normalFont" : "bigFont")) {
                             const uint8_t col[4] = {255, 255, 255, uint8_t(std::clamp(a, 0.0f, 1.0f) * 255.0f)};
-                            hudText(out, nm, left43 + num("cg_drawCrosshairNamesPosX", 300.0f) * sc, (num("cg_drawCrosshairNamesPosY", 180.0f) + 16.0f) * sc,
-                                    scale * 48.0f / float(f->pixelHeight) * sc, *f, col, 0, 0, 3);
+                            const float ns = ui::normalizedTextScale(scale, f->pixelHeight);
+                            const ui::Placed pl = place.place(ui::kHSubLeft, ui::kVSubTop, num("cg_drawCrosshairNamesPosX", 300.0f),
+                                                              num("cg_drawCrosshairNamesPosY", 180.0f) + 16.0f, ns, ns);
+                            hudText(out, nm, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, col, 0, 1.0f, 3);
                         }
                     }
                 }
                 // Subtitles (alias subtitle column, 0x4a3540 -> 0x401d60 -> 0x404830 into the third text window, struct
                 // 0x5cc2b0 + 0xd40 with 10 lines and fade times 250 / 250 / 500 ms, init 0x403c00; drawn each frame by 0x4bf2e0 ->
                 // 0x406c60 -> 0x4068e0 with the same row drawer as the game messages, horizontal and vertical code 1 = left / top
-                // of the 4:3 area). Draw gate (0x4bf2e0): cl_paused (0x104309c) == 0, the objectives screen flag (0xf791fc) clear
+                // of the window, docs/spec/screen-placement.md). Draw gate (0x4bf2e0): cl_paused (0x104309c) == 0, the objectives screen flag (0xf791fc) clear
                 // and cg_subtitles (0xf569b8, default 1) set. Position / height from the dvars cg_subtitlePosX / PosY /
                 // CharHeight (0xf48cf0 / 0xf48cf4 / 0x1040c78, defaults 120, 400, 12; value read at draw time), width wrap from
                 // cg_subtitleWidthWidescreen when the aspect (0xf56a90) > 1.3333 else cg_subtitleWidthStandard (0x4a3540), both
@@ -9428,7 +9453,7 @@ int main(int argc, char** argv) {
                             if (!cur.empty()) rows.push_back({cur, st.startNs, end});
                         }
                         if (rows.size() > 10) rows.erase(rows.begin(), rows.end() - 10);
-                        drawWindow(rows, left43 + cv("cg_subtitlePosX", 120.0f) * sc, cv("cg_subtitlePosY", 400.0f), charH, *f, white, 0, charH, conScale);
+                        drawWindow(rows, place.placeX(ui::kHLeft, cv("cg_subtitlePosX", 120.0f)), cv("cg_subtitlePosY", 400.0f), charH, *f, white, 0, charH, conScale);
                     }
                 }
             }
@@ -9662,22 +9687,19 @@ int main(int argc, char** argv) {
             // WEAPON_NO_FRAG_GRENADE, 3 WEAPON_NO_SMOKE_GRENADE, 4 GAME_STAND_BLOCKED, 5 GAME_CROUCH_BLOCKED (localized). Alpha =
             // (elapsed mod b) / b with b = cg_invalidCmdHintBlinkInterval (0xf5bcdc, default 600 ms, min 1): a sawtooth, written into
             // the item colour's alpha. Text x = rect.x - round(int(width) / 2), baseline y = rect.y. Set by player events 0xc9 / 0xca
-            // (no offhand of the class, 0x4baf57 / 0x4baf7f). TODO(spec): [needs PM_Weapon and stance-trace events] state 1 (event 0x92 handler 0x4baeb6, raised by PM_Weapon
-            // 0x4de4c0 / 0x4deb70 on an empty weapon, not modelled in PlayerWeapon) and 4 / 5 (events 0x8d / 0x8e with parm 1 / 2,
-            // 0x4bac40 / 0x4bac60; the server stance trace 0x4fc000 is not modelled).
-            if (world && invalidCmdItem && invalidCmdState != 0) {
+            // (no offhand of the class, 0x4baf57 / 0x4baf7f), 0x92 (the weapon ran dry: an empty non-grenade weapon fired
+            // (0x4deb70) or the last round of a clipOnly weapon (0x4de4c0); the handler 0x4baeb6 acts for the local client only)
+            // and 0x8d / 0x8e with parm 1 / 2 (game::InvalidCmdHint, tests/test_invalidcmdhint.cpp).
+            if (world && invalidCmdItem && invalidCmd.state != 0) {
                 const int64_t nowMs = cgNowMs();
-                if (nowMs > invalidCmdStartMs + 1800) invalidCmdState = 0;
-                else {
-                    static const char* const keys[] = {"", "WEAPON_NO_AMMO", "WEAPON_NO_FRAG_GRENADE", "WEAPON_NO_SMOKE_GRENADE", "GAME_STAND_BLOCKED", "GAME_CROUCH_BLOCKED"};
-                    const std::string key = keys[invalidCmdState];
+                if (invalidCmd.update(nowMs)) {
+                    const std::string key = game::InvalidCmdHint::key(invalidCmd.state);
                     const std::string* t = loc.find(key);
                     const std::string text = t ? *t : key;
                     const float ts = invalidCmdItem->textScale;
                     const float fs = ts * float(h) / 480.0f;
                     if (const assets::Font* f = font(fs <= 0.25f ? "smallFont" : fs >= 0.55f ? "extraBigFont" : fs < 0.4f ? "normalFont" : "bigFont")) {
-                        const int64_t blink = 600;
-                        const float alpha = float((nowMs - invalidCmdStartMs) % blink) / float(blink);
+                        const float alpha = invalidCmd.alpha(nowMs);
                         const float gs = ts * 48.0f / float(f->pixelHeight);
                         float tw = 0;
                         for (unsigned char ch : text)
@@ -9699,19 +9721,29 @@ int main(int argc, char** argv) {
             // default_mp.cfg) with a 100 ms fade after the release, and forced during intermission (pm_type 5, 0x4cbca0 ->
             // 0x4cb810), where it is the only thing drawn (below, at the end of the HUD).
             if (world && world->multiplayer() && !mpIntermissionView) drawMpScoreboard(out, w, h);
-            // Following another client (pm_flags 0x400000, 0x4cba90): CGAME_FOLLOWING at y 40 and the target's name at y 65,
-            // scale 1/3, centred, while the scoreboard is not shown. TODO(spec): the colour 0x59d038 (white here) and the
-            // flag 0x151ad94 that also hides it.
-            if (world && world->multiplayer() && !netClient && !mpSb.shown) {
+            // Following another client (pm_flags 0x400000, 0x4cba90): CGAME_FOLLOWING at y 40 and the target's name at y 65, scale 1/3,
+            // white (the colour table entry 0x59d038 is 1 1 1 1), while the scoreboard is not shown and the killcam is not showing
+            // (flag 0x151ad94, the one that also keeps the kill feed from growing, docs/spec/mp-hud.md). Each text call passes horizontal
+            // code 7 (the window centre) and vertical code 1 (TOP); the row starts at -0.5 * its truncated width (docs/spec/screen-placement.md).
+            if (world && world->multiplayer() && !netClient && !mpSb.shown && !killcamRig.active) {
                 const int fol = world->mpFollowing(world->mpLocalClient());
                 game::Entity* te = fol >= 0 ? world->mpClientEntity(fol) : nullptr;
-                const float s3 = 1.0f / 3.0f, fs = s3 * float(h) / 480.0f;
+                const float s3 = 1.0f / 3.0f, fs = s3 * place.sy;
                 if (te) if (const assets::Font* f = font(fs <= 0.25f ? "smallFont" : fs >= 0.55f ? "extraBigFont" : fs < 0.4f ? "normalFont" : "bigFont")) {
                     const std::string* lab = loc.find("CGAME_FOLLOWING");
                     const uint8_t white[4] = {255, 255, 255, 255};
-                    const float gs = s3 * 48.0f / float(f->pixelHeight) * sc;
-                    hudText(out, lab ? *lab : std::string("CGAME_FOLLOWING"), float(w) * 0.5f, 40.0f * sc, gs, *f, white, 0.5f, 1.0f, 3);
-                    hudText(out, te->obj->get("name").toString(), float(w) * 0.5f, 65.0f * sc, gs, *f, white, 0.5f, 1.0f, 3);
+                    const float ns = ui::normalizedTextScale(s3, f->pixelHeight);
+                    auto line = [&](const std::string& t, float y) {
+                        float adv = 0;
+                        for (size_t i = 0; i < t.size(); ++i) {
+                            if (t[i] == '^' && i + 1 < t.size() && t[i + 1] >= '0' && t[i + 1] <= '9') { ++i; continue; }
+                            if (const auto* g = f->find((unsigned char)t[i])) adv += float(g->dx);
+                        }
+                        const ui::Placed pl = place.place(ui::kHCenterSafe, ui::kVTop, -0.5f * float(int(adv * ns)), y, ns, ns);
+                        hudText(out, t, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, white, 0.0f, 1.0f, 3);
+                    };
+                    line(lab ? *lab : std::string("CGAME_FOLLOWING"), 40.0f);
+                    line(te->obj->get("name").toString(), 65.0f);
                 }
             }
             // MP chat lines (0x4c7760) and the message field (0x406d2d), docs/spec/mp-chat.md. Positions are the vec2 dvars
@@ -12039,8 +12071,7 @@ int main(int argc, char** argv) {
             if (std::string(why) == "disconnect") chatHistory.clear(); // a level load keeps the history, a new session starts empty
             mpSb = {};
             mpIntermissionView = false;
-            invalidCmdState = 0;
-            invalidCmdStartMs = 0;
+            invalidCmd = {};
             mantleHint = false;
             hudAimSpread = 255.0f;
             hudViewHeight = 60.0f;
@@ -12790,7 +12821,7 @@ int main(int argc, char** argv) {
                     if (ev >= 1 && ev <= 0x45) playerWatch.footstep(int(ps.stance)); // the footstep summary (docs/logging.md)
                     input.stanceEvent(ev); // the wish follows the event, so a blocked rise or a forbidden stance is not asked for again
                     // Events 0x8d / 0x8e with parm 1 / 2 (the blocked stance changes of 0x509d10): the hint states 4 / 5 (0x4ba880).
-                    if ((ev == 0x8d || ev == 0x8e) && (parm == 1 || parm == 2)) setInvalidCmd(3 + parm, cgNowMs());
+                    if (const int hint = game::InvalidCmdHint::stateForStanceEvent(ev, parm)) setInvalidCmd(hint, cgNowMs());
                     if (ev == 0x95) input.clearAds(); // 0x4dd090 (the prone aim cancel): the cgame clears the toggled aim (0x4bafbc)
                 });
             };
@@ -13327,6 +13358,12 @@ int main(int argc, char** argv) {
                         world->playerThrowGrenade(e.weapon, eye, angles, ps.velocity, pweapon.takeFuseMs());
                     else if (e.kind == game::PlayerWeapon::Event::OffhandExplode && world->player()) // event 200 (0x4e775d)
                         world->playerGrenadeInHand(eye, e.weapon);
+                    else if (e.kind == game::PlayerWeapon::Event::WeaponGone) { // the last round of a clipOnly weapon (0x4de4c0 -> 0x4dc8a0)
+                        if (world->player() && !netClient) { // a network client's inventory is the server's
+                            world->weaponExhausted(*world->player(), e.weapon);
+                            pweapon.weaponTaken();
+                        }
+                    }
                     else if (e.kind == game::PlayerWeapon::Event::NoAmmo) setInvalidCmd(1, cgNowMs()); // event 0x92 (0x4baeb6)
                     else if (e.kind == game::PlayerWeapon::Event::NoOffhand) { // events 0x94 (touch offhand) + 0xc9 / 0xca (0x4baf06)
                         hudFade.offhand = cgNowMs();

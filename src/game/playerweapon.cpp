@@ -826,6 +826,14 @@ int PlayerWeapon::updateImpl(float dt, const Input& in) {
         const bool aimed = adsFrac_ == 1.0f;
         enter(State::Firing, clip_ == 0 ? (aimed ? "adsLastShotAnim" : "lastShotAnim") : (aimed ? "adsFireAnim" : "fireAnim"),
               time("fireTime", 0.1f));
+        // The end of the shot (0x4de4c0): a clipOnly weapon (+0x340) with no round in the clip and none in stock is taken from the
+        // inventory (0x4dc8a0) and the player state sends event 0x92 with no parameter, so the cgame switches weapon (0x4b7090)
+        // and shows the no-ammo hint (0x4baeb6); the click sound is not played for a clipOnly weapon.
+        if (clip_ == 0 && stock_ == 0 && std::atoi(fieldValue("clipOnly").c_str()) != 0) {
+            events_.push_back({Event::WeaponGone, name_});
+            events_.push_back({Event::OutOfAmmo, name_});
+            events_.push_back({Event::NoAmmo, std::string()});
+        }
     }
     return shots;
 }

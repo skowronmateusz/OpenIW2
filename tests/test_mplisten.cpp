@@ -2,6 +2,7 @@
 // and bots behind net::Server and netgame::WorldGame) is found by the LAN browser, a network client connects and
 // applies the snapshots to a remote World. It must see the bots, its health, weapon and ammo, HUD elements, an
 // obituary in the kill feed and a chat line. Also the HUD element wire round trip. Needs IW2_MAIN.
+#include <cstring>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -58,6 +59,27 @@ void hudRoundTrip() {
     CHECK(d->get("x").asFloat() == 12.5f && d->get("y").asFloat() == -40.0f);
     CHECK(d->get("alignx").toString() == "center" && d->get("aligny").toString() == "bottom");
     CHECK(d->get("horzalign").toString() == "right" && d->get("vertalign").toString() == "fullscreen");
+    // The packed words as the original's field table lays them out (0x5a15c8): alignx bits 2..3 and aligny bits 0..1 of +0x18, horzalign
+    // bits 3..5 and vertalign bits 0..2 of +0x1c (right 3, fullscreen 4; center 1, bottom 2).
+    {
+        int32_t a = 0, b = 0;
+        std::memcpy(&a, buf + 24, 4);
+        std::memcpy(&b, buf + 28, 4);
+        CHECK(a == (1 << 2 | 2));
+        CHECK(b == (3 << 3 | 4));
+    }
+    // A new element has every alignment field 0: subleft / subtop (0x525320).
+    {
+        auto n = vm.newObject("hudelem");
+        uint8_t nb[net::kHudElemSize];
+        netgame::encodeHudElem(nb, *n, hs);
+        int32_t a = -1, b = -1;
+        std::memcpy(&a, nb + 24, 4);
+        std::memcpy(&b, nb + 28, 4);
+        CHECK(a == 0 && b == 0);
+        auto nd = netgame::decodeHudElem(nb, [&] { return vm.newObject("hudelem"); }, cs, 0);
+        CHECK(nd && nd->get("horzalign").toString() == "subleft" && nd->get("vertalign").toString() == "subtop");
+    }
     CHECK(d->get("font").toString() == "objective");
     CHECK(std::abs(d->get("alpha").asFloat() - 0.5f) < 0.01f && d->get("color").asVector()[1] == 0.0f);
     CHECK(d->get("$value").asFloat() == 42.0f);

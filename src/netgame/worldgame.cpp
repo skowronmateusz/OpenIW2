@@ -45,7 +45,9 @@ int32_t getI(const uint8_t* p, int off) {
 void putF(std::vector<uint8_t>& v, int off, float f) { putF(v.data(), off, f); }
 void putI(std::vector<uint8_t>& v, int off, int32_t i) { putI(v.data(), off, i); }
 
-// HUD enumerations as small indices (openiw2 order; TODO(spec): the 1.3 codes).
+// HUD enumerations as small indices. The alignment names are in the order of the 1.3 name tables (0x5dcaac..0x5dcb00): alignx left, center,
+// right; aligny top, middle, bottom; horzalign subleft .. center_safearea, vertalign subtop .. center_safearea (docs/spec/screen-placement.md).
+// TODO(spec): the font codes (the exe's table lists default, bigfixed, smallfixed; the rest is openiw2's order).
 const char* const kHorz[] = {"subleft", "left", "center", "right", "fullscreen", "noscale", "alignto640", "center_safearea"};
 const char* const kVert[] = {"subtop", "top", "middle", "bottom", "fullscreen", "noscale", "alignto480", "center_safearea"};
 const char* const kAlignX[] = {"left", "center", "right"};
@@ -197,8 +199,10 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s) {
     putF(out, 12, num(h.get("z")));
     putF(out, 16, num(h.get("fontscale"), 1.0f));
     putI(out, 20, enumIndex(kFonts, h.get("font"), 0));
-    putI(out, 24, enumIndex(kAlignX, h.get("alignx"), 0) | enumIndex(kAlignY, h.get("aligny"), 0) << 2);
-    putI(out, 28, enumIndex(kHorz, h.get("horzalign"), 1) | enumIndex(kVert, h.get("vertalign"), 1) << 3);
+    // The element fields share two words (field table 0x5a15c8): alignx is bits 2..3 and aligny bits 0..1 of +0x18, horzalign bits 3..5 and
+    // vertalign bits 0..2 of +0x1c; a new element has all of them 0 (0x525320): left / top, subleft / subtop.
+    putI(out, 24, enumIndex(kAlignX, h.get("alignx"), 0) << 2 | enumIndex(kAlignY, h.get("aligny"), 0));
+    putI(out, 28, enumIndex(kHorz, h.get("horzalign"), 0) << 3 | enumIndex(kVert, h.get("vertalign"), 0));
     putI(out, 32, int32_t(packColor(h.get("color"), num(h.get("alpha"), 1.0f))));
     if (h.get("$fadestart").isNumber()) {
         putI(out, 36, int32_t(packColor(h.get("$fadecolor"), num(h.get("$fadealpha"), 1.0f))));
@@ -249,10 +253,10 @@ script::ObjectPtr decodeHudElem(const uint8_t* in, const std::function<script::O
     h->set("z", Value(getF(in, 12)));
     h->set("fontscale", Value(getF(in, 16)));
     h->set("font", Value(std::string(enumName(kFonts, getI(in, 20), 0))));
-    h->set("alignx", Value(std::string(enumName(kAlignX, getI(in, 24) & 3, 0))));
-    h->set("aligny", Value(std::string(enumName(kAlignY, (getI(in, 24) >> 2) & 3, 0))));
-    h->set("horzalign", Value(std::string(enumName(kHorz, getI(in, 28) & 7, 1))));
-    h->set("vertalign", Value(std::string(enumName(kVert, (getI(in, 28) >> 3) & 7, 1))));
+    h->set("alignx", Value(std::string(enumName(kAlignX, (getI(in, 24) >> 2) & 3, 0))));
+    h->set("aligny", Value(std::string(enumName(kAlignY, getI(in, 24) & 3, 0))));
+    h->set("horzalign", Value(std::string(enumName(kHorz, (getI(in, 28) >> 3) & 7, 0))));
+    h->set("vertalign", Value(std::string(enumName(kVert, getI(in, 28) & 7, 0))));
     script::Vec3 rgb;
     float alpha;
     unpackColor(uint32_t(getI(in, 32)), rgb, alpha);

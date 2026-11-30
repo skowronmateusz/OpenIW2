@@ -83,8 +83,8 @@ So a free spectator flies at 800 units/s by default and stops quickly when the k
 - The client also registers the console commands `follow`, `follownext` and `followprev` (0x4c1d35, 0x4c1e21,
   0x4c1e70). TODO(spec): their server side; not implemented here (attack / 0x1000 presses cycle).
 - Following (pm_flags 0x400000), while the scoreboard is hidden: the localized `CGAME_FOLLOWING` at y 40 and the
-  target's name at y 65, centred, scale 1/3, shadowed. TODO(spec): the colour (0x59d038) and the second hide flag
-  (0x151ad94). The followed client's body is not drawn: its view is the camera.
+  target's name at y 65, centred (code 7, TOP; docs/spec/screen-placement.md), scale 1/3, shadowed, white (the colour 0x59d038 is
+  1 1 1 1). Not drawn while the killcam shows either (the flag 0x151ad94). The followed client's body is not drawn: its view is the camera.
 - pm_type 5: only the scoreboard (docs/spec/mp-scoreboard.md).
 - View weapon: the MP view weapon function (VAs in the patch 1.3 MP executable 0x4d6390) returns at once for pm_type 4
   and 5 (0x4d6399..0x4d63ad), so a spectator or a client in intermission sees no gun even though its player state

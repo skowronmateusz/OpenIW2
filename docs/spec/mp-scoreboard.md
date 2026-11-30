@@ -72,7 +72,8 @@ Frame (0x4d95a0):
   at x 129, scale 0.41, baseline 51 - (24 - text height) / 2;
 - header right (0x4d90b0): the map name, right-aligned so that it ends 4 units before x 511. Its scale starts at 0.41
   and drops by 0.025 while the two header texts measured at that scale, plus 4, are wider than 386 (not below 0.075).
-  TODO(spec): the map display name lookup (0x532cd0); the port shows `mapname`;
+  the map name is looked up by 0x532cd0: the `longname` of the `mp/*.arena` block whose `map` matches (compared without case), else the
+  name itself (the same as the server browser, docs/spec/mp-ui.md);
 - footer (0x4d9360): the server's host name at x 129 and on the right the server address (`ip:port`) or the
   localized `CGAME_LISTENSERVER` for a listen server, the same 386 rule with scales from 0.2 down in steps of 0.01,
   baseline 447 - (14 - text height) / 2.
@@ -119,5 +120,6 @@ over all lines; with lines above, `hudscoreboardscroll_uparrow` (521, top) and `
 (521, top + 18); with lines below, `hudscoreboardscroll_downkey` (521, 397) and `hudscoreboardscroll_downarrow`
 (521, 415), all 16 x 16.
 
-TODO(spec): the renderer's font height query used for the header baselines (this port uses 48 x scale) and the
-choice of font by scale; the colour of the black backdrop's material.
+The text height of the header baselines is the font's pixel height times the normalised scale, truncated (0x68a318, 0x68a310, 0x57f114:
+docs/spec/screen-placement.md), and the font is chosen by scale times the window scale against ui_smallFont / ui_bigFont /
+ui_extraBigFont (0.25 / 0.4 / 0.55). TODO(spec): the colour of the black backdrop's material.

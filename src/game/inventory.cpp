@@ -58,6 +58,19 @@ std::string World::outOfAmmoSwitch(const Inventory& inv, const std::string& curr
     return {};
 }
 
+void World::weaponExhausted(Entity& p, const std::string& weapon) {
+    const std::string w = lowerCopy(weapon);
+    Inventory& inv = inventory(p);
+    inv.ammo[weaponField(w, "ammoName")] = 0;
+    inv.clip[weaponField(w, "clipName")] = 0;
+    const bool owned = inv.owned.count(w) != 0;
+    takeWeapon(inv, w);
+    if (owned && lowerCopy(p.obj->get("$weapon").toString()) == w) {
+        p.obj->set("$weapon", Value("none"));
+        p.obj->set("$weapontaken", Value(true));
+    }
+}
+
 Inventory& World::inventory(Entity& player) {
     if (!player.isPlayer) throw std::runtime_error("entity " + std::to_string(player.number) + " is not a player");
     return inventories_[player.number];

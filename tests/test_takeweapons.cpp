@@ -94,6 +94,16 @@ int main() {
     CHECK(held() == "none");
     CHECK(taken());
 
+    // The last round of a clipOnly weapon (World::weaponExhausted, PM_Weapon 0x4de4c0): the held weapon leaves the inventory and the hand.
+    run("give");
+    taken();
+    CHECK(w.inventory(p).owned.count("thompson") == 1);
+    w.weaponExhausted(p, "Thompson");
+    CHECK(w.inventory(p).owned.count("thompson") == 0);
+    CHECK(held() == "none");
+    CHECK(taken());
+    CHECK(w.inventory(p).owned.count("colt") == 1); // another weapon stays
+
     std::error_code ec;
     fs::remove_all(dir, ec);
     if (failures) std::cerr << failures << " failure(s)\n";

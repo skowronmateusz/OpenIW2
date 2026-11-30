@@ -40,9 +40,10 @@ upper-case file name, `_`, and the reference. `#same` means the English text. `\
 `foreground`. Methods: `setshader(material, w, h)`, `settext(string)`, `setvalue(number)`, `settimer(seconds)`,
 `fadeovertime(t)`, `moveovertime(t)`, `scaleovertime(t, w, h)`, `destroy()`.
 
-Drawing (inferred): a 640×480 virtual screen scaled by the window height. `horzalign` `fullscreen` stretches to
-the window; `left`/`right` are the edges of the centred 4:3 area, `center` the middle, `subleft`/`subright` the
-window edges. `alignx`/`aligny` choose the anchor point of the element. A fade, move or scale interpolates
+Drawing: a 640×480 virtual screen scaled by the window height (docs/spec/screen-placement.md). `horzalign` `fullscreen` stretches to
+the window; `left`/`right` are the edges of the window, `center` the middle, `subleft` the left edge of the centred 4:3 area (`subright`
+is no name of the original). A new element has every alignment field 0 (0x525320): `alignx` left, `aligny` top, `horzalign` subleft, `vertalign` subtop; the
+element's two alignment words pack them as alignx bits 2..3 / aligny bits 0..1 and horzalign bits 3..5 / vertalign bits 0..2 (field table 0x5a15c8). `alignx`/`aligny` choose the anchor point of the element. A fade, move or scale interpolates
 from the values at the time of the call to the values the script assigns afterwards.
 
 Label and value (VAs in the patch 1.3 MP executable 0x4dd430 / 0x4dd330): a number (`setvalue`), timer or text

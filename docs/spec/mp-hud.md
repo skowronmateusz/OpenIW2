@@ -38,15 +38,21 @@ temporary event entity (event 0xc6) that every client receives (server flag 8, b
   both on the same (non-zero) team the text is the teammate form: the name in red after the localized
   `CGAME_TEAMMATE` (the format has the reference `&&2` coloured `^1`). No centre print while the killcam is showing.
   The centre print (0x4c8020) localizes the text, wraps it at 75 characters and keeps it for 2000 ms; a new one
-  replaces the current one only with an equal or higher priority (the obituary uses 9.6). TODO(spec): the centre
-  print's draw position, font and fade.
+  replaces the current one only with an equal or higher priority (the obituary uses 9.6). Drawn each frame by 0x4c8360 with the text
+  call 0x5322c0, horizontal code 7 and vertical code 3 (BOTTOM), scale ftol(9.6) / 32, style 3, white; the rows, their
+  placement and the row height are in docs/spec/screen-placement.md "HUD text call sites" (the text sits near the bottom of the window:
+  cg_centerPrintY, default -60, is an offset from the bottom). The font is chosen by scale as everywhere (the same document).
+  The alpha comes from 0x4c2860 with a 100 ms fade at the end. TODO(spec): the time it is shown. 0x4c8020 stores cg.time + 2000
+  and 0x4c8360 passes that value as the start with the duration ftol(cg_centertime * 1000) (cg_centertime registered at 0x4be823, default 5,
+  flags 0x1080) to 0x4c2860; read literally that is 7 s, the port shows it 2 s until the dvar's run-time value and the stored
+  value's meaning are settled.
 - When the local client was killed, the attacker's name is also kept (0x15195cc; TODO(spec): its reader).
 
 Implemented: `obituary` (mphud.cpp) records the event for the local client's front end (`World::takeMpObituaries`);
 `game::obituaryLine` builds the line (texts, team colours, icon and its size) and the centre print; iw2view draws the
-line in the game-message window with the icon inline (one space between the parts; TODO(spec): the exact gaps) and the
-centre print centred on the screen centre at `cg_centerPrintY` (default -60, registered at
-0x4be55a) above it, scale ftol(9.6) / 32, shadowed, with a 100 ms fade at the end (0x4c8360).
+line in the game-message window with the icon inline (one space on each side of it, exactly one space glyph: docs/spec/screen-placement.md) and the
+centre print placed as above (docs/spec/screen-placement.md; `cg_centerPrintY` default -60, registered at
+0x4be55a), scale ftol(9.6) / 32, shadowed, with a 100 ms fade at the end (0x4c8360).
 
 ## Game-message window position (0x4cad60)
 
@@ -56,8 +62,8 @@ y is not the SP constant 100: it is taken from the HUD menu named `Compass` (loo
 (`ui_mp/hud.menu:235`, bottom-aligned, y -140, height 160) gives -128 at size 1, i.e. the window's newest row sits just
 above the compass and older rows stack upwards, clear of the clock and team scores at the top of the screen.
 cg_hudCompassSize is the float dvar registered at 0x4be150 (default 1). Implemented: `game::mpGameMessageWindowY`,
-measured from the bottom of the 640x480 screen. `TODO(spec)`: the alignment codes the call passes to the window draw
-(0x406a20); bottom alignment is inferred from the bottom-aligned compass rect.
+measured from the bottom of the 640x480 screen. The call to the window draw (0x406a20, at 0x4cadec) passes horizontal code 1 (LEFT:
+x 6 is from the window's left edge, not the 4:3 box) and vertical code 3 (BOTTOM), docs/spec/screen-placement.md.
 
 ## Head icons (0x4dbcc0)
 
@@ -90,8 +96,8 @@ number < 64) remembers that client and the time. The name is drawn for 150 ms af
 out over the last 100 ms (0x4c2860). Only a teammate's name is drawn (or any name when the local client is a
 spectator); with team 0 (DM) nothing is drawn, so enemies are never named. Text: the name; position x
 `cg_drawCrosshairNamesPosX` (default 300, 0..640), y `cg_drawCrosshairNamesPosY` (default 180, 0..480) + 16, text scale
-1/3, style 3 (shadowed), white. TODO(spec): the health tint (0x1519e5c / 0x1519e60) and the horizontal alignment of
-0x5322c0.
+1/3, style 3 (shadowed), white. The text call passes horizontal code 0 and vertical code 0 (the 4:3 box's left edge and the top), the
+position is the baseline's (docs/spec/screen-placement.md). TODO(spec): the health tint (0x1519e5c / 0x1519e60), which the call hands on as the colour.
 
 Implemented: `World::mpCrosshairClient()` (the trace); iw2view keeps the time and draws the name.
 

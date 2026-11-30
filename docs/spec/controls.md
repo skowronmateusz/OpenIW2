@@ -105,6 +105,15 @@ request that finds no ground room, a request for a stance a script forbids, a pr
 (pmove.md "Stance requests"). Those set the client stance only; no hint. A script-linked player's rise is not traced, so it
 is never refused.
 
+## Hints for an empty weapon
+
+Event 0x92 (SP handler 0x4baeb6, for the local client only) plays the empty click (`player_out_of_ammo`, only when the weapon's clipOnly
+field is 0, 0x4baec1), switches weapon like a dry weapon does (0x4b7090) and starts hint state 1 (WEAPON_NO_AMMO). Two places send it:
+firing a non-grenade weapon with no round in the clip and none in stock (0x4deb70, then the next action waits 500 ms), and the end of a
+shot that leaves a clipOnly weapon (a rocket launcher) with an empty clip and an empty stock (0x4de4c0): that weapon is also taken
+from the inventory (0x4dc8a0, nothing in hand until the switch raises another), with the event parameter 0. A weapon with stock rounds starts its
+reload instead (0x4dda60).
+
 ## usercmd buttons (CL_CmdButtons 0x409af0, stance 0x409500)
 
 Held or pressed since the last command: attack 0x1, melee 0x4, activate 0x8, reload 0x10, usereload 0x20, leanleft

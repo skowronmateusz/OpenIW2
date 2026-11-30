@@ -871,7 +871,48 @@ void reducedKickWindow() {
     CHECK(!none.reducedKick());
 }
 
+// The last round of a clipOnly weapon (PM_Weapon 0x4de4c0): the weapon is given up (event WeaponGone), the cgame switches weapon
+// and shows the no-ammo hint (event 0x92). A weapon with a stock, or one that is not clipOnly, only reloads or runs dry later.
+void clipOnlyLastRound() {
+    const Def base{{"clipsize", "2"}, {"startammo", "2"}, {"raisetime", "0"}, {"firetime", "0.1"}, {"weapontype", "projectile"}};
+    auto count = [](PlayerWeapon& w, PlayerWeapon::Event::Kind k) {
+        int n = 0;
+        for (const auto& ev : w.takeEvents()) n += ev.kind == k;
+        return n;
+    };
+    {
+        Def d = base;
+        d["cliponly"] = "1";
+        PlayerWeapon w;
+        w.equip("faust", d);
+        run(w, 0.2f, false);
+        w.takeEvents();
+        CHECK(run(w, 0.05f, true) == 1); // first round: the clip is not empty yet
+        CHECK(count(w, PlayerWeapon::Event::WeaponGone) == 0);
+        run(w, 0.3f, false);
+        w.takeEvents();
+        CHECK(run(w, 0.05f, true) == 1); // the last round
+        int gone = 0, out = 0, no = 0;
+        for (const auto& ev : w.takeEvents()) {
+            gone += ev.kind == PlayerWeapon::Event::WeaponGone && ev.weapon == "faust";
+            out += ev.kind == PlayerWeapon::Event::OutOfAmmo && ev.weapon == "faust";
+            no += ev.kind == PlayerWeapon::Event::NoAmmo;
+        }
+        CHECK(gone == 1 && out == 1 && no == 1);
+    }
+    {
+        Def d = base; // not clipOnly: the last round empties the clip, the dry fire comes with the next press
+        PlayerWeapon w;
+        w.equip("rifle", d);
+        run(w, 0.2f, false);
+        w.takeEvents();
+        run(w, 0.25f, true);
+        CHECK(count(w, PlayerWeapon::Event::WeaponGone) == 0);
+    }
+}
+
 int main() {
+    clipOnlyLastRound();
     reducedKickWindow();
     deadPlayer();
     deathWithGrenade();

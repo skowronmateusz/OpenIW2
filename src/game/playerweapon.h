@@ -58,6 +58,7 @@ public:
             ReloadBegin,     // 0x95 (0x4dda60): the cgame clears the toggled aim (0x4bafbc, flag 0x621530 = toggleads 0x409260)
             NoAmmo,          // 0x92: fired an empty non-grenade weapon (the cgame shows the WEAPON_NO_AMMO hint)
             OutOfAmmo,       // 0x92 (0x4baec1): the cgame auto-switches weapon (0x4b7090)
+            WeaponGone,      // the last round of a clipOnly weapon was fired (0x4de4c0): the game takes the weapon (0x4dc8a0); OutOfAmmo and NoAmmo follow
             WeaponRaised,    // the player state's weapon changed (end of the drop)
             BinocularEnter,  // 0xa8: script notify "binocular_enter" on the player (ClientEvents 0x4e76e0)
             BinocularExit,   // 0xa9: "binocular_exit" (0x4e76fd)

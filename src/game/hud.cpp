@@ -19,8 +19,9 @@ void World::registerHudBuiltins() {
         h->set("fontscale", Value(1.0f));
         h->set("alignx", Value("left"));
         h->set("aligny", Value("top"));
-        h->set("horzalign", Value("left"));
-        h->set("vertalign", Value("top"));
+        // A new element has every alignment field 0 (0x525320): alignx left, aligny top, horzalign subleft (the 4:3 box), vertalign subtop.
+        h->set("horzalign", Value("subleft"));
+        h->set("vertalign", Value("subtop"));
         h->set("sort", Value(0.0f));
         hudElems_.push_back(h);
         return Value(h);

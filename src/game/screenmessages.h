@@ -57,7 +57,8 @@ inline std::string printMessageText(const std::string& arg) {
 // y = round(compass y - (cg_hudCompassSize - 1) * compass height + 12), relative to the bottom of the 640x480 screen as
 // the compass rect is (VERTICAL_ALIGN_BOTTOM). x 6, character height 12 as in SP. With the stock rect (-140, height 160)
 // and size 1 this is -128: the rows stack upwards from just above the compass instead of from y 100 at the top, where
-// they ran into the MP clock and team scores. TODO(spec): the alignment codes passed to the window draw (0x406a20).
+// they ran into the MP clock and team scores. The window draw (0x406a20) is called with horizontal code 1 (LEFT: the window's edge) and
+// vertical code 3 (BOTTOM) (docs/spec/screen-placement.md).
 inline float mpGameMessageWindowY(float compassY, float compassH, float compassSize) {
     return std::floor(compassY - (compassSize - 1.0f) * compassH + 12.0f + 0.5f);
 }
