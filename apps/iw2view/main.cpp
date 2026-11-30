@@ -9461,8 +9461,10 @@ int main(int argc, char** argv) {
             // 320 or taller than 240 (adsOverlayWidth / Height, virtual units): one quad of that size centred on the
             // view; else four quads of that size around the centre, mirrored (u and/or v flipped) towards the right and
             // bottom. Outside it (0x4bc980) the rest of the screen is filled with the same material: left and right
-            // strips with u = 0 (t 0..1), top and bottom with v = 0 (s 0..1). TODO(spec): [0x4bc6e0 not implemented, needs weapon angles] the centre follows the gun
-            // sway (0x4bc6e0 projects the weapon angles); adsOverlayReticle drawing.
+            // strips with u = 0 (t 0..1), top and bottom with v = 0 (s 0..1). The centre is the screen centre: 0x4bcdd0 draws only while the overlay test
+            // 0x4bc8a0 holds, and then the gun angles of 0x4b60e0 are the final view angles, so the projection 0x4bc6e0 of their direction
+            // onto the view is (0, 0) (docs/spec/weapons.md "Scope overlay centre"); the sway is already in the view angles. TODO(spec):
+            // adsOverlayReticle drawing.
             // On a turret 0x4bd760 draws only the turret reticle, so the overlay is not drawn (the aim state is kept).
             if (const float sa = world ? game::scopeOverlayDrawAlpha(scopeAlpha(), world->playerOnTurret()) : 0.0f; sa > 0) {
                 // The overlay's weapon: the client's own, or in a killcam the followed client's recorded view weapon.

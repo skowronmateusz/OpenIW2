@@ -106,6 +106,12 @@ Implemented in `src/game/viewweapon.cpp` and `src/game/playerweapon.cpp`.
 - With weapon 0 (no aimDownSight) the aim update (0x4dd13b) goes to 0x4dd12b: aim fraction and exit timer are 0.
   After getting out the weapon is raised first and the aim comes back only once it is ready.
   (implemented: `PlayerWeapon::update`)
+- Scope overlay centre. 0x4bcdd0 (the overlay draw) runs 0x4bc6e0 first and gives its two outputs to 0x4bca90 as the centre offset. 0x4bc6e0 turns
+  the gun angles (0xf79914 pitch, 0xf79918 yaw, set by 0x4b60e0) into a direction, takes its depth along the view axis (0xf7915c..) and its
+  left and up components, and gives (-320 * left / (tan(fov_x / 2) * depth), -240 * up / (tan(fov_y / 2) * depth)), or (0, 0) when the depth or
+  a fov is not positive. 0x4bcdd0 draws only when 0x4bc8a0 holds, and 0x4b60e0 then sets the gun angles to the final view angles
+  (0xf79190/94), so the direction is the view's own forward and the offset is (0, 0): the overlay stays at the screen centre, the sway being already
+  in the view angles. Its other callers (0x4bd865, 0x4bd9a5, 0x4bdce7, 0x4be248) may run with gun angles that differ from the view.
 - Other users of the overlay test 0x4bc8a0 (view flash 0x4b6131, damage indicators 0x4bdcb0 / 0x4be210) do not test
   the turret bits and still see the kept aim. TODO(spec): [stays: needs a run of the original] not checked in a window whether that is visible.
 - Grenade danger icons (VAs in the patch 1.3 SP executable): the loop 0x4be210 calls the overlay test first (0x4be227) and returns when it is true and the bool dvar `cg_hudGrenadeIconInScope` (registered at 0x4a1622, flags 0x1001, default 0) is off. So by default the icons are hidden under a scope overlay and shown under plain aim; with the dvar on they are drawn there too.
