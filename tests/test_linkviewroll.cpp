@@ -50,6 +50,30 @@ int main() {
         sv.reset();
         CHECK(sv.roll == 0.0f && sv.pend[0] == 0.0f && sv.pend[1] == 0.0f && sv.pend[2] == 0.0f);
     }
+    {
+        // The look made while linked is held back and shown over the next interval, one server frame late (linkview.h).
+        LinkViewSmoother sv;
+        float pitch = 0, yaw = 100;
+        sv.hold(10, -20);
+        CHECK(near(sv.cmdYaw(yaw), 80) && near(sv.cmdPitch(pitch), 10)); // the command carries it at once
+        sv.step(0.5f, pitch, yaw);
+        CHECK(near(yaw, 100) && near(pitch, 0)); // the view has not moved
+        sv.releaseHeld(); // a server frame ran
+        sv.step(0.25f, pitch, yaw);
+        CHECK(near(yaw, 95) && near(pitch, 2.5f));
+        sv.step(1.0f, pitch, yaw);
+        CHECK(near(yaw, 80) && near(pitch, 10));
+        // a link turn pushed in the same frame already contains the held look (the command angles): it is not added twice
+        sv.hold(0, -10);
+        sv.dropHeld();
+        sv.push(pitch, yaw + 30, pitch, yaw, false);
+        sv.step(1.0f, pitch, yaw);
+        CHECK(near(yaw, 110));
+        // the link ends: the held look shows at once
+        sv.hold(5, 7);
+        sv.flushHeld(pitch, yaw);
+        CHECK(near(yaw, 117) && near(pitch, 15) && sv.held[0] == 0.0f && sv.held[1] == 0.0f);
+    }
     const char* main = std::getenv("IW2_MAIN");
     if (!main) {
         std::cout << (failures ? "FAILED\n" : "link view roll OK, level part skipped (IW2_MAIN not set)\n");

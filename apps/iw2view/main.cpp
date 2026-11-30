@@ -12605,6 +12605,10 @@ int main(int argc, char** argv) {
             }
             // CL_CreateCmd 0x409da0: CL_AdjustAngles (0x409400), the key move, then CL_MouseMove (0x409720).
             input.setMouseMove(0, 0);
+            // While a script link carries the player the whole view angle is interpolated between server frames, the look included (linkview.h).
+            // A driven vehicle places the view itself (0x20000).
+            const bool linkLook = world && !netClient && !world->multiplayer() && world->playerHasLinkParent() && !(world->playerPmFlags() & 0x20000);
+            if (!linkLook) linkView.flushHeld(cam.pitch, cam.yaw);
             {
                 const auto cvf = [&](const char* n, float def) {
                     const std::string v = menuEnv.getCvar(n);
@@ -12616,8 +12620,10 @@ int main(int argc, char** argv) {
                 // keyboard-turned angles while pm_flags 0x8000 is set (the mouse path below is stopped on the client).
                 if (world && frontStack.empty()) {
                     const float sp = frameDt * (input.speedHeld() ? cvf("cl_anglespeedkey", 1.5f) : 1.0f);
-                    if (!input.strafeHeld()) cam.yaw += sp * cvf("cl_yawspeed", 140.0f) * (input.turnLeft() - input.turnRight());
-                    cam.pitch = std::clamp(cam.pitch + sp * cvf("cl_pitchspeed", 140.0f) * (input.lookDown() - input.lookUp()), -89.0f, 89.0f);
+                    const float kyaw = input.strafeHeld() ? 0.0f : sp * cvf("cl_yawspeed", 140.0f) * (input.turnLeft() - input.turnRight());
+                    const float kpitch = sp * cvf("cl_pitchspeed", 140.0f) * (input.lookDown() - input.lookUp());
+                    if (linkLook) linkView.hold(kpitch, kyaw); // the whole view angle is interpolated while linked (linkview.h)
+                    else cam.yaw += kyaw, cam.pitch = std::clamp(cam.pitch + kpitch, -89.0f, 89.0f);
                 }
                 // centerview (0x409240), also -mlook without cl_freelook (0x408b20): the view pitch goes back to level.
                 if (input.takeCenterView(cvf("cl_freelook", 1.0f) != 0.0f) && world) cam.pitch = 0.0f;
@@ -12657,9 +12663,12 @@ int main(int argc, char** argv) {
                         // (-round(my * m_forward), 0x409a71).
                         int side = 0, fwd = 0;
                         if (input.strafeHeld()) side = int(std::lround(mx * cvf("m_side", 0.25f)));
+                        else if (linkLook) linkView.hold(0.0f, -dyaw);
                         else cam.yaw -= dyaw;
-                        if ((input.mlookHeld() || cvf("cl_freelook", 1.0f) != 0.0f) && !input.strafeHeld())
-                            cam.pitch = std::clamp(cam.pitch + dpitch, -89.0f, 89.0f);
+                        if ((input.mlookHeld() || cvf("cl_freelook", 1.0f) != 0.0f) && !input.strafeHeld()) {
+                            if (linkLook) linkView.hold(dpitch, 0.0f);
+                            else cam.pitch = std::clamp(cam.pitch + dpitch, -89.0f, 89.0f);
+                        }
                         else fwd = -int(std::lround(my * cvf("m_forward", 0.25f)));
                         input.setMouseMove(side, fwd);
                     }
@@ -12736,7 +12745,7 @@ int main(int argc, char** argv) {
                 pc.buttons = buttons;
                 // freezecontrols blocks movement and firing (pm_flags 0x8000) but the script still sees the held buttons (briefing 'fire to skip').
                 pc.rawButtons = (frontStack.empty() && world->controlsFrozen()) ? input.buttons(inVehicle, false) : 0u;
-                pc.viewAngles = {cam.pitch, cam.yaw, 0};
+                pc.viewAngles = {linkView.cmdPitch(cam.pitch), linkView.cmdYaw(cam.yaw), 0};
                 pc.stance = ps.stance == game::Stance::Prone ? 2 : ps.stance == game::Stance::Crouch ? 1 : 0;
                 pc.viewHeight = ps.viewHeight;
                 pc.onGround = ps.onGround;
@@ -13523,7 +13532,9 @@ int main(int argc, char** argv) {
                 world->setRealTimeMs(int64_t(SDL_GetTicksNS() / 1000000ull));
                 if (menuEnv.getCvar("cl_paused") != "1") gameClock += game::comFrameSeconds(dt, slowmo); // cl_paused freezes the simulation
                 mixer.setPaused(menuEnv.getCvar("cl_paused") == "1"); // the sound update pauses the non-menu channels (0x442dc0)
+                bool serverFrameRan = false;
                 while (gameClock >= game::kServerFrameSeconds) {
+                    serverFrameRan = true;
                     // The previous server frame's entity placement, for the client interpolation below.
                     lerpPrev.clear();
                     const bool remotePuppets = world->mpRemote(); // a network client's other players are placed per rendered frame
@@ -13611,9 +13622,14 @@ int main(int argc, char** argv) {
                     cam.pitch = std::remainder((*va)[0], 360.0f); // axisAngles gives [0,360): 355 would clamp to 89 (looking down)
                     cam.yaw = (*va)[1];
                 }
-                if (const auto lv = world->takePlayerLinkView())
+                if (const auto lv = world->takePlayerLinkView()) {
+                    linkView.dropHeld(); // the turn's target was built on the command angles, which carry the held look
                     linkView.push(lv->angles[0], lv->angles[1], cam.pitch, cam.yaw, lv->absolute, lv->angles[2]);
+                } else if (serverFrameRan) {
+                    linkView.releaseHeld();
+                }
                 if (!world->playerHasLinkParent()) {
+                    linkView.flushHeld(cam.pitch, cam.yaw);
                     linkView.reset();
                 } else {
                     linkView.step(lerpFrac, cam.pitch, cam.yaw);

@@ -226,6 +226,14 @@ handles the events of both branches in one place, so none is left in the ring fo
 `playerMove` with `ps.pmType` 1 or 5 (`PlayerState::pmType`); before, iw2view skipped pmove for a linked player, so the aim command never ran and
 the aim fraction stayed at 0. TODO(spec): the footsteps/bob call is not modelled (zero speed).
 
+View angles of a linked player. The client shows the interpolated player state (CG_InterpolatePlayerState 0x4b9940: origin and, when its first
+argument is 0, the view angles by an angle lerp between the previous and the current snapshot, 0x4b9ac7..0x4b9adb, with the frame fraction), and the
+mouse look reaches the player state only through the command angles at a server frame. So while linked the whole angle, the look included, is shown
+one server frame late and spread over the next interval; the port holds the look back and adds it to the owed link turn when the server frame
+has run (`LinkViewSmoother::hold` / `releaseHeld`, src/game/linkview.h); a link turn pushed in that frame is built on the command angles, which carry
+the held look (`dropHeld`). A driven vehicle (pm_flags 0x20000) and a network game keep the immediate look. TODO(spec): [stays] which of the three
+calls of 0x4b9940 (0x4b9d7f, 0x4b9e0b, 0x4b9eed) a scripted ride takes was not traced.
+
 ## Mantle (0x5257f0 check, 0x5259b0 move, 0x524bd0 delta, 0x525b60 yaw cap)
 
 Mantle brushes are found with contents
