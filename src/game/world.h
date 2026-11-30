@@ -1600,6 +1600,7 @@ private:
     bool autoPickup_ = true;          // setautopickup (client +0x86ac == 0)
     void touchItems();                // G_TouchTriggers for weapon items (0x4e7320 -> Touch_Item 0x521a90)
     bool touchWeaponItem(Entity& item); // Pickup_Weapon (0x521170) by touch; true when the item was used up
+    bool pickUpOwnedWeapon(Entity& item, const std::string& weapon, bool byUse); // the owned-weapon branch of Pickup_Weapon (0x521656); true when the item was used up
     int weaponRoom(Inventory& inv, const std::string& weapon); // 0x4dcc00
     int hudStock(Inventory& inv, const std::string& weapon); // 0x4dcd60 (HUD stock incl. the shared-ammo-cap group sum)
     void trimSharedAmmo(Inventory& inv, const std::string& weapon); // 0x520f3d..0x520ff5 (sharedAmmoCap over-fill)

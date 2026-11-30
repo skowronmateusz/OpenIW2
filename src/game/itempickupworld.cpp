@@ -118,8 +118,48 @@ void World::touchItems() {
     }
 }
 
-// Returns true when the item was used up. TODO(spec): the flag 0x9bef24 of the touch
-// notify and the AI-drop path of 0x521170; the offhand replacement rule of 0x531e30 (an offhand is only set when none).
+// Pickup_Weapon for a weapon the player already owns (single player; docs/spec/grenades.md "Using a weapon item"). By touch the
+// item is only taken with room for rounds (BG_CanItemBeGrabbed 0x4fad50, silent when there is none); by use a refusal prints
+// GAME_PICKUP_CANTCARRYMOREAMMO (0x521b4a..0x521ba3, the weapon's name as argument). The item's rounds (stock + clip, an unset
+// count resolved as for a new weapon, a negative count as none) are added with 0x520e40 without filling the clip: stock added,
+// a clipOnly weapon's clip topped up from it and its stock cleared, the stock capped at maxAmmo, the clip at clipSize, the shared
+// cap trimmed. When rounds went in, the console message GAME_PICKUP_AMMO (GAME_PICKUP_CLIPONLY_AMMO for a clipOnly weapon,
+// 0x5216ab) names the weapon. Rounds that did not fit are lost: the rest stays on the item only when g_weaponAmmoPools (a bool
+// dvar registered with default 0, 0x4d8820; read only at 0x521728) is set, so by default the item is always used up (the port
+// has no setting for it). Then "trigger" on the item with the player and undefined, "pickup" on the player with the item and
+// undefined (0x52173e..0x5217c8), and the caller adds event 0x91 and frees the item (Touch_Item 0x521c34..0x521c4a).
+bool World::pickUpOwnedWeapon(Entity& item, const std::string& w, bool byUse) {
+    Inventory& inv = inventory(*player_);
+    const std::string display = weaponField(w, "displayName");
+    const bool clipOnly = weaponInt(w, "clipOnly") != 0;
+    const bool offhandLike = isOffhandLike(lower(weaponField(w, "offhandClass")), lower(weaponField(w, "weaponClass")));
+    if (!canGrabWeaponItem(offhandLike, true, !byUse, weaponRoom(inv, w))) {
+        if (byUse) clientCommands_.push_back({"gm", "GAME_PICKUP_CANTCARRYMOREAMMO\x14" + display});
+        return false;
+    }
+    ItemAmmo ammo{item.obj->get("$ammoStock").isNumber() ? item.obj->get("$ammoStock").asInt() : 0,
+                  item.obj->get("$ammoClip").isNumber() ? item.obj->get("$ammoClip").asInt() : 0};
+    ammo = resolveItemAmmo(ammo, weaponInt(w, "dropAmmoMin"), weaponInt(w, "dropAmmoMax"), weaponInt(w, "clipSize"), weaponInt(w, "maxAmmo"),
+                           meleeSeed_);
+    const int total = std::max(ammo.stock, 0) + std::max(ammo.clip, 0);
+    const std::string an = weaponField(w, "ammoName"), cn = weaponField(w, "clipName");
+    const int before = inv.ammo[an] + inv.clip[cn];
+    addAmmo(inv, w, total, false);
+    trimSharedAmmo(inv, w);
+    // The return value of 0x520e40 is the change of stock + clip; 0 when the shared trim took the weapon away (0x520fc4).
+    const int added = inv.owned.count(w) ? inv.ammo[an] + inv.clip[cn] - before : 0;
+    if (added != 0) clientCommands_.push_back({"gm", std::string(clipOnly ? "GAME_PICKUP_CLIPONLY_AMMO" : "GAME_PICKUP_AMMO") + "\x14" + display});
+    if (!remotePickup_) startSound(pickupSoundAlias(weaponField(w, "ammoPickupSound"), true, soundExists), nullptr); // event 0x91 on the player
+    raisePickupEvent(w, true);
+    vm_.notify(item.obj, "trigger", {Value(player_->obj), Value()});
+    vm_.notify(player_->obj, "pickup", {Value(item.obj), Value()});
+    return true;
+}
+
+// Returns true when the item was used up. Single player: a weapon the player owns goes through pickUpOwnedWeapon. The branch below
+// (a weapon not owned, and every multiplayer touch) is the older model. TODO(spec): the flag 0x9bef24 of the touch notify and the
+// AI-drop path of 0x521170; [multiplayer, not checked against the MP server's 0x8105072] whether a partial pickup of an owned weapon
+// leaves the rest on the item (kept as is); the single-player rule is above.
 bool World::touchWeaponItem(Entity& item) {
     if (mp_ && item.obj->get("$owner").isNumber() &&
         mpDropperKeepsOff(item.obj->get("$owner").asInt(), item.obj->get("$ownerUntil").asInt(), player_->number, timeMs_))
@@ -127,6 +167,7 @@ bool World::touchWeaponItem(Entity& item) {
     const std::string w = lower(item.classname.substr(7));
     Inventory& inv = inventory(*player_);
     const bool owned = inv.owned.count(w) != 0;
+    if (owned && !mp_) return pickUpOwnedWeapon(item, w, false);
     const bool offhandLike = isOffhandLike(lower(weaponField(w, "offhandClass")), lower(weaponField(w, "weaponClass")));
     const int room = weaponRoom(inv, w);
     if (!canGrabWeaponItem(offhandLike, owned, true, room)) return false;
@@ -151,7 +192,7 @@ bool World::touchWeaponItem(Entity& item) {
         if (clipOnly) inv.clip[c] += added;
         else inv.ammo[a] += added;
         used = added >= total;
-        if (!used) { // g_ai on (default): the remainder stays on the item
+        if (!used) { // the remainder stays on the item (multiplayer; single player uses the item up, see pickUpOwnedWeapon)
             const ItemAmmo rest = itemAmmoAfterPartial(ammo, added);
             item.obj->set("$ammoStock", Value(rest.stock));
             item.obj->set("$ammoClip", Value(rest.clip));

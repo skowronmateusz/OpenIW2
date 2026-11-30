@@ -689,6 +689,31 @@ void respawnAfterWeaponClearedWhileAlive() {
     CHECK(selection == "mp40_mp");
 }
 
+// switchtoweapon from a script reaches the front end as a changed `$weapon`: it becomes the selection and PM_Weapon runs the drop of the
+// weapon in hand, then the raise of the new one (docs/spec/inventory.md): the hand is not swapped at once.
+void scriptedSwitchRunsDropAndRaise() {
+    const Def a{{"firetime", "0.1"}, {"clipsize", "5"}, {"startammo", "10"}, {"droptime", "0.3"}, {"raisetime", "0.4"}, {"dropanim", "a_drop"}};
+    const Def b{{"firetime", "0.1"}, {"clipsize", "8"}, {"startammo", "8"}, {"droptime", "0.2"}, {"raisetime", "0.5"}, {"raiseanim", "b_raise"}};
+    PlayerWeapon w;
+    w.lookup = [&](const std::string& n) -> const Def* { return n == "a" ? &a : n == "b" ? &b : nullptr; };
+    w.equip("a", a);
+    std::string written = "a", selection = "a";
+    PlayerWeapon::Input in;
+    for (int i = 0; i < 50; ++i) {
+        in.weapon = selection;
+        w.update(0.01f, in);
+    }
+    if (iw2::game::takeScriptedWeapon("b", written)) selection = "b"; // the script's switchtoweapon("b")
+    CHECK(selection == "b");
+    in.weapon = selection;
+    w.update(0.01f, in);
+    CHECK(w.name() == "a" && w.stateNumber() == 2 && w.anim() == "a_drop"); // dropping, not swapped
+    for (int i = 0; i < 20; ++i) w.update(0.01f, in);
+    CHECK(w.name() == "a");
+    for (int i = 0; i < 12; ++i) w.update(0.01f, in);
+    CHECK(w.name() == "b" && w.stateNumber() == 1 && w.anim() == "b_raise"); // then the raise of the new weapon
+}
+
 void inventoryAmmo() {
     std::map<std::string, std::pair<int, int>> inv; // owned weapon -> {clip, stock}
     PlayerWeapon w;
@@ -869,6 +894,7 @@ int main() {
     binoculars();
     inventoryAmmo();
     scriptedWeaponAfterRespawn();
+    scriptedSwitchRunsDropAndRaise();
     respawnAfterWeaponClearedWhileAlive();
     if (failures) return 1;
     std::cout << "playerweapon tests passed\n";

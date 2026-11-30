@@ -138,7 +138,10 @@ int main() {
         // A grenade bag goes through the same Pickup_Weapon path: a grenade type not carried yet raises event 0x90 (weap_pickup; the grenade
         // weapon files leave pickupSound empty). The item table's separate ammo / health items (grenade_pickup, health_pickup_*) are never
         // spawned in single player (docs/spec/sound.md).
-        CHECK(!sounds.empty() && sounds[0] == "weap_pickup");
+        // The empty MP40 item the full-slot swap left at the player's feet is touched in the same frame: its owner has room, so the item
+        // (no rounds) is used up with event 0x91 (the owned-weapon branch of Pickup_Weapon, 0x521656); the grenade bag follows.
+        CHECK(sounds.size() == 2 && sounds[0] == "weap_ammo_pickup" && sounds[1] == "weap_pickup");
+        for (const auto& e : world.entities()) CHECK(e->obj->removed || e->classname != "weapon_mp40");
         const auto st = world.debugAmmo("stielhandgranate");
         std::cout << "stielhandgranate after the shared cap: clip " << st.second << " owned " << inv.owned.count("stielhandgranate") << "\n";
         CHECK(world.debugAmmo("fraggrenade").second + st.second <= 4);

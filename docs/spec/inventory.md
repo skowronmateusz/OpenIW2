@@ -59,5 +59,21 @@ stance `stand duck prone`; offhandClass `None, Frag Grenade, Smoke Grenade`.
   server's builtin 0x80fc088 calls add ammo 0x8104b94 after the give). The gametypes' pistol (`_weapons.gsc:318-319`,
   setWeaponSlotWeapon then giveMaxAmmo) therefore spawns with a full clip.
 
-Not implemented from evidence yet (marked TODO in `src/game/inventory.cpp`): switching animations/timing for
-`switchtoweapon` / `switchtooffhand`, the slot-ammo setters' exact clamping, `getammocount`.
+- **switchtoweapon (0x537c90)**: an unknown name is the script error "unknown weapon '<name>'"; a weapon the player owns is sent
+  to the client as the command `sw <weapon index>` (0x532060), and the call returns true (false when not owned). The server does not
+  change the weapon in hand there: the client takes it as its selection and PM_Weapon runs the change (drop animation and time of the
+  weapon in hand, then the raise of the new one). Port: `$weapon` carries the selection to the front end (`takeScriptedWeapon`), whose
+  `PlayerWeapon` runs the drop and the raise (tests/test_playerweapon.cpp, scripted selection); the value is visible to scripts at
+  once, while the original keeps the old weapon in `getcurrentweapon` until the raise begins. TODO(spec): that delay.
+- **giveweapon, offhand weapons (0x531e30)**: a weapon whose class is 7 or 8 is not given. With no offhand selected the new offhand
+  weapon is selected (and the client told with `offhand <index>`, 0x5320b0). With one selected that still has clip + stock rounds
+  (0x4dd580) the selection stays. With none left the selection is replaced by the owned weapon of the selected one's offhandClass that
+  has rounds and the lowest weapon index (0x4dc6d0; the new weapon counts as owned already but has no rounds yet unless it shares an
+  ammo type), else by the new weapon. A weapon with no offhand class takes the first free slot byte when its weaponSlot is 1 or 2
+  and the altWeapon chain is given too.
+- **takeweapon (0x4dc8a0)**: nothing when not owned; otherwise it leaves its slot (a slotStackable weapon hands the slot to another
+  stackable one first, 0x4dc901..0x4dc97e; no single-player weapon file sets slotStackable), clears the owned bit, then clears the owned
+  part of its altWeapon chain (stops at the first alternate not owned), and clears the weapon in hand when it was that weapon.
+
+Not implemented from evidence yet (marked TODO in `src/game/inventory.cpp`): the switching of `switchtooffhand`, the slot-ammo
+setters' exact clamping, `getammocount`.

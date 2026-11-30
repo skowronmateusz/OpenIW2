@@ -87,8 +87,11 @@ void World::addAmmo(Inventory& inv, const std::string& w, int amount, bool fillC
 }
 
 // Gives a weapon (0x531e30). Returns false if already owned or a turret / non-player weapon. Items are only
-// marked owned; offhands become the current offhand when there is none (TODO: the replacement rule when one
-// is already selected, 0x4dd580/0x4dc6d0); primaries take the first empty slot. The altWeapon chain is given too.
+// marked owned. An offhand weapon becomes the current offhand when there is none. With one selected that still has rounds
+// (clip + stock, 0x4dd580) the selection stays; with none left it is replaced (0x531ed7..0x531f1a) by the first owned weapon of
+// the selected offhand's class that has rounds (0x4dc6d0, the lowest weapon index; the port walks the owned names in alphabetical
+// order, TODO(spec): the weapon index order only matters with two such weapons), else by the new weapon. Primaries take the
+// first empty slot. The altWeapon chain is given too.
 bool World::giveWeapon(Inventory& inv, const std::string& name) {
     const std::string w = lowerCopy(name);
     if (inv.owned.count(w)) return false;
@@ -98,7 +101,20 @@ bool World::giveWeapon(Inventory& inv, const std::string& name) {
     if (cls == "item") return true;
     const std::string offhandClass = lowerCopy(weaponField(w, "offhandClass"));
     if (!offhandClass.empty() && offhandClass != "none") {
-        if (inv.offhand.empty()) inv.offhand = w;
+        if (inv.offhand.empty()) {
+            inv.offhand = w;
+            return true;
+        }
+        auto rounds = [&](const std::string& n) { return inv.ammo[weaponField(n, "ammoName")] + inv.clip[weaponField(n, "clipName")]; };
+        if (rounds(inv.offhand) > 0) return true;
+        const std::string selectedClass = lowerCopy(weaponField(inv.offhand, "offhandClass"));
+        std::string replacement;
+        for (const std::string& o : inv.owned)
+            if (lowerCopy(weaponField(o, "offhandClass")) == selectedClass && rounds(o) > 0) {
+                replacement = o;
+                break;
+            }
+        inv.offhand = replacement.empty() ? w : replacement;
         return true;
     }
     const std::string slot = lowerCopy(weaponField(w, "weaponSlot"));
@@ -112,10 +128,14 @@ bool World::giveWeapon(Inventory& inv, const std::string& name) {
     return true;
 }
 
-// Removes a weapon from the inventory and its slots (0x4dc8a0; TODO: its stackable-slot handling).
+// Removes a weapon from the inventory and its slots (0x4dc8a0), then the owned part of its altWeapon chain (0x4dc99c..0x4dc9d9, it
+// stops at the first alternate the player does not own). A weapon in a slot that is slotStackable (def +0x88) hands the slot to
+// another owned weapon of that kind (0x4dc901..0x4dc97e); no single-player weapon file sets slotStackable, so that is not modelled.
 void World::takeWeapon(Inventory& inv, const std::string& name) {
     const std::string w = lowerCopy(name);
     if (!inv.owned.erase(w)) return;
+    for (std::string alt = lowerCopy(weaponField(w, "altWeapon")); !alt.empty() && inv.owned.count(alt); alt = lowerCopy(weaponField(alt, "altWeapon")))
+        inv.owned.erase(alt);
     for (auto& s : inv.slot)
         if (s == w) s.clear();
     if (inv.offhand == w) inv.offhand.clear();
@@ -225,11 +245,19 @@ void World::registerInventoryBuiltins() {
         const Value w = player(c).obj->get("$weapon");
         return w.isString() ? w : Value("none");
     });
+    // switchtoweapon (0x537c90): an unknown name is the script error "unknown weapon '<name>'" (0x590a60); a weapon the player owns
+    // is handed to the client as the command "sw <weapon index>" (0x532060, 0x58f704) and the call returns true, otherwise false.
+    // The server's weapon in hand does not change there: the client takes the weapon as its selection and the player-state weapon
+    // changes through PM_Weapon's drop and raise. Port: `$weapon` is the channel to the front end (takeScriptedWeapon), which sets the
+    // selection and runs the drop/raise of PlayerWeapon; the value is visible to scripts at once, TODO(spec): the original keeps the old
+    // weapon in getcurrentweapon until the raise starts.
     vm_.registerBuiltin("switchtoweapon", [this, player](CallContext& c) {
         Entity& p = player(c);
         const std::string w = lowerCopy(c.arg(0).toString());
-        if (inventory(p).owned.count(w)) p.obj->set("$weapon", Value(w)); // TODO: raise/drop timing (0x537c90)
-        return Value();
+        if (w == "none" || !weapon(w)) throw std::runtime_error("unknown weapon '" + c.arg(0).toString() + "'"); // "none" is index 0: unknown too
+        const bool owned = inventory(p).owned.count(w) != 0;
+        if (owned) p.obj->set("$weapon", Value(w));
+        return Value(owned);
     });
     vm_.registerBuiltin("switchtooffhand", [this, player](CallContext& c) {
         Inventory& inv = inventory(player(c));

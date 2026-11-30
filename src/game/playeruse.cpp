@@ -442,7 +442,8 @@ void World::setPlayerViewClamp(const Entity& t) {
 // After a savegame load: the saved ps eFlags / use state say the player is on a turret, and the turret's saved owner names the
 // player. The turret pointer (ps+0x568) is rebound to that turret, with the view clamp it had. When no turret in the
 // world holds the player (a turret removed in the meantime), the on-turret state is dropped so the player is not left in a
-// turret view without a gun. TODO(spec): how the exe rebinds ps+0x568 on a load (the saved client state was not read).
+// turret view without a gun. The original does no rebind: ps+0x568 holds the turret's entity number and is saved with the client record
+// (docs/spec/savegame.md, "Player on a turret"); openiw2 keeps a pointer, so it is restored from the turret's owner here.
 void World::rebindPlayerTurret() {
     playerTurret_ = nullptr;
     playerViewLocked_ = 0;
@@ -584,8 +585,11 @@ namespace iw2::game {
 // item with the player; a weapon the player does not own is taken: with no free primary slot the current weapon
 // is dropped as its item in the used item's place (0x5220f0, then 0x521551..0x52157c) and its slot gets the new one; the item's ammo is
 // given (item +0x148 stock / +0x154 clip) and the player switches to it (0x532060); the item goes away (0x4d7c30).
-// TODO(spec): [stays: these rules are not read] the exact slot test (weaponSlot class +0x80 and the per-slot ammo loop of 0x521170), the item ammo
-// rules for map-placed items (0x370/0x374 random ranges), "menu_show_notify" and the pickup events 0x90/0x91.
+// The item ammo rules (random 0x370/0x374 ranges, caps) and the pickup events 0x90/0x91 are modelled (resolveItemAmmo, raisePickupEvent).
+// TODO(spec): [stays: not sent by the port] the "menu_show_notify" the pickup sends to the client (argument 4 when the weapon's
+// offhandClass is set, else 1; 0x5217d0..0x521832): it touches the fade time of HUD menu 1 or 4 (see the front end), which the pickup
+// events only approximate. TODO(spec): BG_CanItemBeGrabbed (0x4fad50) also needs room for rounds (0x4dcc00 > 0) for a weapon the player
+// does not own when it is used (0x4fade2); the refusal then prints the can't-get-primary message (0x521bc9). Not checked here.
 void World::pickUpWeaponItem(Entity& item) {
     const std::string w = lowerStr(item.classname.substr(7));
     if (!player_ || !weapon(w)) return;
@@ -593,10 +597,8 @@ void World::pickUpWeaponItem(Entity& item) {
     if (item.obj->removed) return;
     Inventory& inv = inventory(*player_);
     if (inv.owned.count(w)) {
-        // TODO(spec): the ammo-only path (0x521656: the item's rounds are added to the held weapon). It reaches the same "trigger" site
-        // (0x52173e) with no dropped weapon when the item is used up, and leaves the item (no notify) when rounds remain; neither the
-        // rounds nor that branch are modelled, so the item keeps sending its "trigger" with the player only, as before.
-        if (!mp_) vm_.notify(item.obj, "trigger", {Value(player_->obj)});
+        // The weapon is owned: only its rounds are taken (pickUpOwnedWeapon, 0x521656). The multiplayer pickup keeps its own flow.
+        if (!mp_ && pickUpOwnedWeapon(item, w, true)) freeEntity(item);
         return;
     }
     Entity* droppedItem = nullptr; // the swapped-out weapon item, the second "trigger" argument (0x521637..0x521651)

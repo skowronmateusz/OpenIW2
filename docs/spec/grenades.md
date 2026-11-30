@@ -234,7 +234,7 @@ settling item (0x5228d1..0x522a35): its forward vector (from its pitch and yaw) 
 (n × f) × n, gives the new pitch and yaw (vectoangles 0x424b70, roll 0), a weapon item (type 1) adds 90 to the roll (0x5920bc),
 and G_SetAngle (0x4d83c0) sets them. So a map weapon placed upright with angles (0, yaw, 0) lies on its side on the floor
 (duhoc_assault: the Thompson on the cliff top). No hit keeps the map's angles. Port: World::runItem, game::itemRestAngles. Port: a ground entity counts as moving while its mover position channel is
-active; passEnt is the item itself (owner unset); only weapon items run.
+active; passEnt is the item itself: the original passes the owner field, which G_InitGentity (0x4d7950) sets to none (0x7ff) and LaunchItem leaves, and the item's contents (0x407c0108) share no bit with the mask 0x491, so the trace is the same; only weapon items run.
 
 Using a weapon item (the use key, 0x5341a0): the type-2 branch notifies the item with "touch" (const 0x1c7f0e2, string 0x58a280) and
 the user as the argument, then runs Touch_Item (0x521a90) and Pickup_Weapon (0x521170). The item's "trigger" (const 0x1c7f0e4, string
@@ -247,9 +247,23 @@ hidden and replaced by a visible model; the script waits for "trigger" on the it
 player_has_sniper_rifle (the objective "get the German sniper" ends with it). beltot.gsc:1695..1701 (attach_weapon) takes the dropped
 item from the third waittill value and links it to the truck with linkto, so the weapon the player leaves behind rides along; with an
 undefined value the call raised "linkto needs two entities" at each pickup. Implemented in `World::pickUpWeaponItem`, test
-`tests/test_itemtrigger.cpp`. TODO(spec): the ammo-only branch (0x521656, the weapon is already owned): it reaches the same "trigger"
-site with undefined when the item is used up and leaves the item (no notify) while rounds remain; the port keeps the player-only
-"trigger" for it and does not model the rounds. The touch pickup (G_TouchTriggers) cannot take a primary weapon the player does not own, so only the
+`tests/test_itemtrigger.cpp`. Weapon already owned (the branch at 0x521656, by use and by touch):
+only the item's rounds are taken. BG_CanItemBeGrabbed (0x4fad50) needs room for rounds (0x4dcc00). With none, touch does nothing and
+use prints the console message GAME_PICKUP_CANTCARRYMOREAMMO with the weapon's name (0x521b4a..0x521ba3); the item stays and nothing is
+notified. Otherwise the item's ammunition is resolved as for a new weapon (an unset stock is drawn from dropAmmoMin / dropAmmoMax or
+the default, caps at maxAmmo and clipSize, a negative count is none), stock plus clip are added with the ammo add 0x520e40 without
+filling the clip (a clipOnly weapon tops its clip up from it and keeps no stock; the stock is capped at maxAmmo, the clip at clipSize,
+the shared cap trimmed), and the console message GAME_PICKUP_AMMO (GAME_PICKUP_CLIPONLY_AMMO for a clipOnly weapon, 0x5216ab) names the
+weapon when the add changed anything. Rounds that did not fit are lost: the rest stays on the item only when the dvar g_weaponAmmoPools
+is on (a bool registered with default 0 at 0x4d8820, read only at 0x521728); the single-player default uses the item up. Then, as for a new
+weapon, "trigger" on the item with the player and undefined and "pickup" on the player with the item and undefined
+(0x52173e..0x5217c8), the entity event 0x91 on the player (Touch_Item 0x521c34) and the item is freed. Port: `World::pickUpOwnedWeapon`
+(use in `pickUpWeaponItem`, touch in `touchWeaponItem`; the multiplayer pickup keeps its own flow), test `tests/test_itemowned.cpp`.
+The use scan (0x534c80) offers a weapon item only when its weapon is not a grenade and not owned, so with the use key the owned branch is
+only reached when the weapon is picked up between the scan and the key; in play it is the touch (walking over the item) that takes the
+rounds, and a used-up item with no rounds is also taken then (event 0x91).
+TODO(spec): g_weaponAmmoPools set (the remainder stays on the item) is not modelled; the "menu_show_notify" the pickup sends (1, or 4 for
+an offhand weapon, 0x5217d0..0x521832) is not sent. The touch pickup (G_TouchTriggers) cannot take a primary weapon the player does not own, so only the
 use key completes it. A swap leaves the old weapon as a new item at the used item's place; using it swaps back, so repeated presses
 alternate the two weapons, one swap per press.
 

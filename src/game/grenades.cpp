@@ -1151,7 +1151,9 @@ void World::runItem(Entity& e) {
             const float dx = next[0] - cur[0], dy = next[1] - cur[1], dz = next[2] - cur[2];
             if (dx * dx + dy * dy + dz * dz < 0.1f) next[2] -= 1.0f;
         }
-        // 4. The trace. TODO(spec): [stays: LaunchItem does not set the owner; what the trace then passes is not read] passEnt is the owner (+0xf4); LaunchItem does not set it, the port passes the item itself.
+        // 4. The trace (0x44bf00). passEnt is the owner field (+0xf4), which G_InitGentity (0x4d7950) sets to 0x7ff (none) and LaunchItem
+        // leaves alone. The item's own contents (+0xc0, 0x407c0108, set at 0x521eaa..0x521eba) share no bit with the mask 0x491 (the
+        // clipmask +0x12c is 0, 0x5230f7), so passing the item itself instead is equivalent.
         TraceResult tr = collision_->trace(cur, next, mins, maxs, itemMask, e.number);
         Vec3 endpos = next;
         if (tr.fraction < 1.0f) {

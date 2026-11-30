@@ -1713,7 +1713,7 @@ void World::registerCombatBuiltins() {
         // 0x53da50 / 0x5220f0: the item starts where a 0x491 trace from the body centre
         // (origin + half the box height) to the hand tag ends (the dropper passes), and flies with dir × throwSpeed, dir =
         // normalize(tag − centre) with 2.0 added to z; throwSpeed 0 gives a zero velocity (it just falls).
-        // TODO(spec): [stays: 0x5231b2 not read] the box height is the 72/70 of launchItem; the slide/ease rules on a hit (0x5231b2-0x52327b).
+        // TODO(spec): [stays: the pose box is not read] the box height is the 72/70 of launchItem (the slide and the 50 ms ease on a hit, 0x5231b2..0x52327f, are in World::runItem).
         if (hand == "left" || hand == "right") {
             const float height = e->isPlayer ? 70.0f : e->isActor ? 72.0f : 0.0f;
             const Vec3 o = e->obj->get("origin").asVector();
