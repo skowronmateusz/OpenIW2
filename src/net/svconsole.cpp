@@ -495,6 +495,36 @@ void ServerConsole::command(const std::vector<std::string>& a, const std::string
             }
             if (!host_.addTestClient()) break;
         }
+    } else if (cmd == "iw2_bots" || cmd == "iw2_botskill" || cmd == "iw2_weapons") {
+        // openiw2 (docs/spec/mp-vote.md "More vote types"): what a passed bots / botskill / weapon vote runs; the operator
+        // may type them too.
+        if (!running) {
+            out("Server is not running.\n");
+            return;
+        }
+        const bool number = a.size() == 2 && !a[1].empty() && a[1].find_first_not_of("0123456789") == std::string::npos && a[1].size() <= 3;
+        if (cmd == "iw2_weapons") {
+            if (a.size() < 2) {
+                out("Usage: iw2_weapons <rifle,bolt,sniper,smg,mg,shotgun,grenades | all>\n");
+                return;
+            }
+            const std::string err = host_.setWeaponList(joinFrom(a, 1));
+            out(err.empty() ? "weapons: " + joinFrom(a, 1) + "\n" : "iw2_weapons: " + err + "\n");
+        } else if (cmd == "iw2_bots") {
+            if (!number || std::atoi(a[1].c_str()) > host_.botCap()) {
+                out("Usage: iw2_bots <0.." + std::to_string(host_.botCap()) + ">\n");
+                return;
+            }
+            host_.setBotCount(std::atoi(a[1].c_str()));
+            out("bots: " + std::to_string(host_.botCount()) + "\n");
+        } else {
+            if (!number || std::atoi(a[1].c_str()) > 3) {
+                out("Usage: iw2_botskill <0..3>\n");
+                return;
+            }
+            host_.setBotSkill(std::atoi(a[1].c_str()));
+            out("bot skill: " + a[1] + "\n");
+        }
     } else if (a.size() == 1 && cvars.count(a[0])) {
         out("\"" + a[0] + "\" is:\"" + cvar(a[0]) + "^7\"\n");
     } else if (a.size() >= 2 && cvars.count(a[0])) {

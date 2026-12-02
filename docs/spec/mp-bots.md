@@ -906,6 +906,17 @@ could not join. `bolt,sniper,grenades` is valid for all four nations, `bolt` alo
 menu weapon. A bot answers a weapon menu with a random weapon among the allowed ones of its class (`botSetWeaponClass`,
 else the `bot_weaponclass` cvar, else any class), the menu's first allowed one when its class has none.
 
+## Voting
+
+An OpenIW2 rule (the original has no bots): a bot never calls a vote and never casts one, and bots are not counted among
+the voting clients, so the players of a server decide among themselves however many bots it has (with the bots counted,
+one player among bots could never pass a vote). Players can vote for the number of bots (`callvote bots <0..30>`), their
+skill preset (`callvote botskill <0..3>`) and the allowed weapon classes; the bots take no part in those votes either.
+The server commands behind them are `iw2_bots`, `iw2_botskill` and `iw2_weapons`. Rules, limits and the menu entries:
+docs/spec/mp-vote.md "OpenIW2 additions". Code: `MpVote::votingClients` (src/game/mpvote.cpp), `World::mpStepBotCount`,
+`World::mpApplyBotSkill`, `World::mpApplyWeaponList` (src/game/mpvoteworld.cpp). Tests: `mpvote`, `mpvote_world`,
+`mpvote_e2e`.
+
 ## Not done yet (TODO)
 
 - The reload and the weapon switch play no weapon animation or sound. No lean, no hold breath through a scope.

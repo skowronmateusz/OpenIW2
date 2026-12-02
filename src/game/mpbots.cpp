@@ -206,6 +206,7 @@ int World::mpAddBot(const std::string& name) {
 }
 
 int World::mpBotCount() const { return bots_ ? int(bots_->bots.size()) : 0; }
+int World::mpBotSkillNow() const { return bots_ ? bots_->skill : BotSystem{}.skill; }
 
 void World::mpKickBot(int client) {
     if (!bots_ || !mpIsBot(client)) return;

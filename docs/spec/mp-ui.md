@@ -361,10 +361,18 @@ The original's address parser (0x448d50) accepts a numeric address or a host nam
 with a limit of 4 s, so the UI does not wait. Used by favorites, the console and menu command `connect`, and any address entry; `+connect` runs before there is a window and waits with the same
 limit. A failure shows `EXE_BADSERVERADDRESS` in `error_popmenu` (the same path as a refused connection, docs/spec/net.md section 14).
 
+## Vote menus
+
+`callvote`, `changemap`, `changegametype` and `kickplayer` (`ui_mp/scriptmenus/callvote.menu`), their uiScripts
+(`voteMap`, `voteTypeMap`, `voteGame`, `voteKick`, `voteTempBan`), `FEEDER_PLAYER_LIST`, the use of `FEEDER_ALLMAPS`,
+`UI_NETGAMETYPE` and `UI_STARTMAPCINEMATIC` in a running game, the "allow voting" rows (`g_allowvote`) and the vote key
+rows, and openiw2's two added entries and menus are in docs/spec/mp-vote.md ("Menus", "Menu entries").
+
 ## Hidden entries (openiw2 decision)
 
-The multiplayer menus of the shipped game lead to features this build has no server side for: voting, CD key, PunkBuster,
-auto update, voice chat, muting players and mods. The game files stay as shipped; the engine leaves these entries out when it
+The multiplayer menus of the shipped game lead to features this build has no server side for: CD key, PunkBuster,
+auto update, voice chat, muting players and mods. (Voting was on this list until it was implemented:
+docs/spec/mp-vote.md.) The game files stay as shipped; the engine leaves these entries out when it
 parses a menu (`kRules`, files below `ui_mp/`). The single-player option pages (files below `ui/`, loaded by both menu sets)
 carry rows that have no effect in openiw2; the same mechanism leaves them out (`kSpRules`).
 Implementation: `src/ui/menuhide.{h,cpp}`, applied by `MenuLibrary::parseSource`. Test: `tests/test_menuhide.cpp`
@@ -373,8 +381,8 @@ Implementation: `src/ui/menuhide.{h,cpp}`, applied by `MenuLibrary::parseSource`
 ### Mechanism
 
 The original has no switch for this. Its own gates (`dvarTest` with `showDvar` / `hideDvar`, `ownerdrawFlag`) depend on dvars the
-server or the engine owns (e.g. the vote button of the in-game menu is shown by the server's `ui_allowvote`), so they cannot hide an
-entry on their own. A table in `menuhide.cpp` is applied to every parsed menu instead:
+server or the engine owns (e.g. the weapon choice of the in-game menu is shown by the server's `ui_allow_weaponchange`), so they
+cannot hide an entry on their own. A table in `menuhide.cpp` is applied to every parsed menu instead:
 
 - **Hidden menu**: a menu name on `kHiddenMenus` is not registered. `open` of it finds nothing and does nothing, as for a menu whose
   file is missing (`ui_mp/menus.txt` names such files already). A script menu the server asks for by name (`popupopen`) that is on
@@ -395,7 +403,6 @@ To hide something else: add one line to `kRules` (item) or one name to `kHiddenM
 
 | Feature | Removed |
 |---|---|
-| Voting | the in-game menu's call-vote choice (both looks) and its key 4; menus `callvote`, `changemap`, `changegametype`, `kickplayer`; the two key-binding rows for vote yes / vote no in the multiplayer controls page; the "allow voting" row of the create-server screen and of the search-and-destroy settings page |
 | Mute players | the in-game menu's mute choice and key 3; menu `muteplayer` |
 | Voice chat | menu `options_voice` and the options tab opening it; the push-to-talk binding row; the voice row of the create-server screen; the voice column (header, icon, background, text column 6) of the server list |
 | CD key | menu `cdkey_menu`, the enter-key button on the controls page (it opened it), the hidden message item of `multi_menu` |
@@ -410,11 +417,9 @@ Left in place on purpose: the "Internet" source of the server list.
 
 ### Layout facts
 
-- In-game menu: the choices are 24 apart; with mute and vote gone, "leave" sits right under "change team". The localized labels
-  carry their own digits, so the list reads 1, 2, 5; key 5 still works (the keys 3 and 4 do nothing).
+- In-game menu: the choices are 24 apart; with mute gone, "call vote" sits right under "change team" and "leave" under it. The
+  localized labels carry their own digits, so the list reads 1, 2, 4, 5; keys 4 and 5 work (key 3 does nothing).
 - Lists of option rows keep their 15 pixel steps. The server list gives the width of a removed column to the server name column
   and moves the columns between them right, so the header row still ends at the same place.
 - No code opens the CD key, update or PunkBuster screens by itself (iw2view has no call to them; the start-server and join-server
-  scripts run without the PunkBuster popup, see above), so nothing needs suppressing at start or on join. A `callvote` or `cmd
-  callvote ...` typed or sent anyway reaches the server as an unknown client command, which it prints and ignores; the client
-  screen does not change.
+  scripts run without the PunkBuster popup, see above), so nothing needs suppressing at start or on join.

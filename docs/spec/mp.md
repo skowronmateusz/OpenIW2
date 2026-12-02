@@ -654,6 +654,15 @@ bots' cost grows about linearly; peak memory about 260 MB.
 Tests: tests/test_svconsole.cpp (range, latch, apply), tests/test_net_server.cpp (the slot floor),
 tests/test_serveroptions.cpp (`--maxclients` 1..64, `--bots` 0..31, the bot cap), tests/test_mp64.cpp (64 clients).
 
+## Voting
+
+The `callvote` and `vote` client commands, the vote types and their console commands, the count, the dvars
+`g_allowVote`, `g_oldVoting` and `g_voteAbstainWeight`, the script built-ins `setvotestring`, `setvotetime`,
+`setvoteyescount` and `setvotenocount`, and the openiw2 additions (bots do not vote; votes for the bot number, the bot
+skill and the weapon classes) are in docs/spec/mp-vote.md. The command of a passed vote is server console text; the host
+of the world takes it with `World::mpTakeConsoleCommands` and runs it between two frames (the dedicated loop and iw2view,
+next to the map rotation step below).
+
 ## End of the map
 
 Evidence: VAs in the 1.3 Linux dedicated server; the same strings and command are in the patch 1.3 MP executable

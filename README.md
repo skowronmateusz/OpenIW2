@@ -95,6 +95,11 @@ quality, sound card, the console, and the multiplayer connection speed.
 - **Chat history** (an OpenIW2 addition): while the chat field is open (T / Y), a panel above it shows the last chat lines
   of the session, which PgUp / PgDn and the mouse wheel scroll. The history is kept across map changes on the same
   server. Set the cvar `iw2_chatHistory` to 0 to turn it off.
+- **Voting**: Esc > **Call vote** (when the server allows it) offers restart map, next map, change map, change gametype
+  and map, kick player, and two OpenIW2 additions: the number of bots (0 to 30) and their skill, and the allowed weapon
+  classes (five presets, or one class on or off). A vote lasts 30 seconds; F1 votes yes, F2 no, and the vote with its
+  counts is shown on the left of the screen. Spectators do not vote; bots never vote and are not counted, so the players
+  decide among themselves. The server setting is **Allow voting** on the create-server screen (`g_allowVote`).
 - A listen server uses UDP port 28960, or the next free one up to 28969. The server list on other computers looks at
   28960 to 28963.
 - If the macOS firewall asks whether OpenIW2 may accept incoming connections, choose **Allow**. After **Deny**, others
@@ -102,7 +107,7 @@ quality, sound card, the console, and the multiplayer connection speed.
 - **Dedicated** (LAN or Internet, the same here) closes the game window and opens a server console window. Details in
   [docs/dedicated-server.md](docs/dedicated-server.md#dedicated-server-from-the-menu).
 
-There is no CD key check, no PunkBuster and no Activision master server. Voting, voice chat, mods and automatic updates
+There is no CD key check, no PunkBuster and no Activision master server. Voice chat, mods and automatic updates
 are not available. Joining with the original 1.3 game has not been tried yet.
 
 ### Dedicated server without a window

@@ -403,6 +403,26 @@ public:
     // Say (docs/spec/mp-chat.md): the say / say_team client commands (mode 0 / 1) with their joined arguments; a typed
     // line arrives as "\x15<text>" (the client's say format).
     void mpSay(int client, int mode, const std::string& text);
+    // Voting (docs/spec/mp-vote.md, src/game/mpvoteworld.cpp). mpClientCommand takes a client's command line: `callvote` and
+    // `vote` are handled (true), any other command is not (false). The command of a passed vote and the commands the
+    // scripts queue for the server console wait in mpTakeConsoleCommands for the host (dedicated loop, iw2view), which
+    // runs them outside the world's frame. mpVoteConfig(i) is configstring 15 + i; mpVoted is the player-state bit 0x100000.
+    bool mpClientCommand(int client, const std::string& text);
+    std::vector<std::string> mpTakeConsoleCommands();
+    std::string mpVoteConfig(int i) const;
+    bool mpVoted(int client) const;
+    // A reliable print to a client (-1: everybody): the server command `e "<text>"`, a localization key with parameters
+    // behind 0x15 or literal text behind a leading 0x15.
+    void mpServerPrint(int client, const std::string& text);
+    // openiw2 vote commands (docs/spec/mp-vote.md "More vote types"). mpStepBotCount adds or removes one bot towards
+    // `target` (true while it changed something); mpApplyBotSkill sets the preset of every bot and of later ones;
+    // mpApplyWeaponList sets the weapon dvars from a list such as "rifle,smg,grenades" (the error text, empty when done);
+    // mpWeaponClassesNow lists the allowed classes ("grenades" among them); mpBotSkillNow is the preset of new bots.
+    bool mpStepBotCount(int target);
+    void mpApplyBotSkill(int skill);
+    std::string mpApplyWeaponList(const std::string& list);
+    std::vector<std::string> mpWeaponClassesNow();
+    int mpBotSkillNow() const;
     void mpDisconnect(int client);
     void mpFreeClientHud(int client); // frees the HUD elements owned by the client (newClientHudElem)
     void mpSetButtons(int client, uint32_t buttons);
@@ -2243,6 +2263,9 @@ private:
     int mpClientOf(const Entity& e) const;
     void mpFrame();
     void mpHudFrame();
+    void mpVoteFrame();                 // the vote count of this frame (src/game/mpvoteworld.cpp)
+    void mpVoteApply(const struct VoteOut& out);
+    void registerMpVoteBuiltins();
     void registerMpHudBuiltins();
     void registerSpectateBuiltins(); // allowSpectateTeam (src/game/mpspectate.cpp)
     void mpSpectateFrame();

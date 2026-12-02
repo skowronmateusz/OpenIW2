@@ -47,6 +47,11 @@ public:
     virtual int botCap() { return 31; }
     // Debug (env IW2_DEBUG_DAMAGE=1, docs/debug-flags.md): damages client victim through the MP damage path.
     virtual bool debugDamage(int victim, int attacker, int amount) { (void)victim, (void)attacker, (void)amount; return false; }
+    // openiw2 commands a passed vote runs (docs/spec/mp-vote.md "More vote types"): iw2_bots, iw2_botskill, iw2_weapons.
+    // setWeaponList returns the error text of a refused list, empty when it was applied.
+    virtual void setBotCount(int n) { (void)n; }
+    virtual void setBotSkill(int skill) { (void)skill; }
+    virtual std::string setWeaponList(const std::string& list) { (void)list; return "no weapon list on this server"; }
     virtual void cvarChanged(const std::string& name, const std::string& value) { (void)name, (void)value; }
 };
 

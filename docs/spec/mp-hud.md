@@ -54,6 +54,12 @@ line in the game-message window with the icon inline (one space on each side of 
 centre print placed as above (docs/spec/screen-placement.md; `cg_centerPrintY` default -60, registered at
 0x4be55a), scale ftol(9.6) / 32, shadowed, with a 100 ms fade at the end (0x4c8360).
 
+## Vote display (0x4cb5b0)
+
+Two yellow text rows at the left of the 4:3 box while a vote runs: the seconds left with the vote's text, and the yes
+and no counts with the keys that vote. The rows, their placement and their data (configstrings 15..18, the player
+state's voted bit) are in docs/spec/mp-vote.md "Client".
+
 ## Game-message window position (0x4cad60)
 
 The MP client draws the game-message window (iprintln lines and obituaries) with x 6 and character height 12, but its

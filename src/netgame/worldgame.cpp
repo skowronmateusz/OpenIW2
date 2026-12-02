@@ -450,6 +450,9 @@ std::map<int, std::string> WorldGame::dynamicConfigstrings() const {
     // (observed in sd after round restarts; set by SP_worldspawn, 0x811b5ea).
     cs[13] = std::to_string(levelStartMs_);
     if (!w_->fogConfig().empty()) cs[kFogConfigstring] = w_->fogConfig();
+    // 15..18: the vote time, display text, yes and no counts (docs/spec/mp-vote.md "Configstrings and the player-state bit").
+    for (int i = 0; i < 4; ++i)
+        if (const std::string v = w_->mpVoteConfig(i); !v.empty()) cs[kVoteConfigstrings + i] = v;
     // Dvar names at 142.. sorted by name ignoring case, each value 96 configstrings later (observed).
     std::map<std::string, std::pair<std::string, std::string>> dvars;  // lower name -> (name, value)
     auto cvar = [&](const std::string& n, const std::string& def) {
@@ -605,6 +608,8 @@ void WorldGame::clientCommand(int slot, const std::string& text) {
     } else if (!tok.empty() && tok[0] == "score") {
         // The scoreboard request (0x4dabf0 sends it at most every 2 s while shown): the "b" command (0x80fdf08).
         if (sendCommand) sendCommand(slot, w_->mpScoresCommand());
+    } else if (w_->mpClientCommand(it->second, text)) {
+        // callvote / vote (docs/spec/mp-vote.md)
     } else {
         std::printf("client %d command: %s\n", slot, text.c_str());
     }
@@ -1397,6 +1402,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             ef |= int(bits);
             turretWire = wireNumber(*t);
         }
+        if (self >= 0 && w_->mpVoted(self)) ef |= game::kVotedFlag; // the client has voted (docs/spec/mp-vote.md)
         putI(v.ps, 160, ef);
     }
     for (int i = 0; i < 3; ++i) {
@@ -1469,6 +1475,8 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     // players at that frame (0x809a408): the client draws the replay as a live view and needs no replay code.
     const KillcamFrame kc = killcamFrame(self);
     if (kc.frame) writeKillcamPlayerState(v.ps, kc);
+    // The followed state keeps the spectator's own voted bit (docs/spec/mp-hud.md "What the killcam client draws").
+    if (kc.frame && self >= 0 && w_->mpVoted(self)) putI(v.ps, 160, getI(v.ps.data(), 160) | game::kVotedFlag);
 
     // Every connected MP client (network players, the listen server's own player, bots): client state; the others
     // also as player entities.

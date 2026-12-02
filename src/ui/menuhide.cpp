@@ -19,8 +19,6 @@ bool same(const std::string& a, const char* b) { return low(a) == low(b); }
 // Whole menus that are dropped. Every item of every ui_mp menu whose scripts open one of them goes too (the entry that
 // leads there). To hide another screen, add its menu name here.
 const char* const kHiddenMenus[] = {
-    // voting: callvote.menu defines all four
-    "callvote", "changemap", "changegametype", "kickplayer",
     // mute players
     "muteplayer",
     // CD key
@@ -67,16 +65,8 @@ constexpr float kRow = 15, kList = 400;
 
 // clang-format off
 const HideRule kRules[] = {
-// ---- voting: in-game menu entries (they sit in a column of 24-high choices; the choices below move up) ----
-    {"ingame", "button_callvote", "", "", false, 24, 30, true},
-    // ---- mute players ----
-    {"ingame", "button_muteplayer", "", "", false, 24, 30, true},
-// ---- voting: key bindings (vote yes / vote no) ----
-    {"options_multi", "", "", "vote yes", true, kRow, kList, true},
-    {"options_multi", "", "", "vote no", true, kRow, kList, true},
-// ---- voting: "allow voting" server setting ----
-    {"createserver_serversettings", "", "", "g_allowvote", true, kRow, kList, true},
-    {"settings_sw", "", "", "g_allowvote", true, kRow, kList, true},
+    // ---- mute players: the in-game menu entry (a column of 24-high choices; the choices below move up) ----
+    {"ingame", "button_muteplayer", "", "", false, 24, 60, true},
 // ---- voice chat: push-to-talk binding, server setting, options tab ----
     {"options_multi", "", "", "+talk", true, kRow, kList, true},
     {"createserver_serversettings", "", "", "sv_voice", true, kRow, kList, true},
@@ -144,7 +134,6 @@ struct MenuKey { const char* menu; const char* key; };
 // Menu-level execKey shortcuts that lead to a hidden entry.
 const MenuKey kKeys[] = {
     {"ingame", "3"}, // mute players
-    {"ingame", "4"}, // call vote
 };
 
 // The parser already folds an item's `origin` into its rect.

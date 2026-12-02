@@ -286,7 +286,7 @@ and test_savestate, whose scripts print with `println` and set developer_script 
 | `IW2_SHOT_SET=dvar=value,...` | Sets cvars before a `--menu --shot`. |
 | `IW2_MENU_KEYS` tokens | `open:name`, `click:X/Y`, `left`, `right` (besides the existing tokens, `quit`). |
 | `IW2_EXIT_AFTER=N` | Exits iw2view after N seconds. |
-| `IW2_MENU_KEYS` tokens (live play) | `cmd:+forward` / `cmd:-forward` (any bound command: `+back`, `+movedown`, `+moveup`, `+attack`, `+reload`, `weapnext`, ...) as if from a key, `turn:<deg>` turns the view yaw. |
+| `IW2_MENU_KEYS` tokens (live play) | `cmd:+forward` / `cmd:-forward` (any bound command: `+back`, `+movedown`, `+moveup`, `+attack`, `+reload`, `weapnext`, ...) as if from a key, `key:<name>` presses and releases a key of the key table so that its binding runs (`key:F1` casts `vote yes` with the default keys), `turn:<deg>` turns the view yaw. |
 | `IW2_MENU_KEYS` token `pitch:<deg>` | Sets the view pitch (positive looks down); live play. |
 | `IW2_MENU_KEYS` token `yaw:<deg>` | Sets the view yaw (absolute degrees); live play, e.g. to face a player put somewhere with `IW2_MP_PLACE`. |
 | `IW2_MENU_KEYS` token `setpos:X/Y/Z` | Puts the local player at that origin, at rest (single player; scripted soaks, e.g. to the top of a ladder). |

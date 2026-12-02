@@ -139,6 +139,7 @@ int World::mpConnectSlot(int slot, const std::string& name, const Value& pers) {
         cl.ent = &e;
     }
     cl.state = MpClientState::Connected;
+    mp_->vote.clientConnected(slot); // a new connection has not voted
     cl.name = mpCleanName(name); // ClientUserinfoChanged name cleaning (docs/spec/mp-chat.md "Player names")
     const auto& o = cl.ent->obj;
     o->set("classname", Value("player"));
@@ -233,6 +234,7 @@ void World::mpFrame() {
     mpClientTriggers(); // touch / use triggers of the non-local clients
     mpClientDamageFeedback(); // their damage feedback (P_DamageFeedback at the client's frame end)
     mpBotsFrame(); // bot clients (src/game/mpbots.cpp, docs/spec/mp-bots.md)
+    mpVoteFrame();  // the vote count (src/game/mpvoteworld.cpp, docs/spec/mp-vote.md)
     mpHudFrame();   // objective_onEntity positions (src/game/mphud.cpp)
     mpPlayersFrame(); // third-person animation of the other clients (src/game/mpplayers.cpp, docs/spec/mp-players.md)
 }
@@ -377,6 +379,7 @@ void World::mpDebugDamage(int victim, int attacker, int amount, const std::strin
 }
 
 void World::registerMpBuiltins() {
+    registerMpVoteBuiltins(); // setvotestring / setvotetime / setvoteyescount / setvotenocount (docs/spec/mp-vote.md)
     // sessionteam / sessionstate are validated client fields (setters 0x80f7db6 / 0x80f7efc; error texts 0x8157ae0 /
     // 0x8157b40). Only on client entities.
     vm_.fieldStoreHook = [this, intermissionLogged = std::make_shared<bool>(false), killcamOf = std::make_shared<std::map<int, int>>()](

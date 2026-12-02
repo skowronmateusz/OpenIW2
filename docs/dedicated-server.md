@@ -271,6 +271,9 @@ and from rcon.
 | `serverinfo` | the cvars the server publishes in its status |
 | `dumpuser <name>` | the connection details a player sent |
 | `addtestclient [N]` | adds N bots (up to the free slots and 31 bots in all; past that it prints a message) |
+| `iw2_bots <N>` | sets the number of bots (0..31): bots are added or the newest removed at once, and the following maps start with N. See [Voting](#voting) |
+| `iw2_botskill <N>` | sets the skill (0..3) of every bot on the server and of the bots added later |
+| `iw2_weapons <list>` | sets the allowed weapon classes like `--weapons`, at once and for the following maps, e.g. `iw2_weapons bolt,sniper,grenades` or `iw2_weapons all` |
 | `set <cvar> <value>` (also `seta`, `sets`) | sets a cvar, for example `set sv_hostname "New name"` |
 | `<cvar>` | prints the cvar's value; `<cvar> <value>` sets it |
 | `exec <file>` | runs a config file from the main folder |
@@ -280,7 +283,51 @@ and from rcon.
 `status`, `map_restart`, `kick` and the like print `Server is not running.` before a map is loaded.
 Changing `sv_hostname` takes effect at once; `sv_maxclients` waits for the next map ([Player slots](#player-slots)). The running match picks up a changed score or time limit and a
 changed `scr_allow_<weapon>` within a few seconds; the weapon list (`iw2_weaponclasses`) and `g_gametype` are read
-when a map loads, so they apply from the next map or `map_restart`.
+when a map loads, so they apply from the next map or `map_restart` (`iw2_weapons` sets the weapon list at once).
+
+## Voting
+
+Players can put a change to the vote from the game's menu (Esc, Call vote) or with the client command `callvote`;
+everybody then votes with F1 (yes) or F2 (no). The rules are the original game's (details and evidence in
+`docs/spec/mp-vote.md`).
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `g_allowVote` | 1 | 0 turns voting off. The game's menus follow it (the Call vote entry is greyed) |
+| `g_voteAbstainWeight` | 0.5 | 0..1: at the end of the vote time, the part of the players who did not vote that counts against the vote. 0: only the cast votes count; 1: everybody who did not vote counts as a no |
+| `g_oldVoting` | 1 | 1: the server counts the votes. 0: the gametype scripts are notified instead and nothing is counted (the shipped gametypes do not handle that), so leave it at 1 |
+
+How a vote goes:
+
+- One vote at a time. It lasts 30 seconds. The caller counts as a yes.
+- Spectators can neither call nor vote. Bots never vote and are not counted (an OpenIW2 rule), so the players decide
+  among themselves, however many bots there are.
+- It passes at once when more than half of the players said yes, and fails at once when half or more said no. At the
+  end of the time it passes when the yes votes outnumber the no votes plus the weighted abstainers.
+- A passed vote runs its console command 3 seconds later.
+
+| `callvote ...` | Runs | |
+|---|---|---|
+| `map_restart` | `fast_restart` | a new round on the running map |
+| `map_rotate` | `map_rotate` | the next map of `sv_mapRotation` |
+| `map <map>` | `map <map>` | the map must exist on the server |
+| `g_gametype <gametype>` | `g_gametype <gametype>; map_restart` | |
+| `typemap <gametype> <map>` | `g_gametype <gametype>; map <map>` | a gametype or map that is already running is left out |
+| `kick <name>`, `clientkick <number>` | `clientkick <number>` | |
+| `tempBanUser <name>`, `tempBanClient <number>` | `tempBanClient <number>` | a kick here: OpenIW2 keeps no ban list. The game's Kick player menu uses this one |
+| `bots <0..30>` | `iw2_bots <N>` | OpenIW2 addition. Refused when the number does not fit beside the players (`sv_maxclients`) |
+| `botskill <0..3>` | `iw2_botskill <N>` | OpenIW2 addition |
+| `weapon <class> <on\|off>` | `iw2_weapons <list>` | OpenIW2 addition: allows or forbids one class (`rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun`, `grenades`) |
+| `weapons <preset>` | `iw2_weapons <list>` | OpenIW2 addition. Presets: `all`, `nosnipers`, `rifles` (rifle, bolt, grenades), `smg` (smg, grenades), `nogrenades` |
+
+A weapon vote is refused when the list it would make is not a valid weapon list ([Weapon classes](#weapon-classes)): no
+weapon class left, or a nation without a weapon. A changed weapon list works like a changed `scr_allow_<weapon>`: the
+weapon menus follow within a few seconds and a forbidden weapon cannot be chosen any more; grenades are given or not
+from the next spawn. A player who already holds or has chosen a weapon that is now forbidden keeps it until he chooses
+another one or the map restarts.
+
+The first bots of a map need the map's navigation graph ([Bots](#bots)): when a bot vote adds bots to a map that was
+loaded without any and has no cached graph, the server stands still while it generates it.
 
 ## Network
 

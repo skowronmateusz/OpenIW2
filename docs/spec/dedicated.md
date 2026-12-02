@@ -88,6 +88,12 @@ kick without the temporary ban; `tempBanClient` and `clientkick` work by number.
 openiw2 has no authorisation (GUID always 0): `kick`, `onlykick` and `tempBanUser` therefore behave alike, `banUser` /
 `banClient` always print the refusal and `unbanUser` has nothing to remove. `killserver` is not implemented.
 
+`iw2_bots <0..31>`, `iw2_botskill <0..3>` and `iw2_weapons <class list>` are openiw2 commands: what a passed bots,
+bot-skill or weapon vote runs (docs/spec/mp-vote.md "More vote types"); the operator may type them too. The other vote
+commands are the original's own: `fast_restart`, `map_rotate`, `map <m>`, `g_gametype <g>` followed by `map_restart`
+or `map`, `clientkick "<n>"`, `tempBanClient "<n>"`. The game hands a passed vote's command to the console between two
+server frames (the event log writes it as `cmd vote: <command>`).
+
 `addtestclient` (string at 0x815dbe6) adds a test client that occupies a client slot. openiw2 drives test clients
 with its bot controller (docs/spec/mp-bots.md).
 

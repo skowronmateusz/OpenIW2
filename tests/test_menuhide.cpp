@@ -93,8 +93,15 @@ const char* kIngame = R"({
 		itemDef { name button_leavegame type 1 rect 0 0 128 24 origin 80 180 visible 1 action { setdvar t_leave 1 } }
 		itemDef { name bar type 0 rect -128 416 896 2 visible 1 decoration }
 	}
-	menuDef { name "callvote" visible 1 rect 0 0 640 480 itemDef { name button_restartmap visible 1 type 1 rect 0 0 100 20 } }
-	menuDef { name "other" rect 0 0 640 480 visible 1 itemDef { name goto_vote type 1 rect 0 0 100 20 visible 1 action { open callvote } } itemDef { name ok type 1 rect 0 30 100 20 visible 1 } }
+	menuDef
+	{
+		name "callvote"
+		visible 1
+		rect 0 0 640 480
+		itemDef { name button_restartmap visible 1 type 1 rect 0 0 100 20 }
+	}
+	menuDef { name "muteplayer" visible 1 rect 0 0 640 480 itemDef { name mute_list visible 1 type 1 rect 0 0 100 20 } }
+	menuDef { name "other" rect 0 0 640 480 visible 1 itemDef { name goto_mute type 1 rect 0 0 100 20 visible 1 action { open muteplayer } } itemDef { name goto_vote type 1 rect 0 60 100 20 visible 1 action { open callvote } } itemDef { name ok type 1 rect 0 30 100 20 visible 1 } }
 })";
 
 // A settings list: label and control on one line, 15 apart.
@@ -106,8 +113,8 @@ const char* kSettings = R"({
 		visible 1
 		itemDef { text "@A" type 1 rect 0 240 1 13 origin 100 0 visible 1 decoration }
 		itemDef { type 11 dvar "sv_a" rect 0 240 320 13 origin 100 0 visible 1 }
-		itemDef { text "@VOTE" type 1 rect 0 255 1 13 origin 100 0 visible 1 decoration }
-		itemDef { type 11 dvar "g_allowvote" rect 0 255 320 13 origin 100 0 visible 1 }
+		itemDef { text "@VOICE" type 1 rect 0 255 1 13 origin 100 0 visible 1 decoration }
+		itemDef { type 11 dvar "sv_voice" rect 0 255 320 13 origin 100 0 visible 1 }
 		itemDef { text "@B" type 1 rect 0 270 1 13 origin 100 0 visible 1 decoration }
 		itemDef { type 11 dvar "sv_b" rect 0 270 320 13 origin 100 0 visible 1 }
 		itemDef { text "@C" type 1 rect 0 285 1 13 origin 100 0 visible 1 decoration }
@@ -135,33 +142,45 @@ int main() {
         const Menu* m = lib.find("ingame");
         CHECK(m != nullptr);
         if (m) {
-            CHECK(!byName(*m, "button_callvote") && !byName(*m, "button_muteplayer"));
-            CHECK(m->execKeys.empty()); // keys 3 and 4 are gone
+            CHECK(byName(*m, "button_callvote") && !byName(*m, "button_muteplayer")); // voting stays (docs/spec/mp-vote.md), mute goes
+            CHECK(m->execKeys.size() == 1 && m->execKeys[0].first == "4"); // key 3 is gone, key 4 calls the vote menu
             const Item* leave = byName(*m, "button_leavegame");
+            const Item* vote = byName(*m, "button_callvote");
             const Item* team = byName(*m, "button_changeteam");
-            CHECK(leave && team && leave->rect.y == team->rect.y + 24); // no gap where the two choices were
+            CHECK(vote && team && vote->rect.y == team->rect.y + 24);   // no gap where the mute choice was
+            CHECK(leave && team && leave->rect.y == team->rect.y + 48);
             const Item* bar = byName(*m, "bar");
             CHECK(bar && bar->rect.y == 416); // the bottom bar does not move
-            CHECK(m->items.size() == 4);
+            CHECK(m->items.size() == 6);      // both looks of the vote choice are kept
         }
-        CHECK(lib.find("callvote") == nullptr); // the vote menu is not registered
+        // The vote menu is registered, with the two entries openiw2 adds (the test file defines one button to model them on).
+        const Menu* vote = lib.find("callvote");
+        CHECK(vote && byName(*vote, "button_restartmap") && byName(*vote, "button_iw2_votebots") && byName(*vote, "button_iw2_voteweapons"));
+        CHECK(lib.find("muteplayer") == nullptr); // the mute menu is not registered
         const Menu* other = lib.find("other");
-        CHECK(other && !byName(*other, "goto_vote") && byName(*other, "ok")); // the entry that opened it is gone
+        CHECK(other && !byName(*other, "goto_mute") && byName(*other, "goto_vote") && byName(*other, "ok")); // only the entry to the hidden menu is gone
 
         Env e;
-        e.cv["ui_allowvote"] = "1"; // the server allows votes: still nothing to focus
+        e.cv["ui_allowvote"] = "1"; // the server allows votes
         MenuStack st(lib, e.env);
-        CHECK(!st.open("callvote")); // an open of the hidden menu finds nothing
+        CHECK(!st.open("muteplayer")); // an open of the hidden menu finds nothing
         CHECK(st.empty());
-        const auto order = focusOrder(st, "ingame", 4);
-        CHECK(order[0] == "button_changeweapon" && order[1] == "button_changeteam" && order[2] == "button_leavegame" && order[3] == "button_changeweapon");
-        // The pointer: the leave choice answers at its new place, nothing answers where the vote was.
+        const auto order = focusOrder(st, "ingame", 5);
+        CHECK(order[0] == "button_changeweapon" && order[1] == "button_changeteam" && order[2] == "button_callvote" &&
+              order[3] == "button_leavegame" && order[4] == "button_changeweapon");
+        // The pointer: the vote choice answers where the mute choice was, the leave choice one row below it.
         CHECK(st.click(90, 140));
+        CHECK(e.responses.size() == 1 && e.responses[0] == "callvote");
+        CHECK(st.click(90, 164));
         CHECK(e.cv["t_leave"] == "1");
-        CHECK(!st.click(90, 160));
         CHECK(!st.click(90, 190));
-        CHECK(!st.execKey('4') && !st.execKey('3'));
-        CHECK(e.responses.empty());
+        CHECK(st.execKey('4') && !st.execKey('3'));
+        CHECK(e.responses.size() == 2);
+        // With votes off the enabled look is gone and nothing answers there.
+        e.cv["ui_allowvote"] = "0";
+        MenuStack off(lib, e.env);
+        const auto offOrder = focusOrder(off, "ingame", 3);
+        CHECK(offOrder[0] == "button_changeweapon" && offOrder[1] == "button_changeteam" && offOrder[2] == "button_leavegame");
     }
     // A file that is not below ui_mp/ (the single-player menus) is never touched.
     {
@@ -199,7 +218,7 @@ int main() {
         if (m) {
             std::vector<float> ys;
             for (const auto& it : m->items) {
-                CHECK(it->dvar != "g_allowvote" && it->text != "@VOTE");
+                CHECK(it->dvar != "sv_voice" && it->text != "@VOICE");
                 ys.push_back(it->rect.y);
             }
             std::sort(ys.begin(), ys.end());
@@ -227,12 +246,12 @@ int main() {
         CHECK(mp.errors().empty());
 
         // Hidden menus are not there, and nothing in the loaded set leads to them or uses their commands or dvars.
-        for (const char* n : {"callvote", "changemap", "changegametype", "kickplayer", "muteplayer", "cdkey_menu", "startpb_popmenu", "joinpb_popmenu", "auconfirm", "options_voice", "mods_menu"})
+        for (const char* n : {"muteplayer", "cdkey_menu", "startpb_popmenu", "joinpb_popmenu", "auconfirm", "options_voice", "mods_menu"})
             CHECK(mp.find(n) == nullptr && menuIsHidden(n));
-        const std::set<std::string> badScripts = {"getcdkey", "verifycdkey", "loadmods", "runmod", "votemap", "votetypemap", "votetempban", "votekick", "muteplayer", "setpbclstatus"};
-        const std::set<std::string> badDvars = {"g_allowvote", "ui_allowvote", "sv_voice", "sv_punkbuster", "cl_punkbuster", "vote yes", "vote no", "+talk", "ui_browsershowpunkbuster", "ui_browsermod",
+        const std::set<std::string> badScripts = {"getcdkey", "verifycdkey", "loadmods", "runmod", "muteplayer", "setpbclstatus"};
+        const std::set<std::string> badDvars = {"sv_voice", "sv_punkbuster", "cl_punkbuster", "+talk", "ui_browsershowpunkbuster", "ui_browsermod",
                                                 "cl_updateavailable", "ui_cdkeyvalid", "cdkey1", "cdkey2", "cdkey3", "cdkey4", "cdkey5"};
-        const std::set<std::string> badResponses = {"callvote", "muteplayer"};
+        const std::set<std::string> badResponses = {"muteplayer"};
         int scanned = 0;
         for (const auto& m : mp.menus()) {
             auto scan = [&](const Script& s) {
@@ -289,7 +308,7 @@ int main() {
             CHECK(ys.count(270) && ys.count(285) && ys.count(300) && !ys.count(315));
         }
 
-        // The in-game menu of a running server that allows votes: three choices, in order, no vote, no mute.
+        // The in-game menu of a running server that allows votes: four choices, in order, with the vote and without the mute.
         {
             const Menu* m = mp.find("ingame");
             CHECK(m != nullptr);
@@ -298,14 +317,21 @@ int main() {
             e.cv["ui_allow_weaponchange"] = "1";
             MenuStack st(mp, e.env);
             const auto order = focusOrder(st, "ingame", 5);
-            CHECK(order[0] == "button_changeweapon" && order[1] == "button_changeteam");
-            for (const auto& n : order) CHECK(n != "button_callvote" && n != "button_muteplayer");
-            CHECK(!st.execKey('4') && !st.execKey('3') && e.responses.empty());
+            CHECK(order[0] == "button_changeweapon" && order[1] == "button_changeteam" && order[2] == "button_callvote" && order[3] == "button_leavegame");
+            for (const auto& n : order) CHECK(n != "button_muteplayer");
+            CHECK(!st.execKey('3') && e.responses.empty());
+            CHECK(st.execKey('4') && e.responses.size() == 1 && e.responses[0] == "callvote");
             if (m) {
                 const Item* team = byName(*m, "button_changeteam");
+                const Item* vote = byName(*m, "button_callvote");
                 const Item* leave = byName(*m, "button_leavegame");
-                CHECK(team && leave && leave->rect.y == team->rect.y + 24);
+                CHECK(team && vote && leave && vote->rect.y == team->rect.y + 24 && leave->rect.y == team->rect.y + 48);
             }
+            // A server that does not allow votes: the vote choice is shown greyed and cannot be chosen.
+            e.cv["ui_allowvote"] = "0";
+            MenuStack off(mp, e.env);
+            const auto offOrder = focusOrder(off, "ingame", 4);
+            for (const auto& n : offOrder) CHECK(n != "button_callvote");
         }
         // The server list: no voice and PunkBuster headers or column text, the others side by side, same total width.
         if (const Menu* m = mp.find("joinserver")) {

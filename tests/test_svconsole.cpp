@@ -67,6 +67,13 @@ struct FakeHost : ConsoleHost {
     bool addTestClient() override { return ++bots <= 2; }
     int botCount() override { return std::min(bots, 2); }
     int botCap() override { return 2; }
+    std::vector<std::string> voteCalls; // iw2_bots / iw2_botskill / iw2_weapons as they reach the host
+    void setBotCount(int n) override { voteCalls.push_back("bots " + std::to_string(n)); }
+    void setBotSkill(int n) override { voteCalls.push_back("skill " + std::to_string(n)); }
+    std::string setWeaponList(const std::string& list) override {
+        voteCalls.push_back("weapons " + list);
+        return list == "bolt" ? std::string("no weapon for the americans") : std::string();
+    }
     std::vector<std::string> damages;
     bool debugDamage(int victim, int attacker, int amount) override {
         damages.push_back(std::to_string(victim) + " " + std::to_string(attacker) + " " + std::to_string(amount));
@@ -370,6 +377,42 @@ void testServerHooks() {
 
 // sv_maxclients (docs/spec/dedicated.md section 1 "Dvar ranges and latched dvars", docs/spec/mp.md "sv_maxclients"):
 // 1..64; before the first map a set takes effect at once, while a map runs it waits for the next map load.
+// The commands of passed votes as the console runs them (docs/spec/mp-vote.md "What the commands do", "More vote types").
+void testVoteCommands() {
+    FakeHost host;
+    ServerConsole con(host);
+    host.console = &con;
+    con.cvars["g_gametype"] = "dm";
+    con.cvars["sv_maxclients"] = "8";
+    ConsoleClient c;
+    c.num = 2;
+    c.name = "bob";
+    host.list.push_back(c);
+    con.execute("fast_restart");
+    CHECK(host.fastRestarts == 1 && host.restarts == 0);
+    con.execute("g_gametype tdm; map_restart"); // the gametype vote: the dvar, then a map restart that starts it
+    CHECK(con.cvar("g_gametype") == "tdm" && host.restarts == 1);
+    con.execute("g_gametype sd; map mp_carentan"); // the gametype and map vote
+    CHECK(host.loads.size() == 1 && host.loads[0] == "mp_carentan/sd");
+    con.execute("map mp_dawnville");
+    CHECK(host.loads.size() == 2 && host.loads[1] == "mp_dawnville/sd");
+    con.execute("clientkick \"2\""); // the kick vote quotes the number
+    con.execute("tempBanClient \"2\"");
+    CHECK(host.kicks.size() == 2 && host.kicks[0] == "2 EXE_PLAYERKICKED" && host.kicks[1] == "2 EXE_PLAYERKICKED");
+    // openiw2 commands
+    con.execute("iw2_bots 2");
+    con.execute("iw2_botskill 1");
+    con.execute("iw2_weapons rifle,smg,grenades");
+    CHECK((host.voteCalls == std::vector<std::string>{"bots 2", "skill 1", "weapons rifle,smg,grenades"}));
+    CHECK(has(con.capture("iw2_weapons bolt"), "iw2_weapons: no weapon for the americans"));
+    host.voteCalls.clear();
+    CHECK(has(con.capture("iw2_bots 3"), "Usage: iw2_bots <0..2>")); // above the host's bot limit
+    CHECK(has(con.capture("iw2_bots x"), "Usage:") && has(con.capture("iw2_botskill 4"), "Usage: iw2_botskill <0..3>") && has(con.capture("iw2_weapons"), "Usage:"));
+    CHECK(host.voteCalls.empty());
+    host.run = false;
+    CHECK(has(con.capture("iw2_bots 1"), "Server is not running."));
+}
+
 void testMaxClients() {
     FakeHost host;
     host.run = false;
@@ -505,6 +548,7 @@ int main() {
     testRcon();
     testServerHooks();
     testMaxClients();
+    testVoteCommands();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

@@ -232,6 +232,9 @@ void ClientInput::command(const std::string& cmdIn, bool down, const std::string
     // MP chat and quick messages (default_mp.cfg:54-56; client 0x4039d0 / 0x403a20, cgame 0x4c1680), run by the front end.
     if (name == "chatmodepublic" || name == "chatmodeteam" || name == "mp_quickmessage") { console_.push_back(name); return; }
     if (name == "dumptrace") { console_.push_back(name); return; } // openiw2: the trace recorder to a file (docs/logging.md)
+    // The vote commands (F1 `vote yes`, F2 `vote no` of default_mp.cfg:61-62; client commands MP 0x4c1d84 / 0x4c1dd3): the front
+    // end sends the line to the server (docs/spec/mp-vote.md "Client").
+    if (name.rfind("vote ", 0) == 0 || name == "vote" || name.rfind("callvote", 0) == 0) { console_.push_back(cmdIn); return; }
     if (name == "toggleads") adsToggle_ = !adsToggle_; // 0x409260
     else if (name == "leaveads") adsToggle_ = false; // 0x409270
     else if (stanceLocked()) return;                 // the stance commands below do nothing while +prone / +movedown

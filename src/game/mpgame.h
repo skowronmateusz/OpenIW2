@@ -3,6 +3,7 @@
 // network layer (or bots) would feed through connect / begin / menu response / command / disconnect.
 #pragma once
 
+#include "game/mpvote.h"
 #include "game/mpplacehistory.h"
 #include <array>
 #include <cstdint>
@@ -129,6 +130,8 @@ struct MpState {
     std::vector<std::string> serverInfoCvars;
     int bodyQueueNext = 0;  // cloneplayer's body queue counter (slot = counter % 8)
     bool exitRequested = false;      // exitLevel was called
+    MpVote vote;                     // the vote state (docs/spec/mp-vote.md)
+    std::vector<std::string> consoleCommands; // console text for the host: a passed vote's command (World::mpTakeConsoleCommands)
     MpAnimData animData;             // mp/playeranim.script (docs/spec/mp-players.md)
     int localClient = 0;             // the client this process shows (docs/spec/mp.md "Local client view")
     int teamScore[2] = {0, 0};       // setTeamScore: [0] allies, [1] axis (reset at game init)

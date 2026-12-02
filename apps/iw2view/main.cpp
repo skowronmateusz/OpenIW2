@@ -91,6 +91,7 @@
 #include "ui/menurun.h"
 #include "game/maprotation.h"
 #include "ui/mpserver.h"
+#include "ui/mpvoteui.h"
 #include "ui/frontend.h"
 #include "ui/menuhide.h"
 #include "ui/menuinput.h"
@@ -7758,6 +7759,7 @@ int main(int argc, char** argv) {
         assets::Localization loc;
         loc.load(vfs, language);
         for (const auto& [k, t] : ui::mpext::localizedStrings(language)) loc.add(k, t); // the extension panel's texts (docs/spec/mp-ui.md)
+        for (const auto& [k, t] : ui::voteext::localizedStrings(language)) loc.add(k, t); // openiw2's vote menus (docs/spec/mp-vote.md)
         for (const auto& [k, t] : ui::openIw2Strings(language)) loc.add(k, t); // the OpenIW2 options page
         for (const auto& [k, t] : ui::openIw2StringOverrides(language)) loc.set(k, t); // corrected Polish strings (docs/debug-flags.md)
         // Log lines of server texts: localized as the message window shows them, in UTF-8 (the strings are code-page text).
@@ -7974,6 +7976,21 @@ int main(int argc, char** argv) {
         };
         // Console text run by menu "exec" (src/ui/frontend_exec.h): set, vstr, map, difficulty*, ';' separated.
         std::function<void(const std::string&)> connectText; // set below, with the join code
+        // A client command line (callvote, vote, ...): a network client sends it to the server, the player of a server in this
+        // process hands it to the game (docs/spec/mp-vote.md "Client commands"; the client commands MP 0x4c1d84 / 0x4c1dd3).
+        auto sendClientCommand = [&](const std::string& line) {
+            if (netClient) netClient->addReliableCommand(line);
+            else if (world && world->multiplayer()) world->mpClientCommand(world->mpLocalClient(), line);
+        };
+        // The text of a command line behind its first word, as typed (quotes kept).
+        auto afterFirstWord = [](const std::string& line) {
+            size_t i = line.find_first_not_of(" \t");
+            if (i == std::string::npos) return std::string();
+            i = line.find_first_of(" \t", i);
+            if (i == std::string::npos) return std::string();
+            i = line.find_first_not_of(" \t", i);
+            return i == std::string::npos ? std::string() : line.substr(i, line.find_last_not_of(" \t\r\n") - i + 1);
+        };
         int cfgExecDepth = 0; // the cfg files execText runs inside: their binds are summed up in one event line
         std::function<void(const std::string&)> execText = [&](const std::string& text) {
             size_t start = 0;
@@ -7998,6 +8015,8 @@ int main(int argc, char** argv) {
                 else if (c == "vstr") execText(menuEnv.getCvar(a1));
                 // Chat in a network game: "say" / "say_team" go to the server as client commands (docs/spec/net.md section 10).
                 else if (c == "cmd" && netClient) netClient->addReliableCommand(a1 + (a2.empty() ? "" : " " + a2)); // forwarded to the server (MP console command "cmd")
+                else if (c == "cmd") sendClientCommand(afterFirstWord(segment)); // the player of a server in this process (callvote, vote)
+                else if (c == "callvote" || c == "vote") sendClientCommand(c + " " + afterFirstWord(segment)); // client commands (docs/spec/mp-vote.md)
                 else if ((c == "say" || c == "say_team") && netClient) netClient->addReliableCommand(c + " " + a1 + (a2.empty() ? "" : " " + a2));
                 // "setfromdvar dst src" (console command, ui/options_graphics.cfg) copies the value of src (registered default if unset).
                 // TODO(spec): [command not located] exe address of the command and its behaviour for an unknown src.
@@ -8109,6 +8128,56 @@ int main(int argc, char** argv) {
         };
         menuEnv.stopLoop = [&] { if (menuLoopHandle) mixer.stop(menuLoopHandle); menuLoopHandle = 0; };
         menuEnv.exec = execText;
+        // Server console text of a server in this process: the command of a passed vote (docs/spec/mp-vote.md "What the commands
+        // do"), which the dedicated server runs on its console (src/net/svconsole.cpp). It runs between two frames of the world.
+        bool consoleRotate = false;       // map_rotate: the rotation step below runs once
+        int listenBotTarget = -1;         // iw2_bots: the bot number to reach, one bot per server frame (-1: reached)
+        int64_t listenBotStepMs = -1;
+        auto serverConsoleText = [&](const std::string& text) {
+            for (size_t start = 0; start <= text.size();) {
+                size_t end = text.find(';', start);
+                if (end == std::string::npos) end = text.size();
+                const auto tok = net::tokenize(text.substr(start, end - start));
+                start = end + 1;
+                if (tok.empty() || !world || !world->multiplayer() || netClient) continue;
+                const std::string c = lowerAscii(tok[0]), a1 = tok.size() > 1 ? tok[1] : std::string();
+                if (c == "g_gametype" && !a1.empty()) menuEnv.setCvar("g_gametype", a1);
+                else if (c == "fast_restart") execText("fast_restart");
+                else if (c == "map_restart") { if (!currentMap.empty()) pendingLevel = std::make_pair(currentMap, false); } // loads the map again (docs/spec/mp.md "map_restart")
+                else if (c == "map_rotate") consoleRotate = true;
+                else if (c == "map" && !a1.empty()) {
+                    if (vfs.exists("maps/mp/" + a1 + ".d3dbsp")) pendingLevel = std::make_pair("mp/" + a1, false);
+                    else std::cout << "Can't find map maps/mp/" << a1 << ".d3dbsp\n";
+                } else if ((c == "clientkick" || c == "tempbanclient") && !a1.empty()) {
+                    // The player of this process cannot be kicked (MP 0x4521b3): everybody is told. A network client is dropped
+                    // with the kick reason, a bot leaves.
+                    const int n = std::atoi(a1.c_str());
+                    if (n == world->mpLocalClient()) world->mpServerPrint(-1, "EXE_CANNOTKICKHOSTPLAYER");
+                    else {
+                        bool dropped = false;
+                        if (listenGame && listenServer)
+                            for (const auto& [slot, cn] : listenGame->slots())
+                                if (cn == n) { listenServer->dropClient(slot, "EXE_PLAYERKICKED"); dropped = true; break; }
+                        if (!dropped && world->mpIsBot(n)) world->mpKickBot(n);
+                    }
+                } else if (c == "iw2_bots" && !a1.empty()) { // openiw2 (docs/spec/mp-vote.md "More vote types")
+                    const int n = std::clamp(std::atoi(a1.c_str()), 0, game::kMaxBots);
+                    mpMenuBots = std::make_pair(n, mpMenuBots ? mpMenuBots->second : world->mpBotSkillNow()); // the following maps start with it
+                    listenBotTarget = n;
+                } else if (c == "iw2_botskill" && !a1.empty()) {
+                    const int n = std::clamp(std::atoi(a1.c_str()), 0, 3);
+                    mpMenuBots = std::make_pair(mpMenuBots ? mpMenuBots->first : world->mpBotCount(), n);
+                    world->mpApplyBotSkill(n);
+                } else if (c == "iw2_weapons" && !a1.empty()) {
+                    std::string list;
+                    for (size_t k = 1; k < tok.size(); ++k) list += (k > 1 ? "," : "") + tok[k];
+                    const std::string err = world->mpApplyWeaponList(list);
+                    if (!err.empty()) std::cout << "iw2_weapons: " << err << "\n";
+                    else
+                        for (const char* k : {"iw2_weaponclasses", "scr_allow_fraggrenades", "scr_allow_smokegrenades"}) uiCvars[k] = world->cvars[k]; // for the following maps
+                }
+            }
+        };
         // uiScript dispatcher (0x4c5b9b..): "Quit" (string 0x580e60) runs the console command "quit" (0x41b0a0 with 0x571858).
         // TODO(spec): [remaining names not walked in 0x4c5b9b] the uiScripts loadControls, loadMissionDifficultyOffset and the profile scripts not handled below (Loadgame and the player-profile scripts are implemented).
         std::array<std::time_t, 4> lastServerRefresh{};
@@ -8207,8 +8276,26 @@ int main(int argc, char** argv) {
             lastServerRefresh[source & 3] = std::time(nullptr);
             std::cout << "lan browser: refresh\n";
         };
+        ui::VotePlayerList votePlayers; // FEEDER_PLAYER_LIST of the kick menu (docs/spec/mp-vote.md "Menus")
+        auto mpMenus = [&] { return mpFrontEnd || (world && world->multiplayer()); };
         menuEnv.uiScript = [&](const std::string& name, const ui::Command& cmd) {
             (void)cmd;
+            // The vote menus' scripts (docs/spec/mp-vote.md "Menus"; MP 0x535364..0x535437, 0x535b87..0x535c1b): each runs a
+            // callvote line. The iw2Vote* ones belong to openiw2's own vote menus.
+            if (name == "votemap" || name == "votetypemap" || name == "votegame" || name == "votekick" || name == "votetempban" || name.rfind("iw2vote", 0) == 0) {
+                std::string line;
+                if (name == "votemap") line = mpSetup.voteMapCommand(menuEnv.getCvar);
+                else if (name == "votetypemap") line = mpSetup.voteTypeMapCommand(menuEnv.getCvar);
+                else if (name == "votegame") line = mpSetup.voteGameCommand(menuEnv.getCvar);
+                else if (name == "votekick" || name == "votetempban") line = votePlayers.kickCommand(name == "votetempban");
+                else if (name == "iw2votebots") line = ui::voteext::botsCommand(menuEnv.getCvar);
+                else if (name == "iw2votebotskill") line = ui::voteext::botSkillCommand(menuEnv.getCvar);
+                else if (name == "iw2voteweapon") line = ui::voteext::weaponCommand(menuEnv.getCvar);
+                else if (name == "iw2votebotsminus5") ui::voteext::stepBots(-5, menuEnv.getCvar, menuEnv.setCvar);
+                else if (name == "iw2votebotsplus5") ui::voteext::stepBots(5, menuEnv.getCvar, menuEnv.setCvar);
+                if (!line.empty()) sendClientCommand(line);
+                return;
+            }
             if (name == "quit") execText("quit");
             else if (name == "startmultiplayer") pendingFrontEnd = true;   // SP ui/main.menu (multi_popmenu): see mpFrontEnd
             else if (name == "startsingleplayer") pendingFrontEnd = false; // MP ui_mp/single_player.menu
@@ -8428,7 +8515,20 @@ int main(int argc, char** argv) {
             if (feeder == 0x18) return profiles.count();
             if (feeder == net::LanBrowser::kFeederServers) { lanBrowser.setFilter(readBrowserFilter()); lanBrowser.poll(netNowMs()); return lanBrowser.rowCount(); }
             if (feeder == net::LanBrowser::kFeederServerStatus) { lanBrowser.poll(netNowMs()); return lanBrowser.statusCount(); }
-            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpFrontEnd) return mpSetup.mapCount();
+            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpMenus()) return mpSetup.mapCount();
+            if (feeder == ui::kFeederPlayerList && world && world->multiplayer()) // the kick menu's player list (MP 0x5374fe)
+                return votePlayers.count(netNowMs(), [&] {
+                    // The names by client number: a network client reads the client states of its newest snapshot (every
+                    // connected client, itself included; MP 0x415910), a server in this process its own client table.
+                    std::vector<std::string> names;
+                    if (netClient) {
+                        if (const net::ClientSnapshot* snap = netClient->latest())
+                            for (const auto& [num, cs] : snap->clients) names.push_back(netgame::clientStateName(cs));
+                    } else {
+                        for (const auto& cl : world->mpState().clients) names.push_back(cl.state == game::MpClientState::Free ? std::string() : cl.name);
+                    }
+                    return names;
+                });
             if (feeder == 0x10) { refreshSaves(); return int(saveRows.size()); }
             return 0;
         };
@@ -8443,7 +8543,8 @@ int main(int argc, char** argv) {
                 return lanBrowser.column(row, col);
             }
             if (feeder == net::LanBrowser::kFeederServerStatus) return lanBrowser.statusColumn(row, col);
-            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpFrontEnd) return mpSetup.mapText(row); // 0x537550: long name
+            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpMenus()) return mpSetup.mapText(row); // 0x537550: long name
+            if (feeder == ui::kFeederPlayerList) return votePlayers.text(row); // MP 0x5378db: the name in any column
             // exe 0x4c5f60: column 0 = entry +4 (the file name), column 1 = entry +0x14 (the date text)
             if (feeder == 0x10 && row >= 0 && size_t(row) < saveRows.size() && col <= 1) {
                 if (col == 0) return saveRows[size_t(row)].name;
@@ -8454,7 +8555,8 @@ int main(int argc, char** argv) {
         menuEnv.feederSelect = [&](int feeder, int row) {
             if (feeder == 0x18) uiCvars["ui_playerProfileSelected"] = profiles.name(row); // 0x4c6050
             if (feeder == net::LanBrowser::kFeederServers) lanBrowser.select(row);
-            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpFrontEnd) mpSetup.selectMap(row, menuEnv.setCvar); // 0x537b00
+            if (feeder == ui::MpServerSetup::kFeederAllMaps && mpMenus()) mpSetup.selectMap(row, menuEnv.setCvar); // 0x537b00
+            if (feeder == ui::kFeederPlayerList) votePlayers.select(row); // MP 0x537c3d
             // 0x4c6050 for feeder 0x10: dvar ui_savegame = file name; the name and the detail text go to the UI state (0x59b724 +0x31e / +0x41e).
             if (feeder == 0x10 && row >= 0 && size_t(row) < saveRows.size()) {
                 uiCvars["ui_savegame"] = saveRows[size_t(row)].name;
@@ -8476,10 +8578,14 @@ int main(int argc, char** argv) {
         menuEnv.restartAvailable = [&] { return bool(world); };
         // UI_NETGAMETYPE (245): the key handler (MP exe 0x533b70) cycles the gametype and refilters the maps; the text is the
         // gametype's display name.
-        menuEnv.ownerDrawKeyed = [&](int od) { return mpFrontEnd && (od == ui::kOwnerDrawNetSource || od == ui::kOwnerDrawJoinGametype); };
+        // The MP menus are in use: the multiplayer front end, or a multiplayer game started without it (its script menus).
+        // The gametype row of the vote menu `changegametype` is an ownerdraw item without a type, like the two of the server browser.
+        menuEnv.ownerDrawKeyed = [&](int od) {
+            return mpMenus() && (od == ui::kOwnerDrawNetSource || od == ui::kOwnerDrawJoinGametype || od == ui::MpServerSetup::kOwnerDrawNetGametype);
+        };
         menuEnv.ownerDrawFlagShown = [&](int flag) { return ui::mpOwnerDrawFlagShown(flag, std::atoi(menuEnv.getCvar("ui_netSource").c_str())); };
         menuEnv.ownerDrawKey = [&](int od, int step) {
-            if (!mpFrontEnd) return false;
+            if (!mpMenus()) return false;
             if (od == ui::kOwnerDrawNetSource) { // MP 0x533cb0: 0..2 wrapping; a refresh unless the new source is internet
                 const int v = ui::mpCycleNetSource(std::atoi(menuEnv.getCvar("ui_netSource").c_str()), step);
                 menuEnv.setCvar("ui_netSource", std::to_string(v));
@@ -8499,7 +8605,7 @@ int main(int argc, char** argv) {
             return true;
         };
         menuEnv.ownerDrawText = [&](int od) {
-            if (!mpFrontEnd) return std::string();
+            if (!mpMenus()) return std::string();
             if (od == ui::MpServerSetup::kOwnerDrawNetGametype) return mpSetup.gametypeLabel(menuEnv.getCvar);
             if (od == ui::kOwnerDrawNetSource) return ui::mpNetSourceLabel(std::atoi(menuEnv.getCvar("ui_netSource").c_str()));
             if (od == ui::kOwnerDrawJoinGametype) {
@@ -8601,6 +8707,33 @@ int main(int argc, char** argv) {
             trace(menuEnv.getCvar("cl_paused") == "1" ? "load ended (pregame, paused)" : "load ended (running)", world ? world->timeMs() : 0); // [server time]
         };
         endLoad();
+        // The vote menus' lists when `callvote` opens (docs/spec/mp-vote.md "Menus", an openiw2 deviation: the original fills the
+        // map lists only from the create-server screen): the server's gametype and map pick the gametype row and the selected
+        // map; openiw2's own vote menus start at the server's bot number and skill when this process runs the server.
+        int voteMapRow = 0;
+        auto prepareVoteMenus = [&] {
+            std::string gt, map;
+            if (netClient) {
+                const auto cs = netClient->configstrings.find(0);
+                if (cs != netClient->configstrings.end()) gt = net::infoValueForKey(cs->second, "g_gametype"), map = net::infoValueForKey(cs->second, "mapname");
+            } else if (world && world->multiplayer()) {
+                gt = world->mpState().gametype;
+                map = menuEnv.getCvar("mapname");
+            }
+            voteMapRow = mpSetup.prepareVoteLists(vfs, gt, map, menuEnv.getCvar, menuEnv.setCvar);
+            const bool server = world && world->multiplayer() && !netClient;
+            ui::voteext::initCvars(menuEnv.getCvar, menuEnv.setCvar, server ? world->mpBotCount() : -1, server ? world->mpBotSkillNow() : -1);
+        };
+        // A vote menu's list starts on the row its cvar names (the running map, the first player).
+        {
+            const auto baseOpen = menuEnv.open;
+            menuEnv.open = [&, baseOpen](const std::string& n) {
+                baseOpen(n);
+                const std::string l = lowerAscii(n);
+                if (l == "changemap" || l == "changegametype") frontStack.setFeederSelection(ui::MpServerSetup::kFeederAllMaps, voteMapRow);
+                else if (l == "kickplayer") frontStack.setFeederSelection(ui::kFeederPlayerList, 0);
+            };
+        }
         // Server commands popupopen <index> [1] / popupclose (0x4a7094): the menu file is "ui/scriptmenus/<name>.menu" (0x4c3ad0).
         // The "1" (openmenunomouse) variant would keep the cursor hidden; here the cursor is always shown. No shipped script calls
         // openmenunomouse (every .gsc of the game files was searched), so that path is unreachable and left as is.
@@ -8628,6 +8761,7 @@ int main(int argc, char** argv) {
             } else if (size_t(idx) < world->menuNames().size()) menuName = world->menuNames()[size_t(idx)];
             if (menuName.empty()) return;
             if (world->multiplayer() && ui::menuIsHidden(menuName)) return; // a hidden entry (src/ui/menuhide.h): the server's request is ignored
+            if (world->multiplayer() && lowerAscii(menuName) == "callvote") prepareVoteMenus(); // docs/spec/mp-vote.md "Menus"
             // The MP client loads them from "ui_mp/scriptmenus/" (0x5326d0).
             if (!scriptMenus.find(menuName)) scriptMenus.loadFile(std::string(world->multiplayer() ? "ui_mp" : "ui") + "/scriptmenus/" + menuName + ".menu");
             menuMx = 320.0f, menuMy = 240.0f;
@@ -8654,6 +8788,7 @@ int main(int argc, char** argv) {
                 if (c == "dumptrace") { execText(c); continue; } // openiw2, docs/logging.md: in any game
                 if (!world || !world->multiplayer()) continue;
                 if (c == "togglemenu") mpToggleMenu();
+                else if (c == "vote" || c == "callvote") sendClientCommand(line); // F1 / F2 by default (docs/spec/mp-vote.md "Client")
                 // chatmodepublic / chatmodeteam (0x4039d0 / 0x403a20): clear the field, set its kind, toggle the message catcher.
                 else if (c == "chatmodepublic" || c == "chatmodeteam") {
                     chatField.team = c == "chatmodeteam";
@@ -9428,6 +9563,58 @@ int main(int argc, char** argv) {
                             const ui::Placed pl = place.place(ui::kHSubLeft, ui::kVSubTop, num("cg_drawCrosshairNamesPosX", 300.0f),
                                                               num("cg_drawCrosshairNamesPosY", 180.0f) + 16.0f, ns, ns);
                             hudText(out, nm, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, col, 0, 1.0f, 3);
+                        }
+                    }
+                }
+                // The vote HUD (MP 0x4cb5b0, docs/spec/mp-vote.md "Client"): two rows while configstring 15 names a vote time, at x 8 with
+                // the baselines 200 and 210 in the 4:3 box (horizontal and vertical code 0), scale 10 / 48, shadowed, yellow.
+                if (world && world->multiplayer()) {
+                    std::string vcs[4];
+                    bool voted = false;
+                    int clientTime = int(cgNowMs()); // the client time (cg.time), on the level clock of a server in this process
+                    if (netClient) {
+                        for (int i = 0; i < 4; ++i)
+                            if (const auto it = netClient->configstrings.find(netgame::kVoteConfigstrings + i); it != netClient->configstrings.end()) vcs[i] = it->second;
+                        if (const net::ClientSnapshot* vs = netClient->latest(); vs && vs->ps.size() >= 164) {
+                            int32_t ef = 0;
+                            std::memcpy(&ef, vs->ps.data() + 160, 4); // the player state's eFlags: bit 0x100000 = has voted
+                            voted = (ef & game::kVotedFlag) != 0;
+                            clientTime = vs->serverTime;
+                        }
+                    } else {
+                        for (int i = 0; i < 4; ++i) vcs[i] = world->mpVoteConfig(i);
+                        voted = world->mpVoted(world->mpLocalClient());
+                    }
+                    if (const int voteTime = std::atoi(vcs[0].c_str()); voteTime != 0) {
+                        // The display text: map file names become the arenas' long names (MP 0x4d0b70), then keys and literals are
+                        // put together (0x14 / 0x15); the text starts as a key unless it starts with a marker.
+                        static std::string voteRaw, voteShown;
+                        if (vcs[1] != voteRaw || voteShown.empty()) {
+                            voteRaw = vcs[1];
+                            mpSetup.ensureLists(vfs);
+                            const std::string t = ui::voteDisplayMapNames(voteRaw, mpSetup.mapLongNames());
+                            voteShown = game::localizeTextMessage(!t.empty() && (t[0] == '\x14' || t[0] == '\x15') ? t : "\x14" + t,
+                                                                  [&](const std::string& k) { return loc.find(k); });
+                        }
+                        auto word = [&](const char* k) { const std::string* w = loc.find(k); return w ? *w : std::string(k); };
+                        // The key bound to the command (0x5406b0), shown as the binding rows and the "[{command}]" hints show a binding, or
+                        // the command text itself when no key is bound. TODO(spec): [0x5406b0 not read] that its text for two bound keys is
+                        // the binding label's.
+                        auto keyOf = [&](const char* cmd) {
+                            const auto keys = input.keysFor(cmd);
+                            return keys.empty() ? std::string(cmd) : ui::keyBindingLabel(keys, [&](const std::string& k) { return loc.find(k); });
+                        };
+                        const ui::VoteHud vh = ui::voteHudRows(voteTime, clientTime, voteShown, std::atoi(vcs[2].c_str()), std::atoi(vcs[3].c_str()), voted,
+                                                               word("CGAME_VOTE"), word("CGAME_YES"), word("CGAME_NO"), keyOf("vote yes"), keyOf("vote no"));
+                        const float vscale = ui::kVoteHudScale * place.sy;
+                        if (const assets::Font* f = font(vscale <= 0.25f ? "smallFont" : vscale < 0.4f ? "normalFont" : "bigFont")) {
+                            const uint8_t col[4] = {255, 255, 0, 255};
+                            const float ns = ui::normalizedTextScale(ui::kVoteHudScale, f->pixelHeight);
+                            int row = 0;
+                            for (const std::string* text : {&vh.row1, &vh.row2}) {
+                                const ui::Placed pl = place.place(ui::kHSubLeft, ui::kVSubTop, ui::kVoteHudX, row++ == 0 ? ui::kVoteHudY1 : ui::kVoteHudY2, ns, ns);
+                                hudText(out, *text, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, col, 0, 1.0f, 3);
+                            }
                         }
                     }
                 }
@@ -10940,7 +11127,7 @@ int main(int argc, char** argv) {
                             if (!mat.empty() && vfs.exists("materials/" + mat)) quad(ix, iy, it.rect.w, it.rect.h, std::array<uint8_t, 4>{255, 255, 255, 255}, mat);
                             continue;
                         }
-                        if (it.ownerDraw == ui::MpServerSetup::kOwnerDrawStartMapCinematic && mpFrontEnd) {
+                        if (it.ownerDraw == ui::MpServerSetup::kOwnerDrawStartMapCinematic && mpMenus()) { // create server; the vote menus draw it across the screen
                             const std::string mat = mpSetup.loadScreenOfCurrent(menuEnv.getCvar);
                             if (!mat.empty() && vfs.exists("materials/" + mat)) quad(ix, iy, it.rect.w, it.rect.h, std::array<uint8_t, 4>{255, 255, 255, 255}, mat);
                             continue;
@@ -10961,7 +11148,7 @@ int main(int argc, char** argv) {
                         // starts with '@' (0x4c6a20); e.g. victoryscreen's "quote" (dvar ui_victoryquote).
                         const bool dvarText = !saveText && it.text.empty() && !it.dvar.empty() && it.type != 4 && it.type != 9 && it.type != 16 && it.type != 11 &&
                                               it.type != 12 && it.type != 13 && it.type != 14 && it.type != 17;
-                        const std::string ownerText = it.type == 0 && it.ownerDraw && mpFrontEnd ? menuEnv.ownerDrawText(it.ownerDraw) : std::string();
+                        const std::string ownerText = it.type == 0 && it.ownerDraw && mpMenus() ? menuEnv.ownerDrawText(it.ownerDraw) : std::string();
                         if (!saveText && !dvarText && ownerText.empty() && it.text.empty() && it.type != 4 && it.type != 9 && it.type != 16 && it.type != 11 && it.type != 12 && it.type != 13 && it.type != 14 && it.type != 17) continue;
                         const std::string dv = dvarText ? menuEnv.getCvar(it.dvar) : std::string();
                         const std::string text = saveText ? (it.ownerDraw == 262 ? saveSelName : saveDetail)
@@ -13817,7 +14004,24 @@ int main(int argc, char** argv) {
                 // map_rotate runs once per exitLevel (per world generation and restart: a new World may reuse the old one's address,
                 // and a fast restart builds a new level inside the same one).
                 static std::pair<int, int> rotatedGeneration{0, 0};
-                if (world->multiplayer() && world->mpState().exitRequested && rotatedGeneration != std::make_pair(worldGeneration, world->mpRestarts()) && !pendingLevel) {
+                // The console text the game queued (a passed vote's command) and the bot number a vote set, one bot per server frame.
+                if (world->multiplayer() && !netClient) {
+                    for (const std::string& vl : world->mpTakeConsoleCommands()) {
+                        std::cout << "vote command: " << vl << "\n";
+                        log::Event("cmd") << "vote: " << vl;
+                        serverConsoleText(vl);
+                    }
+                    if (const int64_t frameMs = world->timeMs(); listenBotTarget >= 0 && frameMs != listenBotStepMs) { // [server time] one bot per server frame
+                        listenBotStepMs = frameMs;
+                        if (!world->mpStepBotCount(listenBotTarget)) {
+                            listenBotTarget = -1;
+                            std::cout << "bots: " << world->mpBotCount() << "\n";
+                        }
+                    }
+                }
+                const bool rotateNow = consoleRotate && world->multiplayer() && !netClient; // the console command map_rotate
+                consoleRotate = false;
+                if (world->multiplayer() && ((world->mpState().exitRequested && rotatedGeneration != std::make_pair(worldGeneration, world->mpRestarts())) || rotateNow) && !pendingLevel) {
                     rotatedGeneration = {worldGeneration, world->mpRestarts()};
                     const game::MapRotateResult rot = game::mapRotate(menuEnv.getCvar, menuEnv.setCvar);
                     for (const std::string& l : rot.console) std::cout << l;
@@ -14043,6 +14247,9 @@ int main(int argc, char** argv) {
                         world->vm().start(k.substr(5, cl - 5), k.substr(cl + 1), {}, script::Value(world->vm().level()));
                     } else if (k.rfind("exec:", 0) == 0) { // exec:console text, e.g. exec:map moscow
                         execText(k.substr(5));
+                    } else if (k.rfind("key:", 0) == 0) { // key:<name> presses and releases a key of the key table (key:F1 runs its binding)
+                        input.key(k.substr(4), true);
+                        input.key(k.substr(4), false);
                     } else if (k.rfind("open:", 0) == 0) {
                         frontStack.open(k.substr(5));
                     } else if (k.rfind("click:", 0) == 0) { // click:X/Y in virtual pixels (left press and release)

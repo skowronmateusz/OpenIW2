@@ -1,5 +1,6 @@
 #include "ui/menu.h"
 #include "ui/menuhide.h"
+#include "ui/mpvoteui.h"
 
 #include <algorithm>
 #include <cctype>
@@ -473,11 +474,18 @@ void MenuLibrary::parseSource(const std::string& source, const std::string& file
     Parser p(std::move(toks), file, errors_, fade_);
     p.parseFile();
     warnings_.insert(warnings_.end(), p.warnings.begin(), p.warnings.end());
+    bool voteMenus = false;
     for (auto& m : p.menus) {
         if (!applyHideRules(*m, file, &hideTrace_)) continue; // a hidden menu is never registered
+        // openiw2: the shipped vote menu gets the entries of openiw2's own vote menus (docs/spec/mp-vote.md "Menu entries").
+        if (file.rfind("ui_mp/", 0) == 0 && lower(m->name) == "callvote") {
+            voteext::addCallVoteEntries(*m);
+            voteMenus = true;
+        }
         std::erase_if(menus_, [&](const auto& old) { return lower(old->name) == lower(m->name); });
         menus_.push_back(std::move(m));
     }
+    if (voteMenus) parseSource(voteext::menuSource(), "openiw2/vote.menu");
     for (const auto& path : p.loadMenus) loadFile(path);
 }
 

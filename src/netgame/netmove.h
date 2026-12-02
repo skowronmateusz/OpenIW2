@@ -192,5 +192,6 @@ std::string clientStateName(const std::vector<uint8_t>& cs);
 
 // Menu names are configstrings from this index (docs/spec/net.md section 10).
 constexpr int kMenuConfigstrings = 1246;
+constexpr int kVoteConfigstrings = 15; // 15 vote time, 16 display text, 17 yes, 18 no (docs/spec/mp-vote.md)
 
 } // namespace iw2::netgame

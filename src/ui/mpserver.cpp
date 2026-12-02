@@ -143,6 +143,55 @@ int MpServerSetup::loadArenas(const fs::Vfs& vfs, const GetCvar& get, const SetC
     return row;
 }
 
+void MpServerSetup::ensureLists(const fs::Vfs& vfs) {
+    if (gametypes_.empty()) loadGametypes(vfs);
+    if (arenas_.empty())
+        for (const std::string& path : vfs.list("mp/")) {
+            if (path.size() < 6 || lower(path.substr(path.size() - 6)) != ".arena" || path.find('/', 3) != std::string::npos) continue;
+            parseArenas(readText(vfs, path));
+        }
+}
+
+int MpServerSetup::prepareVoteLists(const fs::Vfs& vfs, const std::string& gametype, const std::string& map, const GetCvar& get, const SetCvar& set) {
+    ensureLists(vfs);
+    for (size_t g = 0; g < gametypes_.size(); ++g)
+        if (lower(gametypes_[g].name) == lower(gametype)) {
+            set("ui_netGametype", std::to_string(g));
+            set("ui_netGametypeName", gametypes_[g].name);
+            break;
+        }
+    markActive(intCvar(get, "ui_netGametype"));
+    int row = 0;
+    for (size_t a = 0; a < arenas_.size(); ++a)
+        if (arenas_[a].active && lower(arenas_[a].map) == lower(map)) row = rowOfArena(int(a));
+    if (mapCount() > 0) selectMap(row, set);
+    return row;
+}
+
+std::string MpServerSetup::voteMapCommand(const GetCvar& get) const {
+    const int a = intCvar(get, "ui_currentNetMap");
+    if (a < 0 || a >= int(arenas_.size())) return {};
+    return "callvote map " + arenas_[size_t(a)].map;
+}
+
+std::string MpServerSetup::voteTypeMapCommand(const GetCvar& get) const {
+    const int g = intCvar(get, "ui_netGametype"), a = intCvar(get, "ui_currentNetMap");
+    if (g < 0 || g >= int(gametypes_.size()) || a < 0 || a >= int(arenas_.size())) return {}; // the original reads past its lists here
+    return "callvote typemap " + gametypes_[size_t(g)].name + " " + arenas_[size_t(a)].map;
+}
+
+std::string MpServerSetup::voteGameCommand(const GetCvar& get) const {
+    const int g = intCvar(get, "ui_netGametype");
+    if (g < 0 || g >= int(gametypes_.size())) return {};
+    return "callvote g_gametype " + gametypes_[size_t(g)].name;
+}
+
+std::vector<std::pair<std::string, std::string>> MpServerSetup::mapLongNames() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Arena& a : arenas_) out.emplace_back(a.map, a.longName);
+    return out;
+}
+
 bool loadWaitsForClick(const std::string& map, bool autoContinue, bool quickReload) {
     if (map.rfind("mp/", 0) == 0) return false;
     return !autoContinue && !quickReload;
@@ -274,6 +323,9 @@ std::string mpRegisteredDefault(const std::string& name) {
         {"sv_mapRotation", ""},      // 0x459e94: string, flags 0x1000
         {"sv_mapRotationCurrent", ""}, // 0x459eba: string, flags 0x1000
         {"g_gametype", "dm"},        // 0x457af5: string
+        // the game module's vote dvar (registered at 0x8108981 in the 1.3 Linux dedicated server; the MP executable
+        // carries the same module): bool, default 1, so the "allow voting" row starts at Yes (docs/spec/mp-vote.md)
+        {"g_allowVote", "1"},
     };
     for (const auto& [k, v] : defaults)
         if (strcasecmp(name.c_str(), k) == 0) return v;

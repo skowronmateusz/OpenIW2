@@ -107,7 +107,7 @@ add_library(iw2_game
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/actorslide.cpp
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/friendlychain.cpp src/game/friendlychainworld.cpp src/game/grenadehint.cpp
   src/game/actorpath.cpp src/game/actorfollow.cpp src/game/badplace.cpp src/game/spawnchecks.cpp src/game/softlock.cpp src/game/firemonitor.cpp src/game/inventorydiff.cpp src/game/grenades.cpp src/game/actorgrenade.cpp src/game/actorevents.cpp
-  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
+  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpvote.cpp src/game/mpvoteworld.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
   src/game/mpremote.cpp src/game/prone.cpp src/game/proneworld.cpp src/game/savestate.cpp src/game/actorfacing.cpp src/game/actorpredict.cpp src/game/rebake.cpp)
 target_include_directories(iw2_game PUBLIC src)
 target_link_libraries(iw2_game PUBLIC iw2_fs iw2_script iw2_assets iw2_ui ZLIB::ZLIB)
@@ -116,7 +116,7 @@ add_library(iw2_ui
   src/ui/menu.cpp
   src/ui/menuhide.cpp
   src/ui/menurun.cpp
-  src/ui/mpserver.cpp
+  src/ui/mpserver.cpp src/ui/mpvoteui.cpp
   src/ui/frontend.cpp
   src/ui/iw2options.cpp
   src/ui/profile.cpp
@@ -1065,6 +1065,27 @@ add_executable(test_net_udp tests/test_net_udp.cpp)
 target_link_libraries(test_net_udp PRIVATE iw2_net)
 add_test(NAME net_udp COMMAND test_net_udp)
 
+# Voting rules (tests/test_mpvote.cpp, docs/spec/mp-vote.md); no game files needed.
+add_executable(test_mpvote tests/test_mpvote.cpp)
+target_link_libraries(test_mpvote PRIVATE iw2_game)
+add_test(NAME mpvote COMMAND test_mpvote)
+
+# Voting in a multiplayer world with network clients (tests/test_mpvote_world.cpp, docs/spec/mp-vote.md).
+add_executable(test_mpvote_world tests/test_mpvote_world.cpp)
+target_link_libraries(test_mpvote_world PRIVATE iw2_netgame)
+add_test(NAME mpvote_world COMMAND test_mpvote_world)
+if(IW2_TEST_MAIN)
+  set_tests_properties(mpvote_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
+
+# The vote menus, their feeders and scripts, the vote HUD rows (tests/test_mpvotemenus.cpp, docs/spec/mp-vote.md).
+add_executable(test_mpvotemenus tests/test_mpvotemenus.cpp)
+target_link_libraries(test_mpvotemenus PRIVATE iw2_ui iw2_game)
+add_test(NAME mpvotemenus COMMAND test_mpvotemenus)
+if(IW2_TEST_MAIN)
+  set_tests_properties(mpvotemenus PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}" PASS_REGULAR_EXPRESSION "mpvotemenus: ok\n")
+endif()
+
 add_executable(test_mpchat tests/test_mpchat.cpp)
 target_link_libraries(test_mpchat PRIVATE iw2_netgame)
 add_test(NAME mpchat COMMAND test_mpchat)
@@ -1144,6 +1165,9 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # the player's shadow body on, three restarts each. Two windows.
   add_test(NAME iw2viewfastrestart_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_fastrestart.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
   set_tests_properties(iw2viewfastrestart_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view fast restart: ok" TIMEOUT 600)
+  # Voting on a server that runs inside the game (docs/spec/mp-vote.md): the host's votes and the commands they run. One window.
+  add_test(NAME iw2viewvote_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_vote.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
+  set_tests_properties(iw2viewvote_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view vote: ok" TIMEOUT 600)
   # The server's session log (docs/logging.md); the log folder is a temp folder, never the real one.
   add_test(NAME iw2server_log COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2server_log.sh $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netclient> $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
@@ -1428,6 +1452,13 @@ endif()
 
 # A map change from the dedicated console with players connected (tests/test_mpmapchange.cpp, docs/spec/net.md section
 # 10 "Map change"): two network clients and 50 bots on mp_toujane, `map mp_carentan`; both stay and spawn on carentan.
+# Voting end to end (tests/test_mpvote_e2e.cpp, docs/spec/mp-vote.md): a dedicated server, three network clients.
+add_executable(test_mpvote_e2e tests/test_mpvote_e2e.cpp)
+target_link_libraries(test_mpvote_e2e PRIVATE iw2_dedicated iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpvote_e2e COMMAND test_mpvote_e2e)
+  set_tests_properties(mpvote_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 400)
+endif()
 add_executable(test_mpmapchange tests/test_mpmapchange.cpp)
 target_link_libraries(test_mpmapchange PRIVATE iw2_dedicated iw2_netgame)
 if(IW2_TEST_MAIN)

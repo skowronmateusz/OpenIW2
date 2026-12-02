@@ -1,6 +1,6 @@
 // Menu entries the engine does not offer (docs/spec/mp-ui.md "Hidden entries").
 //
-// The shipped multiplayer menus lead to features this build has no server side for (voting, CD key, PunkBuster, auto update,
+// The shipped multiplayer menus lead to features this build has no server side for (CD key, PunkBuster, auto update,
 // voice chat, muting, mods); the single-player option pages carry rows that have no effect in openiw2. The game files are not
 // altered: the tables in menuhide.cpp are applied to every `ui_mp/` (multiplayer) and `ui/` (single-player pages) menu file
 // when it is parsed, so a hidden item or menu is not in the loaded library at all. It is therefore not drawn, not focusable,

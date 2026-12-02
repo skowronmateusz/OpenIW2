@@ -26,6 +26,7 @@
 #include "net/svconsole.h"
 #include "netgame/serverargs.h"
 #include "netgame/worldgame.h"
+#include "util/log.h"
 
 namespace iw2::netgame {
 namespace {
@@ -214,6 +215,28 @@ public:
         return true;
     }
     int botCount() override { return world_ ? world_->mpBotCount() : 0; }
+    // iw2_bots / iw2_botskill / iw2_weapons (docs/spec/mp-vote.md "More vote types"): the change applies to the running
+    // map at once and to the maps that follow.
+    void setBotCount(int n) override {
+        bots = std::clamp(n, 0, game::kMaxBots);
+        if (!world_) return;
+        while (world_->mpBotCount() > bots)
+            if (!world_->mpStepBotCount(bots)) break;
+        if (world_->mpBotCount() < bots) world_->mpNav(); // the graph, before the first bot needs it
+        while (world_->mpBotCount() < bots)
+            if (!addTestClient()) break;
+    }
+    void setBotSkill(int skill) override {
+        botSkill = std::clamp(skill, 0, 3);
+        if (world_) world_->mpApplyBotSkill(botSkill);
+    }
+    std::string setWeaponList(const std::string& list) override {
+        if (!world_) return "Server is not running.";
+        const std::string err = world_->mpApplyWeaponList(list);
+        if (!err.empty()) return err;
+        for (const char* k : {"iw2_weaponclasses", "scr_allow_fraggrenades", "scr_allow_smokegrenades"}) console->cvars[k] = world_->cvars[k];
+        return {};
+    }
     int botCap() override { return game::kMaxBots; }
     bool debugDamage(int victim, int attacker, int amount) override {
         if (!world_ || victim < 0 || size_t(victim) >= world_->mpState().clients.size() || !world_->mpState().clients[size_t(victim)].ent) return false;
@@ -370,6 +393,10 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
                                {"sv_floodProtect", "1"}, {"sv_maxPing", "0"}, {"sv_maxRate", "0"}, {"sv_minPing", "0"},
                                {"sv_punkbuster", "0"}, {"sv_pure", "0"}, {"sv_voice", "0"}})
         console.cvars[k] = v;
+    // The game module's vote dvars with their registered defaults (docs/spec/mp-vote.md "Dvars").
+    console.cvars["g_allowVote"] = "1";
+    console.cvars["g_oldVoting"] = "1";
+    console.cvars["g_voteAbstainWeight"] = "0.5";
     // openiw2: the snapshot rate offered to the clients (docs/spec/net.md section 10 "Snapshot rate").
     console.cvars["sv_snaps"] = "60";
     // The 1.3 dedicated server runs its start-up configuration first (VAs in the 1.3 Linux dedicated server: 0x80a32d4
@@ -482,6 +509,13 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
             for (const auto& line : s.frontEnd()) console.executeTyped("window", line);
         host.showScriptErrors();
         // A gametype that ended its round with exitLevel goes on with the rotation.
+        // Console text the game queued: the command of a passed vote (docs/spec/mp-vote.md). It runs here, outside the
+        // world's frame, like a typed line; a command that loads a map ends the world the rest was queued by.
+        if (host.world())
+            for (const std::string& line : host.world()->mpTakeConsoleCommands()) {
+                iw2::log::event("cmd", "vote: " + line);
+                console.execute(line);
+            }
         if (host.world() && host.world()->mpState().exitRequested && !host.world()->mpFastRestartQueued()) console.mapRotate();
         std::fflush(stdout);
     }

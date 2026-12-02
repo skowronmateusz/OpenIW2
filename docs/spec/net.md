@@ -617,7 +617,8 @@ letter (e.g. the configstring update below), so the letter is the whole command 
 ### Client commands
 
 Reliable client commands (op 2) are console-style texts. The script menus send `mr <serverId> <menu index>
-<response>` (docs/spec/ui.md); chat is `say <text>` / `say_team <text>`. `TODO(spec)`: the exact chat command names
+<response>` (docs/spec/ui.md); chat is `say <text>` / `say_team <text>`; voting is `callvote <type> [<argument>
+[<argument>]]` and `vote <yes|no>` (docs/spec/mp-vote.md). `TODO(spec)`: the exact chat command names
 on the wire.
 
 ### Client time
@@ -1427,7 +1428,9 @@ weapon first, then the turret weapons of the map, then the items in precache ord
 byte) is the 1-based position in that list. Status icons (precacheStatusIcon) were observed at 23 and 24, the map's
 models in the order of the map's entity list (misc_model included) after model 1 `xmodel/defaultweapon`, then the
 script's precacheModel calls with each precached item's world and projectile models at the time of the item's
-precache.
+precache. 15..18 are the vote's time, display text, yes count and no count (written at 0x81008c9..0x8100927 by the
+`callvote` client command, docs/spec/mp-vote.md "Configstrings and the player-state bit"); openiw2 sends them as they
+change and puts the non-empty ones into a new client's gamestate.
 
 Further fixed and table configstrings (openiw2 produces all of them):
 - 2..4, 11, 13 from the map's worldspawn (SP_worldspawn 0x811b56a): 2 the constant `cod`, 3 `n\<ambienttrack>`,
@@ -1520,7 +1523,9 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   cleared at 0x807b3ba belong to the collision world's area nodes, not to an entity state. A client that is not
   playing (spectator, dead) has no entity; openiw2 does the same and no longer sends its own 0x20 bit for players.
   The player state carries the same eFlags (+160; 2 for a spectator) and pm_flags 0x800000 while playing, 0x1000000
-  as a spectator (observed; `TODO(spec)`: 0x80000, which appears some time after going prone).
+  as a spectator (observed; `TODO(spec)`: 0x80000, which appears some time after going prone). Its eFlags bit 0x100000
+  says that the client has voted in the running vote (docs/spec/mp-vote.md); a followed view (killcam) keeps the
+  spectator's own bit.
 - The remote view finds the map entity of a wire number by the same rule, so both sides spawn the map in the same
   order.
 - The network client draws only what the snapshots carry: the world model, the static models compiled into the map

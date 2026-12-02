@@ -56,7 +56,8 @@ openiw2 (one program for both, src/game/profilekeys.{h,cpp}, used by iw2view). D
 single player and multiplayer, so a key changed in either menu set applies in both modes.
 - Defaults: the binds of `default.cfg`, then the multiplayer-only binds of `default_mp.cfg`, those `default.cfg` does
   not have (with the shipped files: t `chatmodepublic`, y `chatmodeteam`, v `mp_QuickMessage`, z `+talk`,
-  x `openscriptmenu ingame changeweapon`, F1 `vote yes`, F2 `vote no`, F4 `+scores`; `default_mp.cfg:53-63`). Each is
+  x `openscriptmenu ingame changeweapon`, F1 `vote yes`, F2 `vote no`, F4 `+scores`; `default_mp.cfg:53-63`; `vote` is a
+  client command sent to the server, docs/spec/mp-vote.md). Each is
   added only when its key is free and its command has no key, or, for a command `default.cfg` binds as well (F4
   `+scores` besides TAB), while the command has a free second slot. The localized default files are not used (they differ only in the console key).
 - The profile's `players/<profile>/config.cfg` holds the table (`unbindall` + `bind` lines after the `seta` lines) and is

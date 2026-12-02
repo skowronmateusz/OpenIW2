@@ -60,6 +60,20 @@ public:
     // ui_netGametype, and the returned console text "wait ; wait ; map <map>" (empty when there is no map).
     std::string startServer(const GetCvar& get, const SetCvar& set) const;
 
+    // Vote menus (docs/spec/mp-vote.md "Menus"). prepareVoteLists is the openiw2 deviation run when a vote menu opens: the
+    // gametype and arena lists are loaded when they are not, the server's gametype picks ui_netGametype, its arenas are
+    // marked and the running map is selected when it is listed (else row 0); returns the selected row of FEEDER_ALLMAPS.
+    int prepareVoteLists(const fs::Vfs& vfs, const std::string& gametype, const std::string& map, const GetCvar& get, const SetCvar& set);
+    // The gametype and arena lists, loaded when they are not yet (the original loads both when its UI starts).
+    void ensureLists(const fs::Vfs& vfs);
+    // uiScripts voteMap (MP 0x5353bb), voteTypeMap (0x535364), voteGame (0x535415): the callvote line; empty when voteMap's
+    // arena index is out of range or a name is missing.
+    std::string voteMapCommand(const GetCvar& get) const;
+    std::string voteTypeMapCommand(const GetCvar& get) const;
+    std::string voteGameCommand(const GetCvar& get) const;
+    // (map file name, long name) of every arena in list order, for the vote display text (ui::voteDisplayMapNames).
+    std::vector<std::pair<std::string, std::string>> mapLongNames() const;
+
     const std::vector<Gametype>& gametypes() const { return gametypes_; }
     const std::vector<Arena>& arenas() const { return arenas_; }
 

@@ -197,7 +197,7 @@ void world(const char* main) {
     CHECK(st.menus().empty());
     // Exactly three presses per frame: of four stacked menus whose onESC closes only themselves, the bottom one is left, and the
     // next frame closes it.
-    // (callvote and muteplayer are left out by the port's hide table, src/ui/menuhide.cpp.)
+    // (muteplayer is left out by the port's hide table, src/ui/menuhide.cpp.)
     for (const char* f : {"team_americangerman", "weapon_british", "weapon_german"}) CHECK(lib.loadFile(std::string("ui_mp/scriptmenus/") + f + ".menu"));
     for (const char* n : {"ingame", "team_americangerman", "weapon_british", "weapon_german"}) CHECK(st.open(n));
     CHECK(st.menus().size() == 4);
