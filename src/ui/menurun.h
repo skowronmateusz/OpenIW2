@@ -43,6 +43,8 @@ struct MenuEnv {
     std::function<std::vector<std::string>(const std::string& enumDvar)> enumValues;
     std::function<int()> language; // language id of the ui_language list (0 english, 1 french, 2 german, ... 7 polish); unset = 0
     std::function<float(const Item&)> textWidth;
+    // Height in virtual pixels of the item's text line (the label rect of a type-0 item, MenuStack::overActiveItem); unset = full rect.
+    std::function<float(const Item&)> textHeight;
     // LISTBOX feeders (exe 0x4c5f60 text, 0x4c6050 selection, count globals such as 0x11071b0): row count of a feeder, the text
     // of a (row, column) cell, and the notification that a row was selected. Unset = empty list.
     std::function<int(int feeder)> feederCount;
@@ -65,7 +67,8 @@ void runScript(const Script& script, const std::string& menuName, MenuEnv& env);
 // UI start-up cvars: ui_mousePitch = (m_pitch < 0), exe 0x4c30db.
 void initUiCvars(MenuEnv& env);
 // Default of a dvar the exe registers at start (empty when unknown). mis_none, mis_01..mis_10: int, default 0, range 0..20, flags
-// 0x1001 (archive), registered at 0x4d02b4..0x4d0540. TODO(spec): the other registered UI dvars (cg_drawCrosshair, ...).
+// 0x1001 (archive), registered at 0x4d02b4..0x4d0540. The table in menurun.cpp holds the client, sound and renderer dvars the menus read that carry a registered
+// default (checked with the registration calls); TODO(spec): the menu-read dvars whose default is a string registered elsewhere (sv_*, rate, cdkey*, com_*) are not mapped.
 std::string registeredDefault(const std::string& name);
 
 // The text of a key binding row / "[{command}]" placeholder: the localized key names (`keys` are key.str references such as

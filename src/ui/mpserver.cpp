@@ -133,7 +133,7 @@ int MpServerSetup::loadArenas(const fs::Vfs& vfs, const GetCvar& get, const SetC
     // the running map selected when the client is connected; the front end has no running server here.
     // openiw2 keeps the map chosen on an earlier visit (the list keeps its highlighted row when the screen is reopened, so the preview and
     // the started map must follow that row, not row 0) when it is still listed for the gametype.
-    // TODO(spec): the exe selects row 0 on every open; the list highlight it leaves behind is not analysed.
+    // The exe selects row 0 on every open (the list highlight it leaves behind is not analysed; openiw2 choice above).
     int row = 0;
     if (!previous.empty()) {
         const int a = std::atoi(previous.c_str());

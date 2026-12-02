@@ -191,8 +191,17 @@ line, menu start, map rotation, restart).
 - Value column of edit, numeric, yes/no and multi items: the value starts 8 units after the end of the label's text
   rect (SP 0x4cd29d: text rect x + width + 8; 0 when the item has no text). The text rect (SP 0x4cc170) starts at
   `textalignx` for left alignment, `textalignx` − width for right (2) and `textalignx` − width / 2 for centre (1, 3),
-  so right-aligned labels such as `serverinfo_dm.menu:71`–`104` put their values in one column. TODO(spec): 0x4cc170
-  adds the value's width to the centred width for some edit items (0x4c3720).
+  so right-aligned labels such as `serverinfo_dm.menu:71`–`104` put their values in one column. An edit-family item
+  (types 4, 9, 16, 17, 18) with centre alignment (1) and a dvar adds the width of the dvar's current value (0x4c3720 on the
+  string 0x4314b0 returns) to the width used for centring, so label and value are centred together; the label's own width
+  still decides where the value starts. (The same routine adds a caller-supplied string for alignment 3; no caller passes one.)
+  TODO(spec): for an ownerdraw item (type 8) with alignment 1 or 2 it adds a width from 0x4c3f40, not yet identified.
+
+- Mouse hit of a type-0 item with text (SP 0x4d0170): the item counts only inside its text rect, the rect 0x4cc170 stores
+  (x and width of the label as above, y = item y + `textalign` y, lowered by the label height when the width is not 0);
+  any other item counts by its full rect. The label height comes from `MenuEnv::textHeight`; without it the full rect is used.
+- Text editing (MP 0x53d510, 0x53ed83 set, 0x53ea7a / 0x53eab4 clear the UI flag 0x19a1c94, read by 0x5345b0): while a field
+  edits, the menu layer takes every key, not only a fullScreen menu's.
 
 ## Server dvars
 
@@ -212,7 +221,9 @@ the gametype scripts create them at game start, so they are empty before the fir
 `scr_killcam` only for the server info keys `ff` / `kc` (VAs in the 1.3 Linux dedicated server 0x80956ef / 0x8095731),
 and the patch 1.3 MP executable has a single reference to `scr_killcam` (0x45b1b5 in 0x45ae80). 0x45ae80 (called at 0x45b7e5) builds the same server info in the
 MP executable: it reads `fs_game`, `g_password`, `scr_friendlyfire`, `scr_killcam` and `sv_referencedIwdNames` and formats them with "%i"; it is the listen server's copy of that builder. openiw2's YESNO rows of `createserver.menu`
-(lines 751-1121) show an empty dvar as "no"; TODO(spec): the original's YESNO read of a dvar that does not exist. The gametype scripts set the empty ones to their
+(lines 751-1121) show an empty dvar as "no", as the original does: the YESNO value is the number parsed from the dvar's string
+(SP 0x4cd3ad..0x4cd3cc: the dvar name at item +0x2c0 goes through 0x4314b0, which returns an empty string for a dvar that
+does not exist, then atof), and 0 shows the "no" text. The gametype scripts set the empty ones to their
 defaults when the game starts: `scr_killcam` 1 (`_killcam.gsc:8-15`), `scr_drawfriend` 1 (`_friendicons.gsc:4-5`),
 `scr_spectatefree` / `scr_spectateenemy` 1 (`_spectating.gsc:3-8`), `scr_teambalance` 0 (`_teams.gsc:26-27`),
 `scr_forcerespawn` 0 (`dm.gsc:138-139`). So before the first game the screen shows "no" for the kill camera while the

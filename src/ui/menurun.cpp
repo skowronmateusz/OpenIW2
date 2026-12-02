@@ -58,6 +58,7 @@ std::string registeredDefault(const std::string& n) {
     static const std::pair<const char*, const char*> defaults[] = {
         {"ai_corpseCount", "20"},   // deliberate deviation, the exe registers 5 (0x4d8889); src/game/corpses.h
         {"cg_drawCrosshair", "1"},  // 0x40e400
+        {"g_gameskill", "1"},       // 0x446b3e (int 0..3, flags 0x1064)
         {"cg_subtitles", "1"},      // 0x40e418
         {"cg_subtitleMinTime", "3"},          // 0x4a1ea6 (float 0..FLT_MAX)
         {"cg_subtitleWidthStandard", "80"},   // 0x4a1e.. (int 20..256)

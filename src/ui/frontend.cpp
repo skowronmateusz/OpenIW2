@@ -330,12 +330,22 @@ const Item* MenuStack::hover(float x, float y, const Menu** owner) const {
     return nullptr;
 }
 
-// 0x4d0170: the menu is visible, the pointer is in its rect and over a visible, non-decoration item. TODO(spec): an item whose dwords +0x270 and +0x294 are both 0 only hits inside the rect 0x4cbae0 computes (a text rect); what those two fields are is not identified, so every item counts by its full rect here.
+// 0x4d0170: the menu is visible, the pointer is in its rect and over a visible, non-decoration item. An item whose type is 0 (ANY)
+// and that has text counts only inside its text rect (0x4cbae0 returns the rect 0x4cc170 stored at item +0x210: x, y, width and
+// height of the label, y lowered by the height when the width is not 0); every other item counts by its full rect. The text rect
+// needs the label height (MenuEnv::textHeight); without it the full rect is used.
 bool MenuStack::overActiveItem(const Menu& m, float x, float y) const {
     if (!inRect(m.rect, x, y)) return false;
     for (const auto& it : m.items) {
         if (it->decoration || !flagVisible(*it)) continue;
         const float ix = m.rect.x + it->rect.x, iy = m.rect.y + it->rect.y;
+        if (it->type == 0 && !it->text.empty() && env_.textWidth && env_.textHeight) {
+            const float w = env_.textWidth(*it), h = env_.textHeight(*it);
+            const float tx = it->textAlign == 2 ? ix + it->textAlignX - w : it->textAlign == 1 || it->textAlign == 3 ? ix + it->textAlignX - w * 0.5f : ix + it->textAlignX;
+            const float ty = iy + it->textAlignY - (w != 0.0f ? h : 0.0f);
+            if (x >= tx && x <= tx + w && y >= ty && y <= ty + h) return true;
+            continue;
+        }
         if (x >= ix && x <= ix + it->rect.w && y >= iy && y <= iy + it->rect.h) return true;
     }
     return false;
@@ -441,12 +451,24 @@ float MenuStack::valueTextX(const Menu& m, const Item& it) const {
     // The value starts 8 after the end of the label's text rect (SP 0x4cd29d: textRect.x + textRect.w + 8, 0 without a label).
     // The text rect (0x4cc170) starts at textalignx for left alignment, textalignx - w for right (2) and textalignx - w / 2
     // for center (1, 3), so a right-aligned label puts every value at the same column (serverinfo_dm.menu:71-104).
-    // TODO(spec): 0x4cc170 adds the dvar value's width to w for some centred edit items (0x4c3720); not modelled.
+    // 0x4cc170: for a centred (1) edit-family item (types 4, 9, 16, 17, 18) with a dvar, the width used for centring also counts the
+    // width of the dvar's current value (0x4c3720), so label and value are centred together; the label's own width stays the
+    // value's offset. (The exe adds a caller-supplied string for alignment 3; no caller passes one.) TODO(spec): the other
+    // addition there, for an ownerdraw (type 8) item with alignment 1 or 2, is a width from 0x4c3f40 not yet identified.
     const float x = m.rect.x + it.rect.x + it.textAlignX;
     float vx = x;
     if (!it.text.empty()) {
         const float w = env_.textWidth ? env_.textWidth(it) : 0.0f;
-        const float start = it.textAlign == 2 ? x - w : it.textAlign == 1 || it.textAlign == 3 ? x - w * 0.5f : x;
+        float cw = w;
+        if (it.textAlign == 1 && !it.dvar.empty() && env_.textWidth && env_.getCvar &&
+            (it.type == 4 || it.type == 9 || it.type == 16 || it.type == 17 || it.type == 18)) {
+            Item val;
+            val.textScale = it.textScale;
+            val.textFont = it.textFont;
+            val.text = env_.getCvar(it.dvar);
+            cw += env_.textWidth(val);
+        }
+        const float start = it.textAlign == 2 ? x - w : it.textAlign == 1 || it.textAlign == 3 ? x - cw * 0.5f : x;
         vx = start + w + 8.0f;
     }
     // A decimal field that shows the value of a slider (same dvar, same row; options_look "Mouse sensitivity") lies right of the

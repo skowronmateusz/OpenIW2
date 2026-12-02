@@ -66,7 +66,7 @@ struct Item : Window {
     std::vector<std::pair<std::string, float>> floatList;
     // MULTI: `dvarStrList { "label", "value", ... }` (the dvar holds the value string; exe 0x4ca370 compares with 0x43f6d0, no match = index 0).
     std::vector<std::pair<std::string, std::string>> strList;
-    std::string enumList; // `dvarEnumList "dvar"` (values come from the engine; TODO(spec))
+    std::string enumList; // `dvarEnumList "dvar"` (the dvar's domain strings come from the engine: r_mode and r_displayRefresh are filled by the renderer; MenuEnv::enumValues supplies them. TODO(spec): the strings the renderer builds)
     Script action, mouseEnter, mouseExit, onFocus, leaveFocus, accept;
     // LISTBOX (type 6, exe listbox def at item+0x2ec): `elementwidth/elementheight/elementtype/feeder/columns/doubleclick`.
     float elementWidth = 0, elementHeight = 0;

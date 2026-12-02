@@ -57,8 +57,10 @@ public:
     // anything else): runs the top menu's script for the character key `ch`; true if one ran.
     bool execKey(char ch);
     // Whether the top menu takes the keys the game would otherwise get (0x5345b0): fullscreen menus take every key, the
-    // others only their execKey keys. TODO(spec): the UI flag 0x19a1c94 that makes the exe take every key.
-    bool takesAllKeys() const { return top() && top()->fullScreen; }
+    // others only their execKey keys. The UI flag 0x19a1c94 that makes the exe take every key is the text-edit state: MP 0x53d510
+    // and 0x53ed83 set it with the edit item (0x19a1c9c) when a field starts editing, 0x53ea7a / 0x53eab4 clear it when the edit
+    // handler declines a key or a mouse button arrives. It is `editing_` here.
+    bool takesAllKeys() const { return (editing_ && editItem_) || (top() && top()->fullScreen); }
     // Whether an open menu is fullScreen (MP 0x5422f0: the open list from the top, visible menus with a nonzero +0x214).
     bool fullScreenOpen() const;
     // MP intermission, once per frame before the 2D pass (cgame 0x4cb810, docs/spec/mp-ui.md "Escape at intermission"): unless an
@@ -129,6 +131,8 @@ public:
     // The item the pointer would focus (0x4d0060 / 0x4cf6e0 / 0x4c9100): the focused popup alone, otherwise the open menus from the
     // top down (TODO(spec): item vs menu alignment). `owner` receives the menu that holds the item.
     const Item* hover(float x, float y, const Menu** owner = nullptr) const;
+    // 0x4d0170: the pointer is in the menu and over one of its visible, non-decoration items (see frontend.cpp for the type-0 text rule).
+    bool overActiveItem(const Menu& m, float x, float y) const;
     // Widget geometry (exe 0x4c9520/0x4cafb0): x of the slider track start in virtual pixels.
     float sliderTrackX(const Menu& m, const Item& it) const;
     static constexpr float kSliderTrackWidth = 96.0f; // the track texture (slider2) is 96 wide
@@ -150,7 +154,6 @@ private:
     bool routeOutOfBounds(float x, float y, bool back);
     const Item* itemAt(const Menu& m, float x, float y) const;
     const Menu* ownerOf(const Item& it) const;
-    bool overActiveItem(const Menu& m, float x, float y) const; // 0x4d0170
     bool flagVisible(const Item& it) const;
     Menu* scriptMenu() const { return ctx_ ? ctx_ : focusMenu_; }
     void runItem(const Menu& m, const Script& s);
