@@ -280,13 +280,14 @@ void soak(const char* mainDir, int seconds) {
         return false;
     };
     // The playing bot nearest to `h` with rounds in its clip (a bot that has fired all its ammunition fires no more) goes
-    // to a spot 200 units from it with a clear line (the movement restarts there), facing it. A bot needs seconds to notice a
-    // player who stands still, so a bot brought stays (it is not taken away again while it is within 350 units) and, when it
-    // has left or died, the next one is another bot than the last three: the nearest one is often busy with a fight of its
+    // to a spot 200 units from it with a clear line (the movement restarts there), facing it. A bot needs about half a second
+    // to notice a player who stands still but turns to its next waypoint at once (a bot leaves with a notice of 0.7 of 1), so
+    // client 63 draws its attention with a shot past its head (see the loop); a bot brought is not taken away again while it is
+    // within 350 units and, when it has left or died, the next one is another bot than the last three: the nearest one is often busy with a fight of its
     // own, which it keeps (a bot keeps its enemy unless another is much closer).
-    int botsBrought = 0, broughtBot = -1;
+    int botsBrought = 0, broughtBot = -1, nudgeBot = -1;
     std::vector<int> recentlyBrought;
-    auto bringBot = [&w, &recentlyBrought, &broughtBot](game::Entity& h) {
+    auto bringBot = [&w, &recentlyBrought, &broughtBot, &nudgeBot](game::Entity& h) {
         const auto t = h.obj->get("origin").asVector();
         game::Entity* best = nullptr;
         float bestD = 1e9f;
@@ -311,7 +312,7 @@ void soak(const char* mainDir, int seconds) {
             if (tr.fraction < 1 || tr.startSolid) continue;
             recentlyBrought.push_back(bestC);
             if (recentlyBrought.size() > 3) recentlyBrought.erase(recentlyBrought.begin());
-            broughtBot = bestC;
+            broughtBot = nudgeBot = bestC;
             best->obj->set("origin", script::Value(c));
             best->obj->set("angles", script::Value(script::Vec3{0.0f, std::atan2(t[1] - c[1], t[0] - c[0]) * 180.0f / 3.14159265f, 0.0f}));
             return true;
@@ -328,6 +329,23 @@ void soak(const char* mainDir, int seconds) {
     for (int sec = 0; sec < seconds; ++sec) {
         for (int k = 0; k < 50; ++k) {
             step(20);
+            if (k == 5 && broughtBot >= 0 && nudgeBot == broughtBot) {
+                // Client 63 fires a shot past the bot's head (a miss: no hit, no damage): the crack points the bot at the
+                // shooter, which it then sees and notices at once (docs/spec/mp-bots.md "Hearing"). A bot that has to find a
+                // player standing still by its own look turns away to its next waypoint before it has noticed one, so
+                // whether a brought bot finds client 63 would be a matter of luck.
+                nudgeBot = -1;
+                game::Entity* shooter = w.mpClientEntity(63);
+                game::Entity* b = w.mpClientEntity(broughtBot);
+                if (shooter && b && shooter->obj->get("sessionstate").toString() == "playing" && b->obj->get("sessionstate").toString() == "playing") {
+                    if (game::MpBot* mb = w.mpBot(broughtBot)) mb->alert.valid = false; // the sounds of the fights it was in
+                    const auto so = shooter->obj->get("origin").asVector(), bo = b->obj->get("origin").asVector();
+                    const script::Vec3 from{so[0], so[1], so[2] + 60.0f}, eye{bo[0], bo[1], bo[2] + 60.0f};
+                    const float dx = eye[0] - from[0], dy = eye[1] - from[1], dz = eye[2] - from[2], l = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    w.mpBotBulletPassed(*shooter, from, script::Vec3{eye[0] + dx / l * 300.0f, eye[1] + dy / l * 300.0f, eye[2] + dz / l * 300.0f},
+                                        nullptr);
+                }
+            }
             const auto& sc = server.client(slot);
             if (sc.snapshotsSent > lastSnaps) {
                 // the average of the snapshots of these 20 ms (one or two)
@@ -343,11 +361,11 @@ void soak(const char* mainDir, int seconds) {
             }
         }
         if (sec == seconds / 2) client.addReliableCommand("score");
-        // Client 63 stands at its spawn and never fires: whether a bot's path passes it depends on every hit of the
+        // Client 63 stands at its spawn and fires nothing at anybody: whether a bot's path passes it depends on every hit of the
         // soak (the bots' poses, their aim and so their fights), so in some runs none comes by. From a sixth of the soak
         // on, while no bot has killed it, a bot with rounds in its clip is brought every two seconds (see bringBot) to a clear
-        // spot 200 units away, facing it; the bot's own sight, aim and bullets (through client 63's posed hit boxes) do
-        // the rest.
+        // spot 200 units away, facing it, and client 63 fires a shot past its head (the nudge in the loop above); the bot's
+        // own sight, aim and bullets (through client 63's posed hit boxes) do the rest.
         if (sec >= seconds / 6 && sec % 2 == 0 && !botKilled63())
             if (game::Entity* h = w.mpClientEntity(63); h && h->obj->get("sessionstate").toString() == "playing")
                 if (bringBot(*h)) ++botsBrought;
