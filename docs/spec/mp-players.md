@@ -270,6 +270,9 @@ stance (see "Ladder and mantle move types"), and with the condition `mounted` th
   time, 0x4dc22e..0x4dc265), and when the probe stops at the first or after the last child that child alone gets
   weight 1 (0x4dc502..0x4dc55f); the actor's pitch bound has no counterpart. `TODO(spec)`: what 0x4dc567..0x4dc6bb does
   with the node's delta (the drawn place of the client); openiw2 draws the client where the server put it.
+The stance of a gunner is the turret's: the movement takes it from the eFlags turret bits (docs/spec/pmove.md "Stance requests", case 3),
+so a client that lay down before it got on, or asks for prone on it, is drawn and hit standing behind a standing gun, at the gun, not
+lying on the ground below it (the body's controls of "Lean and torso controls" are off on a turret).
 openiw2: `World::mpTurretOf` (the server's turret use, or for a network client's puppet the map entity that the entity
 state's otherEntityNum names), `World::mpTurretPose` once per world frame (blend time for one 50 ms frame), the weapon
 model cleared while mounted.
@@ -316,9 +319,50 @@ multiplied and truncated at 0x8101bdc..0x8101bf6, before CodeCallback_PlayerDama
 SP G_Damage (combat.cpp `hitLocationMultiplier`). TODO(spec): the server site that marks a client entity for hit boxes
 (OpenIW2 marks every multiplayer client with a body model). `World::debugBulletLocation` traces one bullet for tests.
 
+## Lean and torso controls
+
+VAs: the patch 1.3 MP executable (cgame) and the 1.3 Linux dedicated server. The body of a client is posed with bone controls
+on top of its animation, in the client for drawing (MP 0x4faff0 applies them, MP 0x4fa8c0 computes them from the entity state and the
+client's view) and in the server for its hit boxes and sight (the same pair: apply 0x80dbc70, compute 0x80db362). The tags that
+take them are the model's `back_low`, `back_mid`, `back_up`, `neck`, `head` and `pelvis` (their words registered at
+0x8122ae6..0x8122b47 in the server, table of their word addresses 0x8184ca8; MP 0x5d8e18) and `tag_origin` (the root; word at server
+0x88532c2 / MP 0x19439c2). A control is three angles (degrees) per tag, `tag_origin` also a shift. Each frame the angles move to
+their targets by at most 0.36 per millisecond of the frame (MP 0x5c420c; the shift moves at a rate of its own).
+TODO(spec): that smoothing; openiw2 applies the targets at once.
+
+The inputs: the entity state's leanf (the player state's lean fraction, copied at 0x80dfeff), its eFlags (8 prone, 4 crouched; either turret bit, 0x100 or 0x200, clears all controls, 0x4fa8d3: a gunner is
+posed by the turret, "On a turret"), torsoPitchAngle / waistPitchAngle / torsoHeightOffset (entity state +0xe8,
++0xec, +0xe4, written at 0x80dffd6..0x80e0010) and the leg and torso yaw differences of the client info. openiw2 implements the lean
+alone: the other inputs are zero (TODO(spec), the torso pitch, the waist and the yaw splits; the shadow body of the local player has its
+own approximation of the pitch).
+
+The lean part, with g = (2 - |leanf|) * leanf (the factor of the view offset, docs/spec/pmove.md "Lean") and A = 46.25 g degrees
+(0x4fa9d7):
+- standing or crouched: `tag_origin` rolls 3.75 g about the forward axis (0x4fac2d); A is multiplied by 1.25 standing, and
+  crouched leaning left (0x4fabfb..0x4fac29); `back_low` and `back_mid` roll 0.5 A each, `back_up` -0.6 A, `head` -0.3 A (so the
+  head ends nearly upright over a leaned trunk); `tag_origin` is shifted sideways by -g times 2.5 leaning right, 5 leaning left, 12.5
+  leaning left crouched (0x4faa0d..0x4faa45; a positive y is left, so a right lean shifts to the right);
+- prone: the lean turns the upper body about the vertical axis instead: `back_low` (yaw -1.2 A, roll 0.3 A), `back_mid` (yaw
+  -0.2 A, roll 0.2 A), `back_up` (yaw A, roll -0.2 A), `head` (roll -0.15 A), the same shift (0x4faa84..0x4fabeb), no root roll.
+The three angles are about the model's lateral, vertical and forward axes (pitch, yaw, roll as for every control, docs/spec/xmodel.md): a
+standing lean is a roll about the forward axis, a prone one a yaw about the vertical. The controls turn each tag about its own origin in
+model axes, not in the tag's own frame (the spine tags have their own rotated frames; the prone case, which puts the lean in the yaw, only
+makes sense in model axes). `assets::applyModelControls`.
+At the extremes (leanf 0.5) the head is 13..15 units to the side of where the upright body has it and 2 units lower, and the chest bone
+moves about half as far (tests/test_mplean.cpp). The eye of the view (0x440380) moves by 20 g.
+
+Consequences: the body behind a wall is leaned out where the player's view is, so bullets (the hit boxes of the posed body, "Hit
+locations") and the bots' sight (the head and chest points of the posed body) find the head and the shoulder of a leaning player, and
+what stays behind the wall is not hit. openiw2: `World::leanedPose` (src/game/combat.cpp, from `Entity::leanf` / `leanStance`, which the
+movers fill from the recorded view state, the front end from the entity state's leanf and the killcam from the archived view state),
+used by `entityModels` (hit boxes, tag positions, the bots' aim point) and by the viewer's drawing; `World::leanShifts` gives the bots'
+sight the head and chest bone's shift. The antilag rewinds the lean with the place (the archive frames carry the view state;
+`PlaceHistory` of snapshot times carries it for the snapshots between frames), the killcam replays the archived lean for every body it
+draws, and a network client's puppet takes it from the entity state (`RemotePlayer::lean`).
+
 ## Not covered (TODO(spec))
 
-Torso pitch to the view (the bone list initialised with `J_Spine4` at MP 0x4df0d0; the strings `fTorsoPitch` /
-`fWaistPitch` at 0x5aa600 / 0x5aa60c name tunables): the body is drawn with the animation pose only. Leg yaw against
+Torso pitch to the view (entity state fields `fTorsoPitch` / `fWaistPitch` / `fTorsoHeight`, strings at 0x5aa600 /
+0x5aa60c / 0x5aa5b0, feed the controls of "Lean and torso controls"): the body is drawn with the animation pose and the lean only. Leg yaw against
 the torso, the turning node, the drawn place of a client on a turret (below), flinches, stumbles, the transition events
 (stand_to_crouch ...), sounds of commands.

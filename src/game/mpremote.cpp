@@ -74,6 +74,8 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
         cl.ent->obj->set("origin", Value(Vec3{p.origin[0], p.origin[1], p.origin[2]}));
         cl.ent->obj->set("angles", Value(Vec3{0.0f, p.yaw, 0.0f}));
         cl.ent->velocity = p.velocity;
+        cl.ent->leanf = p.lean; // the entity state's leanf and the stance of its view height: the body's lean (World::leanedPose)
+        cl.ent->leanStance = p.viewHeight <= 11 ? 2 : p.viewHeight <= 40 ? 1 : 0;
         if (!p.team.empty()) cl.ent->obj->set("sessionteam", Value(p.team));
         cl.ent->obj->set("sessionstate", Value(p.hidden ? "spectator" : p.dead ? "dead" : "playing"));
         cl.ent->obj->set("health", Value(int32_t(p.dead ? 0 : 100)));

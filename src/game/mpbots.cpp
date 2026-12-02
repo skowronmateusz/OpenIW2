@@ -480,6 +480,9 @@ void World::mpBotFrame(MpBot& b) {
     const bool fighting = enemy && b.combat;
     if (fighting) b.noEnemySinceMs = now;
     if (onTurret) { // behind a mounted machine gun (src/game/mpbotturret.cpp)
+        uint32_t turretBits = 0;
+        int turretLock = 0;
+        if (mpClientTurretUse(b.client, turretBits, turretLock)) holdTurretStance(b.ps, turretBits, b.yaw); // the turret's stance (0x509e12)
         mpBotTurretFrame(b, *e, enemy, eye);
         mpBotMeasure(b, *e, false);
         mpSetViewState(b.client, mpViewStateOf(b.weapon, b.ps));

@@ -337,6 +337,11 @@ frames after the hit), 15 (an enemy 250–350 units behind the bot is not heard 
 running, at a place up to 30° off, after which the bot turns and sees it) and 17 (a bot that fights an enemy in front
 of it and is hit from the side turns to the attacker and fights that one).
 
+A leaning enemy (docs/spec/mp-players.md "Lean and torso controls") is looked at where its body leans: the sight lines go to the
+head point moved by the lean's shift of the head bone and to a chest point moved by that of `j_spine4`; a bot that stands where only
+the leaned head or shoulder is in the clear sees the enemy, one that stands where the upright body is hidden does not
+(tests/test_mplean.cpp).
+
 ## Aim
 
 `src/game/mpbotaim.cpp`. The first controller turned the view at a fixed rate straight at the enemy and decided each

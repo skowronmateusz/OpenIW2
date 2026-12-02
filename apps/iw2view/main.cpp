@@ -6942,6 +6942,7 @@ int main(int argc, char** argv) {
                     } else {
                         pose = e->anim ? e->anim->pose(body->parts) : assets::bindPose(body->parts);
                     }
+                    pose = world->leanedPose(*e, body->parts, pose); // a leaning client's body (docs/spec/mp-players.md "Lean and torso controls")
                     // Prone tilt (cgame 0x4c1cc0 / 0x4c1b90): a DObj control on tag_origin, rotation pitch (0x423970) times
                     // roll (0x423a10, corpse blend only) = anglesQuat(pitch, 0, roll), lift on z. The fraction uses cg.time,
                     // which lies between the two snapshots it interpolates (0x4a4c10): the effect time below.
@@ -13006,6 +13007,7 @@ int main(int argc, char** argv) {
                 in.controlsFrozen = world->playerControlsFrozen();
                 in.stanceDisallow = world->playerPmFlags() & game::kStanceDisallowMask; // allowstand / allowcrouch / allowprone(false)
                 in.eFlagsNoLean = inVehicle || world->playerOnTurret();
+                in.turretBits = world->playerTurretBits(); // the stance of the turret (0x509e12)
                 in.adsHeld = (buttons & game::Button::Ads) != 0;
                 in.adsAllowed = pweapon.adsAllowed();
                 in.weaponState = pweapon.stateNumber();

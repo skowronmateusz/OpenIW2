@@ -53,6 +53,10 @@ The stance of the player state is pm_flags bit 1 (prone) and bit 2 (crouched); t
 2. In a vehicle, eFlags (ps+0x7c) 0x20000 without 0x80000 (0x509da0): standing box, both stance bits cleared, view height
    target 60, event 0x8c with parm 0 on every step.
 3. On a turret, eFlags 0x300 (0x509e12): 0x100 alone is prone, 0x200 alone crouched, both standing; no test of room.
+   A client that gets on a gun lying down stands up behind it when the gun is a standing one (every map gun of the multiplayer maps
+   is `stance stand`), and asking for prone while on it changes nothing. openiw2: `PlayerInput::turretBits` (the front end's own
+   move), `holdTurretStance` for the clients whose move does not run on a turret (network clients, bots), which take the stance
+   at once (TODO(spec): the ease of the view height).
 4. pm_flags 0x8000 (0x509e59): the stance is left as it is.
 5. pm_type 1, or eFlags 0x80000 (0x509e64, 0x509e6d): the linked rules (0x50a2c8), below.
 6. Everything else: the walking rules.

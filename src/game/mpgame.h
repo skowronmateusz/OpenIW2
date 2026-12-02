@@ -112,6 +112,7 @@ constexpr int mpTeleportBit(int spawnCount) { return (spawnCount & 1) ? 2 : 0; }
 
 struct MpState {
     std::string gametype;
+    PlaceHistory sentLeans;          // the same times: per client {lean, stance, 0} (the antilag rewinds the lean with the place)
     PlaceHistory sentPlaces;         // the clients' places in the snapshots between the frames (mpplacehistory.h)
     std::vector<MpClient> clients;   // sv_maxclients slots
     std::vector<std::string> log;    // logPrint lines (games_mp.log)

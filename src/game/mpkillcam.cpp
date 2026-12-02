@@ -84,6 +84,8 @@ void World::mpSetViewState(int client, const MpViewState& v) {
     if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return;
     MpClient& cl = mp_->clients[size_t(client)];
     cl.view = v;
+    // The body's lean and stance (World::leanedPose): the entity state's leanf, and the stance of the view height (60 / 40 / 11).
+    if (cl.ent) cl.ent->leanf = v.lean, cl.ent->leanStance = v.viewHeightTarget <= 11 ? 2 : v.viewHeightTarget <= 40 ? 1 : 0;
     // The movement's ground state and legs event for the third-person animation (docs/spec/mp-players.md "Jumps and
     // landings"): a new event (the movement's count changed) is kept until the driver plays it, replacing an older one.
     MpPlayerInput& in = cl.animInput;
@@ -531,19 +533,23 @@ bool World::mpKillcamShellShock(ShellShockState& out) const {
 // (the last archived frame is the current server frame), the older one the frame before it; when a frame is missing the
 // search goes on away from the time (older frames for the older one, newer ones for the newer one), at most 10 frames.
 // Both found: (1 - f) * older + f * newer with f = (time mod frame) / (frame span between them); only one: that one.
-bool World::mpArchivedClientOrigin(int client, int timeMs, Vec3& out) const {
+bool World::mpArchivedClientOrigin(int client, int timeMs, Vec3& out, float* leanOut, int* stanceOut) const {
     if (!mp_ || client < 0) return false;
     const MpArchive& ar = mp_->archive;
     const int frameMs = 1000 / kServerFps;
     const int base = int(timeMs_ / frameMs) * frameMs;
     const int back = (base - timeMs) / frameMs;
-    const auto at = [&](int ms, Vec3& o) { // the archive lookup `ms` back (0x809a0b6 -> 0x8099c04) and the client in it
+    float leanOlder = 0, leanNewer = 0;
+    int stanceOlder = 0, stanceNewer = 0;
+    const auto at = [&](int ms, Vec3& o, float& lean, int& stance) { // the archive lookup `ms` back (0x809a0b6 -> 0x8099c04) and the client in it
         int t = ms;
         const int64_t n = archiveLookup(ar, t, kServerFps);
         if (n < 0) return false;
         const ArchivedFrame* f = ar.frame(n);
         if (size_t(client) >= f->clients.size() || !f->clients[size_t(client)].active) return false;
         o = f->clients[size_t(client)].origin;
+        lean = f->clients[size_t(client)].view.lean;
+        stance = f->clients[size_t(client)].view.viewHeightTarget <= 11 ? 2 : f->clients[size_t(client)].view.viewHeightTarget <= 40 ? 1 : 0;
         return true;
     };
     // 0x817db80 = 2, 0x817db84 = 1: for a time between two frames these are the frames before and after it; a time
@@ -551,13 +557,15 @@ bool World::mpArchivedClientOrigin(int client, int timeMs, Vec3& out) const {
     int t0 = (back + 2) * frameMs, t1 = (back + 1) * frameMs;
     Vec3 older{}, newer{};
     bool haveOlder = false, haveNewer = false;
-    for (int i = 0; i < 10 && !(haveOlder = at(t0, older)); ++i) t0 += frameMs;
-    for (int i = 0; i < 10 && !(haveNewer = at(t1, newer)); ++i) t1 -= frameMs;
+    for (int i = 0; i < 10 && !(haveOlder = at(t0, older, leanOlder, stanceOlder)); ++i) t0 += frameMs;
+    for (int i = 0; i < 10 && !(haveNewer = at(t1, newer, leanNewer, stanceNewer)); ++i) t1 -= frameMs;
     if (!haveOlder && !haveNewer) return false;
-    if (!haveNewer) { out = older; return true; }
-    if (!haveOlder) { out = newer; return true; }
+    if (!haveNewer) { out = older; if (leanOut) *leanOut = leanOlder; if (stanceOut) *stanceOut = stanceOlder; return true; }
+    if (!haveOlder) { out = newer; if (leanOut) *leanOut = leanNewer; if (stanceOut) *stanceOut = stanceNewer; return true; }
     const float f = t0 != t1 ? float(timeMs % frameMs) / float(t0 - t1) : 0.0f;
     for (size_t k = 0; k < 3; ++k) out[k] = (1.0f - f) * older[k] + newer[k] * f;
+    if (leanOut) *leanOut = (1.0f - f) * leanOlder + leanNewer * f;
+    if (stanceOut) *stanceOut = f < 0.5f ? stanceOlder : stanceNewer;
     return true;
 }
 
@@ -574,9 +582,18 @@ void World::mpAntilagRewind(int timeMs) {
         const MpClient& cl = mp_->clients[i];
         if (cl.state != MpClientState::Active || !cl.ent || cl.ent->obj->get("sessionstate").toString() != "playing") continue;
         Vec3 o{};
-        if (fine ? !mp_->sentPlaces.at(int(i), timeMs, o) : !mpArchivedClientOrigin(int(i), timeMs, o)) continue;
-        antilagSaved_.emplace_back(cl.ent, cl.ent->obj->get("origin"));
+        float lean = cl.ent->leanf;
+        int stance = cl.ent->leanStance;
+        if (fine) {
+            if (!mp_->sentPlaces.at(int(i), timeMs, o)) continue;
+            if (PlaceHistory::Vec l{}; mp_->sentLeans.at(int(i), timeMs, l)) lean = l[0], stance = int(std::lround(l[1]));
+        } else if (!mpArchivedClientOrigin(int(i), timeMs, o, &lean, &stance)) {
+            continue;
+        }
+        antilagSaved_.push_back({cl.ent, cl.ent->obj->get("origin"), cl.ent->leanf, cl.ent->leanStance});
         cl.ent->obj->set("origin", Value(o));
+        cl.ent->leanf = lean; // the body leans as it did at the shooter's time (World::leanedPose)
+        cl.ent->leanStance = stance;
     }
     if (!antilagSaved_.empty()) antilagRelink();
 }
@@ -584,10 +601,10 @@ void World::mpAntilagRewind(int timeMs) {
 // The unlink / link of 0x811fc76 and 0x811fdec: the clients' collision clips (their hit boxes) follow the origins.
 void World::antilagRelink() {
     std::vector<EntityClip> clips = collision_->entityClips();
-    for (const auto& [e, live] : antilagSaved_)
+    for (const AntilagSaved& sv : antilagSaved_)
         for (EntityClip& c : clips)
-            if (c.id == e->number)
-                if (const Value o = e->obj->get("origin"); o.isVector()) c.origin = o.asVector();
+            if (c.id == sv.e->number)
+                if (const Value o = sv.e->obj->get("origin"); o.isVector()) c.origin = o.asVector();
     collision_->setEntityClips(std::move(clips));
 }
 
@@ -615,7 +632,11 @@ void World::mpLinkClient(int client) {
 // 0x811fdec: the rewound clients get their live origins back.
 void World::mpAntilagRestore() {
     if (antilagSaved_.empty()) return;
-    for (auto it = antilagSaved_.rbegin(); it != antilagSaved_.rend(); ++it) it->first->obj->set("origin", it->second);
+    for (auto it = antilagSaved_.rbegin(); it != antilagSaved_.rend(); ++it) {
+        it->e->obj->set("origin", it->origin);
+        it->e->leanf = it->lean;
+        it->e->leanStance = it->stance;
+    }
     antilagRelink();
     antilagSaved_.clear();
 }
@@ -721,6 +742,8 @@ bool World::mpKillcamApply(float lerpFrac) {
         s.hidden = e.obj->get("$hidden");
         s.sessionstate = e.obj->get("sessionstate");
         s.client = mpClientOf(e);
+        s.leanf = e.leanf;
+        s.leanStance = e.leanStance;
         s.removed = e.obj->removed;
         e.obj->removed = false;
         if (!ae || e.number == v.killer) { // not in the frame, or the client whose eyes the camera uses
@@ -766,6 +789,15 @@ bool World::mpKillcamApply(float lerpFrac) {
         }
         if (e.isPlayer) {
             e.obj->set("sessionstate", Value(ae->sessionstate));
+            // The archived body leans as the client's recorded view state did (docs/spec/mp-players.md "Lean and torso controls").
+            e.leanf = 0.0f;
+            if (s.client >= 0 && size_t(s.client) < cur->clients.size() && cur->clients[size_t(s.client)].active) {
+                const MpViewState& cv = cur->clients[size_t(s.client)].view;
+                e.leanf = cv.lean;
+                if (prev && size_t(s.client) < prev->clients.size() && prev->clients[size_t(s.client)].active)
+                    e.leanf = prev->clients[size_t(s.client)].view.lean + (cv.lean - prev->clients[size_t(s.client)].view.lean) * lerpFrac;
+                e.leanStance = cv.viewHeightTarget <= 11 ? 2 : cv.viewHeightTarget <= 40 ? 1 : 0;
+            }
             if (s.client >= 0) {
                 MpPlayerAnim& pa = mp_->clients[size_t(s.client)].anim;
                 s.weaponModel = pa.weaponModel;
@@ -795,6 +827,8 @@ void World::mpKillcamRestore() {
             e.turret->yaw = it->turretYaw;
         }
         e.obj->removed = it->removed;
+        e.leanf = it->leanf;
+        e.leanStance = it->leanStance;
         if (e.isPlayer) e.obj->set("sessionstate", it->sessionstate);
         if (it->swappedAnim) {
             e.attachments = std::move(it->attachments);
@@ -814,8 +848,10 @@ void World::mpSetSentOrigin(int client, const Vec3& live, const Vec3& sent) {
     cl.sentOrigin = sent;
 }
 
-void World::mpRecordSentPlaces(int timeMs, std::vector<std::pair<int, Vec3>> places) {
-    if (mp_) mp_->sentPlaces.record(timeMs, std::move(places));
+void World::mpRecordSentPlaces(int timeMs, std::vector<std::pair<int, Vec3>> places, std::vector<std::pair<int, Vec3>> leans) {
+    if (!mp_) return;
+    mp_->sentLeans.record(timeMs, std::move(leans));
+    mp_->sentPlaces.record(timeMs, std::move(places));
 }
 
 void World::mpClearSentOrigin(int client) {

@@ -745,6 +745,10 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         m.ps.origin = {o[0], o[1], o[2]};
         m.ps.velocity = {0, 0, 0};
         m.ps.mantleFlags &= ~8u; // the move still drops the mantle hint flag (docs/spec/pmove.md "Mantle hint")
+        // The turret's stance holds the client (0x509e12): a prone client on a standing gun stands behind it.
+        uint32_t turretBits = 0;
+        int turretLock = 0;
+        if (w_->mpClientTurretUse(it->second, turretBits, turretLock)) game::holdTurretStance(m.ps, turretBits, m.viewYaw);
     } else {
         for (const game::KnockbackHit& hit : w_->mpTakeKnockbacks(it->second)) game::applyKnockback(m.ps, hit, w_->cvarFloat("g_knockback", 1000.0f));
         setMantleAnims(w_->mpMantleAnims());
@@ -918,7 +922,7 @@ void WorldGame::prepareSubFrame(int subMs) {
     static const bool plainPlayers = std::getenv("IW2_PLAYER_PLAIN") != nullptr;
     subTime_ = serverTime() + subMs;
     subPlaces_.clear();
-    std::vector<std::pair<int, script::Vec3>> record;
+    std::vector<std::pair<int, script::Vec3>> record, leans;
     const auto& st = w_->mpState();
     const float f = std::clamp(float(subMs) / float(std::max(frameLenMs_, 1)), 0.0f, 1.0f);
     for (size_t n = 0; n < st.clients.size(); ++n) {
@@ -954,9 +958,12 @@ void WorldGame::prepareSubFrame(int subMs) {
             }
         }
         subPlaces_[int(n)] = p;
-        if (cl.state == game::MpClientState::Active) record.emplace_back(int(n), p.origin);
+        if (cl.state == game::MpClientState::Active) {
+            record.emplace_back(int(n), p.origin);
+            leans.emplace_back(int(n), script::Vec3{cl.ent->leanf, float(cl.ent->leanStance), 0.0f});
+        }
     }
-    w_->mpRecordSentPlaces(subTime_, std::move(record));
+    w_->mpRecordSentPlaces(subTime_, std::move(record), std::move(leans));
 }
 
 bool WorldGame::subFrameAllowed(int slot) {

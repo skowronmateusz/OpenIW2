@@ -128,6 +128,10 @@ struct BoneControl {
 };
 XPose applyControls(const XModelParts& parts, const XPose& base, const std::vector<BoneControl>& controls);
 
+// As applyControls, but a control's rotation turns the bone about its origin in model axes (before the bone's own model-space
+// rotation) and its translation is in model axes, carried by the descendants.
+XPose applyModelControls(const XModelParts& parts, const XPose& base, const std::vector<BoneControl>& controls);
+
 // Control quaternion of angles in degrees (pitch, yaw, roll) as 0x4746e0 builds it: yaw about z, pitch about y,
 // roll about x.
 Quat anglesQuat(float pitch, float yaw, float roll);

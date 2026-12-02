@@ -6,6 +6,7 @@
 #include "game/bulletdamage.h"
 #include "game/damagerules.h"
 #include "game/itempickup.h"
+#include "game/playerlean.h"
 #include "game/playerevents.h"
 #include "game/vehicles.h"
 #include "game/triggerdamage.h"
@@ -129,13 +130,14 @@ std::vector<HitBoxModel> World::entityModels(Entity& e) {
     if (!body) return models;
     // The per-handler bone controller of table 0x5a5750 runs on every server pose (0x4d7390): a turret's (0x51d740) and a vehicle's
     // (0x5127a0, docs/spec/vehicles.md "Tag queries") turn their bones on top of the animation tree or the bind pose.
-    const assets::XPose pose =
+    assets::XPose pose =
         e.vehicle ? assets::applyControls(*body, e.anim ? e.anim->pose(*body) : assets::bindPose(*body), vehicleBoneControls(*body, *e.vehicle))
         : e.anim ? (e.turret ? assets::applyControls(*body, e.anim->pose(*body), turretBoneControls(*body, e.turret->pitch, e.turret->yaw, e.turret->drop))
                              : e.anim->pose(*body))
         : e.turret ? assets::controlledPose(*body, turretBoneControls(*body, e.turret->pitch, e.turret->yaw, e.turret->drop))
                    : assets::bindPose(*body);
     // Bone lookup by name; the first model that has a name keeps it.
+    pose = leanedPose(e, *body, pose);
     std::unordered_map<std::string, std::pair<std::array<float, 3>, assets::Quat>> local;
     std::unordered_map<std::string, int> bodyIndex;
     for (size_t i = 0; i < body->bones.size(); ++i) {
@@ -214,6 +216,45 @@ bool World::scriptTagFrame(Entity& e, const std::string& tag, Vec3& origin, Vec3
     return true;
 }
 
+assets::XPose World::leanedPose(const Entity& e, const assets::XModelParts& parts, const assets::XPose& pose) const {
+    if (!e.isPlayer || e.leanf == 0.0f) return pose;
+    if (e.obj->get("sessionstate").toString() != "playing") return pose; // the dead and the spectators have no controls
+    // A gunner is posed by his turret: the turret bits of eFlags clear the controls (0x4fa8d3).
+    if (const int c = mpClientOf(e); c >= 0 && (mpClientOnTurret(c) || mp_->clients[size_t(c)].animInput.remoteTurretMapIndex > 0)) return pose;
+    return applyPlayerLean(parts, pose, e.leanf, LeanStance(std::clamp(e.leanStance, 0, 2)));
+}
+
+void World::leanShifts(Entity& e, Vec3& head, Vec3& chest) {
+    head = chest = Vec3{0, 0, 0};
+    if (!e.isPlayer || e.leanf == 0.0f) return;
+    if (e.leanShiftMs == timeMs_) {
+        head = e.leanHeadShift, chest = e.leanChestShift;
+        return;
+    }
+    e.leanShiftMs = timeMs_;
+    e.leanHeadShift = e.leanChestShift = Vec3{0, 0, 0};
+    const Value m = e.obj->get("model");
+    if (!m.isString()) return;
+    const assets::XModelParts* body = skeleton(m.asString());
+    if (!body) return;
+    const assets::XPose upright = e.anim ? e.anim->pose(*body) : assets::bindPose(*body);
+    const assets::XPose leaned = leanedPose(e, *body, upright);
+    const Value a = e.obj->get("angles");
+    const assets::Quat er = anglesQuat(a.isVector() ? a.asVector() : Vec3{0, 0, 0});
+    auto shiftOf = [&](const char* name, Vec3& out) {
+        for (size_t i = 0; i < body->bones.size(); ++i)
+            if (lowerStr(body->bones[i].name) == name) {
+                const Vec3 d = assets::rotate(er, {leaned.position[i][0] - upright.position[i][0], leaned.position[i][1] - upright.position[i][1],
+                                                   leaned.position[i][2] - upright.position[i][2]});
+                out = d;
+                return;
+            }
+    };
+    shiftOf("j_head", e.leanHeadShift);
+    shiftOf("j_spine4", e.leanChestShift);
+    head = e.leanHeadShift, chest = e.leanChestShift;
+}
+
 Vec3 World::eyePosition(Entity& e) {
     // The player's eye is 0x4e8b70: ps origin + ps view height (+0xd4, the crouch/prone height from pmove) moved by
     // the lean (0x440380), or the turret's tag_player while on one. The player has no anim_pose, so the pose table
@@ -223,7 +264,13 @@ Vec3 World::eyePosition(Entity& e) {
     // Cheap approximation by pose (posing the skeleton for every sight check is too slow for 200+ AI).
     const Value pose = e.obj->get("anim_pose");
     const std::string p = pose.isString() ? pose.asString() : "stand";
-    return add(o, {0, 0, p == "prone" ? 12.0f : p == "crouch" ? 40.0f : 60.0f});
+    Vec3 eye = add(o, {0, 0, p == "prone" ? 12.0f : p == "crouch" ? 40.0f : 60.0f});
+    if (e.isPlayer && e.leanf != 0.0f) { // a leaning client's head sticks out to the side (docs/spec/mp-players.md "Lean and torso controls")
+        Vec3 head, chest;
+        leanShifts(e, head, chest);
+        eye = add(eye, head);
+    }
+    return eye;
 }
 
 // Fire-rate monitor (debug): an AI shot is any bullet or rocket whose shooter is not the player and not the world; a turret or vehicle

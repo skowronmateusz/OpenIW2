@@ -31,6 +31,9 @@ struct PlayerInput {
     // ps+0x7c (eFlags) & 0x20300 (in a vehicle / turret: 0x20000, on a turret: 0x300).
     bool controlsFrozen = false;
     bool eFlagsNoLean = false;
+    // The turret bits of the player state's eFlags (0x100 alone prone, 0x200 alone crouched, both standing; 0 off a turret): the
+    // stance is the turret's then (turretStance, docs/spec/pmove.md "Stance requests" case 3).
+    uint32_t turretBits = 0;
     bool holdBreathHeld = false;  // usercmd 0x8000 (+holdbreath)
     bool breathWeapon = false;    // the weapon has an adsOverlayReticle (def +0x278) and weaponClass != item (9) (0x4dd350)
     // Stances a script forbids, as the pm_flags bits allowstand / allowcrouch / allowprone(false) set: 0x400000 stand, 0x800000
@@ -49,6 +52,10 @@ struct StanceRequest {
     int event = 0;
 };
 StanceRequest stanceRequestAllowed(Stance current, Stance request, uint32_t disallow, bool linked);
+
+// The stance a turret's eFlags bits (0x300) hold the client in (0x509e12: 0x100 alone prone, 0x200 alone crouched, both standing).
+Stance turretStance(uint32_t eFlagsBits);
+
 
 // Hold-breath dvars (registered at 0x4fa9a2-0x4faa7d, flags 0x1082), defaults from the registration calls.
 struct BreathParams {
@@ -262,6 +269,10 @@ float mantleClampYaw(const PlayerState& ps, float yaw);
 // View offset of a lean (0x440380 with roll factor 16 and distance 20): g = (2 − |lean|)·lean, roll = 16·g
 // degrees; offset = 20·g·(cos(roll)·right − sin(roll)·up) for yaw in degrees.
 Vec leanOffset(float yawDeg, float lean);
+
+// Puts a client held by a turret into the turret's stance at once (no room test; the view height eases in the movement, which a held
+// client does not run; TODO(spec): the ease of the turret's stance change), for the server's clients whose move does not run on a turret.
+void holdTurretStance(PlayerState& ps, uint32_t eFlagsBits, float yawDeg);
 
 // Movement settings: dvar defaults and constants read from CoD2SP_s.exe (docs/spec/pmove.md).
 struct MoveParams {

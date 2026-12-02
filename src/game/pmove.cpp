@@ -664,6 +664,22 @@ StanceRequest stanceRequestAllowed(Stance current, Stance request, uint32_t disa
     return replaced(current == Stance::Prone && !noProne ? Stance::Prone : !noCrouch ? Stance::Crouch : Stance::Prone); // 0x509f43
 }
 
+Stance turretStance(uint32_t bits) {
+    bits &= 0x300u;
+    return bits == 0x100u ? Stance::Prone : bits == 0x200u ? Stance::Crouch : Stance::Stand;
+}
+
+void holdTurretStance(PlayerState& ps, uint32_t bits, float yawDeg) {
+    if (!(bits & 0x300u)) return;
+    const Stance st = turretStance(bits);
+    if (ps.stance == Stance::Prone && st != Stance::Prone) ps.proneBlocked = false;
+    if (st == Stance::Prone && ps.stance != Stance::Prone) ps.proneYaw = angleNorm360(yawDeg);
+    ps.stance = st;
+    ps.viewHeightTarget = st == Stance::Prone ? 11 : st == Stance::Crouch ? 40 : 60;
+    ps.viewHeight = float(ps.viewHeightTarget);
+    ps.transitionStartMs = -1;
+}
+
 namespace {
 
 // Stance change (0x509d10, docs/spec/pmove.md "Stance requests"): standing up needs room for the taller box; going prone needs
@@ -672,6 +688,21 @@ namespace {
 void updateStance(const CollisionWorld& w, PlayerState& ps, const PlayerInput& in, const MoveParams& mp) {
     // pm_flags 0x8000 (freezecontrols / an absolute playerlinkto): outside a turret the whole stance logic is skipped (0x509e59 -> 0x50a37e),
     // so neither the crouch / prone keys nor the lack of them change the stance.
+    // On a turret (0x509e12) the stance is the turret's: no request, no test of room.
+    if (in.turretBits & 0x300u) {
+        const Stance forced = turretStance(in.turretBits);
+        if (ps.stance == forced || ps.transitionStartMs >= 0) return;
+        Stance step = forced;
+        if (int(step) > int(ps.stance) + 1) step = Stance(int(ps.stance) + 1);
+        if (int(step) < int(ps.stance) - 1) step = Stance(int(ps.stance) - 1);
+        if (step == Stance::Prone) ps.proneYaw = angleNorm360(in.yaw);
+        const int target = step == Stance::Prone ? 11 : step == Stance::Crouch ? 40 : 60;
+        ps.transitionDown = target < ps.viewHeightTarget;
+        ps.viewHeightTarget = target;
+        ps.transitionStartMs = ps.timeMs;
+        ps.stance = step;
+        return;
+    }
     if (in.controlsFrozen) return;
     const bool linked = ps.pmType == 1; // 0x509e64 -> 0x50a2c8
     Stance request = in.stance;

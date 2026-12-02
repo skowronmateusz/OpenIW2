@@ -284,6 +284,12 @@ struct Entity {
     uint32_t shadowHint = 0;          // entity state +0x10 bits 0x2000..0xe000 (setshadowhint 0x4ef700; render only)
     std::string classname;
     bool isPlayer = false;
+    // A multiplayer client's lean fraction (the entity state's leanf) and stance (0 stand, 1 crouch, 2 prone) as its body is posed
+    // now: the live movement's, or the antilag's / the killcam's at their time (docs/spec/mp-players.md "Lean and torso controls").
+    float leanf = 0.0f;
+    int leanStance = 0;
+    int64_t leanShiftMs = -1;                // the level time of the cached shifts below (World::leanShifts)
+    Vec3 leanHeadShift{}, leanChestShift{};  // how far the lean moved the head and the chest bone (world axes)
     bool isSpawner = false;
     bool isActor = false;
     bool pathsConnected = false;      // gentity flags +0x128 bit 0x400: set by connectpaths (0x5197ae), cleared by disconnectpaths (0x519870)
@@ -522,9 +528,10 @@ public:
     // The shooter drew the snapshots sent between the frames: the rewind takes the places of mpRecordSentPlaces
     // (docs/spec/net.md section 10 "Snapshot rate") instead of the frame archive.
     bool fireAntilagFine = false;
-    void mpRecordSentPlaces(int timeMs, std::vector<std::pair<int, Vec3>> places);
+    void mpRecordSentPlaces(int timeMs, std::vector<std::pair<int, Vec3>> places, std::vector<std::pair<int, Vec3>> leans = {}); // leans: {lean, stance, 0} per client
     // The archived origin of an MP client at `timeMs`, interpolated between the two server frames around it (0x8099dac).
-    bool mpArchivedClientOrigin(int client, int timeMs, Vec3& out) const;
+    // `lean` (when given) takes the client's lean fraction and stance (0 stand, 1 crouch, 2 prone) the same way: interpolated / that of the nearer frame.
+    bool mpArchivedClientOrigin(int client, int timeMs, Vec3& out, float* lean = nullptr, int* stance = nullptr) const;
     const MpArchive* mpArchive() const { return mp_ ? &mp_->archive : nullptr; }
     int mpClientOfNumber(int entityNumber) const;       // spectator follow, archivetime trimming, the frame archive (end of the server frame)
     int mpCrosshairClient(const Vec3& eye, const Vec3& forward);
@@ -953,6 +960,7 @@ public:
         return h ? h->number : -1;
     }
     bool playerOnTurret() const { return (playerEFlags_ & 0x300u) != 0; }
+    uint32_t playerTurretBits() const { return playerOnTurret() ? playerEFlags_ & 0x300u : 0u; } // eFlags 0x100 / 0x200 / 0x300 of the turret use
     // The eye on a turret (0x4e8b70 → 0x4d7730): the turret's tag_player.
     // Cursor hint of what the use key would use (ps+0x578 hint, +0x57c string; 0x534d40). hint: 0 none, 1 HINT_NONE,
     // 2 HINT_ACTIVATE, 3 HINT_HEALTH, 4 HINT_FRIENDLY (setcursorhint 0x4f0c50, table 0x5a965c); a weapon hint
@@ -1564,6 +1572,9 @@ private:
     TraceResult locationalTrace(const Vec3& start, const Vec3& end, uint32_t mask, const Entity* pass, const uint8_t* priority,
                                 int& location);
     Vec3 eyePosition(Entity& e);
+    // How far a client's lean moved its head (j_head) and chest (j_spine4) from where the upright body has them, in world axes (zero
+    // without a lean); cached for the level time.
+    void leanShifts(Entity& e, Vec3& head, Vec3& chest);
     void damage(Entity& target, Entity* attacker, int amount, const Vec3& dir, const Vec3& point, const std::string& mod,
                 const std::string& location = "none", int dflags = 0, Entity* inflictor = nullptr);
     // attacker: the entity credited with the damage (nullptr = the world). inflictor: the entity that did it (a grenade, a
@@ -2162,9 +2173,17 @@ private:
         float turretPitch = 0, turretYaw = 0;
         std::string weaponModel;
         int client = -1;
+        float leanf = 0.0f; // the entity's lean and stance (Entity::leanf), replaced by the archived frame's
+        int leanStance = 0;
     };
     std::vector<KillcamSaved> killcamSaved_;
-    std::vector<std::pair<Entity*, Value>> antilagSaved_; // rewound client entities and their live origins
+    struct AntilagSaved {
+        Entity* e;
+        Value origin;
+        float lean;
+        int stance;
+    };
+    std::vector<AntilagSaved> antilagSaved_; // rewound client entities, their live origins and leans
     void antilagRelink();
     bool killcamSwapped_ = false;
     std::map<int, std::pair<std::string, int>> killcamLoops_; // turret entity number -> the replayed fire loop (alias, sound handle)
@@ -2262,6 +2281,9 @@ public:
     std::pair<int, std::string> debugBulletLocation(const Vec3& start, const Vec3& end, const Entity* pass);
     // The weapon world model a drawn client holds at tag_weapon_right ("" none).
     std::string mpPlayerWeaponModel(const Entity& e) const;
+    // The pose of a playing client's body with its lean on it (src/game/playerlean.cpp); other entities and an upright body get the
+    // pose back unchanged.
+    assets::XPose leanedPose(const Entity& e, const assets::XModelParts& parts, const assets::XPose& pose) const;
     // The animation input of a client, filled by whoever moves it (bots, the network server); nullptr if out of range.
     MpPlayerInput* mpPlayerInput(int client);
 private:

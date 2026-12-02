@@ -285,7 +285,14 @@ Entity* World::mpBotSense(MpBot& b, Entity& self, const Vec3& eye, const std::st
             ecc = std::max(ex, ey);
             if (ecc <= 1.0f && !mpBotSmokeBlocks(eye, head)) {
                 // Clear lines to the head, the chest and the legs (the enemy the bot fights: all three, for its aim).
-                const Vec3 pts[3] = {head, Vec3{head[0], head[1], to[2] + (head[2] - to[2]) * 0.7f}, Vec3{to[0], to[1], to[2] + (head[2] - to[2]) * 0.25f}};
+                // A leaning enemy's chest stands out by the lean's shift of its chest bone (docs/spec/mp-players.md "Lean and torso controls").
+                Vec3 chestXy{head[0], head[1], 0};
+                if (t && t->leanf != 0.0f) {
+                    Vec3 headShift, chestShift;
+                    leanShifts(*t, headShift, chestShift);
+                    chestXy = Vec3{to[0] + chestShift[0], to[1] + chestShift[1], 0};
+                }
+                const Vec3 pts[3] = {head, Vec3{chestXy[0], chestXy[1], to[2] + (head[2] - to[2]) * 0.7f}, Vec3{to[0], to[1], to[2] + (head[2] - to[2]) * 0.25f}};
                 for (int k = 0; k < 3; ++k) {
                     if (collision_->trace(eye, pts[k], {0, 0, 0}, {0, 0, 0}, Contents::SightMaskNoCharacters, self.number).fraction >= 0.999f) parts |= 1 << k;
                     if (parts && !isCurrent) break;
