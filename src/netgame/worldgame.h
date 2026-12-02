@@ -92,6 +92,8 @@ constexpr int kEventBulletHitSmall = 0xb6;
 constexpr int kEventBulletHitLarge = 0xb7;
 constexpr int kEventBulletHitClientSmall = 0xb9;  // sent to the hit client only
 constexpr int kEventBulletHitClientLarge = 0xba;
+constexpr int kEventScriptSound = 0xb3;        // playSound on an entity (docs/spec/net.md section 13 "Script sound events")
+constexpr int kEventScriptSoundMaster = 0xb4;  // playSoundAsMaster
 constexpr int kEventObituary = 0xc6;      // the obituary event (docs/spec/mp-hud.md)
 constexpr int kKillcamMissileKey = -(1 << 24); // wire keys of the killcam's archived missiles (minus the number)
 constexpr int kEventLifeMs = 1000;        // an event entity stays in the snapshots this long
@@ -272,6 +274,7 @@ private:
     int wireNumber(const game::Entity& e);
     void pushObituary(const game::MpObituary& ob);
     void pushExplosion(const game::MpState::Explosion& ex);
+    void pushEntitySound(const game::MpState::EntitySound& s);
     void pushBulletHit(const game::MpState::BulletHit& h);
     Event explosionEvent(bool rocket, const std::string& weapon, const script::Vec3& at, const script::Vec3& dir, int surface);
     // A killcam spectator (MP client) -> the newest archived frame whose explosions it was sent, and those event entities.

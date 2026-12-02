@@ -681,6 +681,10 @@ public:
     // The bullet impact events of the 1.3 protocol (docs/spec/net.md section 13) the server world records and the network server sends
     // (events 0xb5, 0xb6, 0xb7 and, to the victim, 0xb9, 0xba).
     std::vector<MpState::BulletHit> mpTakeBulletHits();
+    // The script sounds `playSound` / `playSoundAsMaster` made on entities since the last call (docs/spec/net.md section 13).
+    std::vector<MpState::EntitySound> mpTakeEntitySounds();
+    // A network client's play of a script sound event of the server: positional, without a slot owner.
+    void mpRemoteEntitySound(const std::string& alias, const Vec3& at);
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
     void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter);

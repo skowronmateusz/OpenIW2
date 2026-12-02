@@ -160,6 +160,15 @@ struct MpState {
         int surface = 0;
     };
     std::vector<BulletHit> bulletHits;
+    // The script sounds of entities (`playSound` / `playSoundAsMaster` called on any entity, docs/spec/net.md section 13 "Script sound
+    // events") since the network server last took them (World::mpTakeEntitySounds): the alias, the entity's origin and whether it was
+    // the as-master method (event 0xb4 instead of 0xb3).
+    struct EntitySound {
+        std::string alias;
+        std::array<float, 3> at{};
+        bool master = false;
+    };
+    std::vector<EntitySound> entitySounds;
 };
 
 } // namespace iw2::game

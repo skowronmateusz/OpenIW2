@@ -1013,6 +1013,11 @@ void World::playBulletImpact(int type, int surface, const std::string& soundBase
     ++stats.bulletImpacts;
 }
 
+std::vector<MpState::EntitySound> World::mpTakeEntitySounds() {
+    if (!mp_) return {};
+    return std::exchange(mp_->entitySounds, {});
+}
+
 std::vector<MpState::BulletHit> World::mpTakeBulletHits() {
     if (!mp_) return {};
     return std::exchange(mp_->bulletHits, {});

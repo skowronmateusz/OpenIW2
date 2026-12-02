@@ -462,6 +462,20 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             w.mpRemoteExplosion(type == kEtEvents + kEventRocketExplode, weaponNameFromList(cs, getI(es, 200)),
                                 {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)},
                                 getI(es, 136) & 0xff);
+        } else if (type == kEtEvents + kEventScriptSound || type == kEtEvents + kEventScriptSoundMaster) {
+            // A script sound (playSound / playSoundAsMaster of an entity, docs/spec/net.md section 13 "Script sound events"): played once
+            // at the event's origin, by every client including the speaker's. Its sound's configstring may still be on its way: not
+            // marked as seen then, so a later snapshot of the event's life plays it.
+            const std::pair<int, int> key{number, getI(es, 84)};
+            if (seenEvents_.count(key)) {
+                live.insert(key);
+                continue;
+            }
+            const int si = getI(es, 160) & 0xff;
+            const std::string* name = si > 0 ? cfg(cs, kSoundConfigstrings + si - 1) : nullptr;
+            if (!name || name->empty()) continue;
+            live.insert(key);
+            w.mpRemoteEntitySound(*name, {getF(es, 24), getF(es, 28), getF(es, 32)});
         } else if (const int ev = type - kEtEvents; ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && ev != 0xb8) {
             // A bullet impact (docs/spec/net.md section 13): its sound, effects, the shooter's tracer once, without damage. The client's
             // own shots are not played from here: its prediction already made them (a 1.3 client has no such prediction and plays them).

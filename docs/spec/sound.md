@@ -210,7 +210,7 @@ entity gets that notify when the sound ends. Also `playsoundasmaster`, `playloca
   auto, priority 0, which may only steal priority-0 slots) were refused for as long as the shooting went on (demolition, assault on the German post). With the owner a
   burst holds one slot per shooter (tests/test_soundpool.cpp). Remaining refusals are distance culls or more distinct owners than 3D slots, as in the original.
   TODO(spec): the owners of the other callers of 0x4423d0 (playlocalsound, impact / whizby sounds, projectile explosion sounds, vehicle / turret sounds, exact script-playsound
-  event ids); the port's loops still pass `dedicated` / keep their handle, `sweepLoops` is not wired into the frame.
+  event ids in single player; the multiplayer ones are events 0xb3 / 0xb4 on a temporary entity, docs/spec/net.md section 13 "Script sound events"); the port's loops still pass `dedicated` / keep their handle, `sweepLoops` is not wired into the frame.
 
 ## Menu music and the level
 

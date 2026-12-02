@@ -1237,6 +1237,25 @@ void WorldGame::pushBulletHit(const game::MpState::BulletHit& h) {
     events_.push_back(std::move(ev));
 }
 
+// A script sound (playSound / playSoundAsMaster on an entity) as a temporary event entity for every client (docs/spec/net.md section 13
+// "Script sound events"): eType 10 + 0xb3 / 0xb4 at the entity's origin, the sound's index (configstring 590 + index) in eventParm.
+// The alias is registered as a sound configstring here, so its first use reaches the clients with its name.
+void WorldGame::pushEntitySound(const game::MpState::EntitySound& s) {
+    const int index = sounds_.index(s.alias);
+    if (index < 0) return;
+    Event ev;
+    ev.number = eventNumber();
+    if (ev.number < 0) return;
+    ev.time = serverTime();
+    ev.es.assign(size_t(net::kEntityStateSize), 0);
+    putI(ev.es, 4, kEtEvents + (s.master ? kEventScriptSoundMaster : kEventScriptSound));
+    putI(ev.es, 84, ev.time);
+    for (int k = 0; k < 3; ++k) putF(ev.es, 24 + 4 * k, s.at[size_t(k)]);
+    putI(ev.es, 160, (index + 1) & 0xff);
+    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
+    events_.push_back(std::move(ev));
+}
+
 void WorldGame::pushExplosion(const game::MpState::Explosion& ex) {
     Event ev = explosionEvent(ex.rocket, ex.weapon, ex.at, ex.dir, ex.surface);
     if (ev.number < 0) return;
@@ -1967,6 +1986,7 @@ void WorldGame::forwardToClients() {
     if (st.explosionLog.size() < explosionsSeen_) explosionsSeen_ = 0;
     for (; explosionsSeen_ < st.explosionLog.size(); ++explosionsSeen_) pushExplosion(st.explosionLog[explosionsSeen_]);
     for (const game::MpState::BulletHit& h : w_->mpTakeBulletHits()) pushBulletHit(h);
+    for (const game::MpState::EntitySound& s : w_->mpTakeEntitySounds()) pushEntitySound(s);
     if (!sendCommand) {
         printsSent_ = st.prints.size();
         chatSent_ = st.chat.size();

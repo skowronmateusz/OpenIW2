@@ -259,7 +259,8 @@ health bar here). Test: tests/test_healthoverlay.cpp.
 
 `playLocalSound(alias)` (0x80fd990) needs a client (`entity %i is not a player`) and sends only that client the sound
 command (`s <index>`): announcer lines (`tdm.gsc:1150-1172`), the hit alert, the breathing of `_healthoverlay.gsc`.
-`playSound` on an entity is positional for every client.
+`playSound` and `playSoundAsMaster` on an entity are positional for every client: the server sends them as temporary event entities
+(docs/spec/net.md section 13, "Script sound events").
 
 The command is reliable and has the letter `s` (0x73) with one number: the alias's sound index (the sound
 configstring is 590 + index), registered on first use like the other script sounds. A sound registered after the

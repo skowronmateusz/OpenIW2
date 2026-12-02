@@ -242,6 +242,13 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
     mp_->obituaryLog.push_back(ob);
 }
 
+// A script sound event of the server (docs/spec/net.md section 13): the alias at the event's origin. The slot owner is none: the
+// event entity's number is not an entity of this world.
+void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at) {
+    if (!mp_ || !mpRemote_ || alias.empty()) return;
+    startSound(alias, &at);
+}
+
 void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface) {
     if (!mp_ || !mpRemote_ || !this->weapon(weapon)) return;
     if (rocket) missileExplosionEvent(weapon, at, dir, surface);

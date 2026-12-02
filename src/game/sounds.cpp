@@ -1,5 +1,6 @@
 // Script sound built-ins and weapon sounds (docs/spec/sound.md). Mixing and output belong to the front end,
 // which installs World::playSound / World::stopSound.
+#include <cmath>
 #include <cstdio>
 #include "game/fog.h"
 #include "game/world.h"
@@ -134,8 +135,21 @@ void World::registerSoundBuiltins() {
         fogSightSq_ = lim * lim; // 0x4e96e0: the AI sight limit of linear fog (0x1c61038)
         return Value();
     });
-    vm_.registerBuiltin("playsound", [this, originOf](CallContext& c) {
+    // MP: the call is also queued for the network server, which sends it to every client as a temporary event entity (event 0xb3 for
+    // playSound, 0xb4 for playSoundAsMaster) at the entity's origin, truncated to whole units (the entity allocator 0x811efc4);
+    // docs/spec/net.md section 13 "Script sound events", docs/spec/mp-chat.md "Quick messages".
+    auto queueEntitySound = [this, originOf](const CallContext& c, bool master) {
+        if (!mp_ || mpRemote_ || c.argc() < 1) return;
+        const auto o = originOf(c);
+        if (!o) return;
+        const std::string alias = c.arg(0).toString();
+        if (alias.empty()) return;
+        mp_->entitySounds.push_back({alias, {std::trunc((*o)[0]), std::trunc((*o)[1]), std::trunc((*o)[2])}, master});
+        if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
+    };
+    vm_.registerBuiltin("playsound", [this, originOf, queueEntitySound](CallContext& c) {
         if (c.argc() > 0) noteSound(c.arg(0).toString());
+        queueEntitySound(c, false);
         const auto o = originOf(c);
         // MP: only the local client's own entity is heard without a position (docs/spec/mp-hud.md).
         const bool local = c.self.isObject() && entityOf(c.self) && entityOf(c.self)->isPlayer && (!mp_ || entityOf(c.self) == player_);
@@ -146,8 +160,9 @@ void World::registerSoundBuiltins() {
                    c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
         return Value();
     });
-    vm_.registerBuiltin("playsoundasmaster", [this, originOf](CallContext& c) {
+    vm_.registerBuiltin("playsoundasmaster", [this, originOf, queueEntitySound](CallContext& c) {
         if (c.argc() > 0) noteSound(c.arg(0).toString());
+        queueEntitySound(c, true);
         const auto o = originOf(c);
         const Entity* self = entityOf(c.self);
         startSound(c.arg(0).toString(), o ? &*o : nullptr, c.self.isObject() ? c.self.asObject() : nullptr,

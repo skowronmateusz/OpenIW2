@@ -140,6 +140,13 @@ movement and buttons keep working, and the menu takes only its execKey keys and 
   sound alias and a `QUICKMESSAGE_*` string; `doQuickMessage` (`_quickmessages.gsc:724-750`) does nothing unless the
   player is playing, sets the head icon `talkingicon` (team-only unless `level.QuickMessageToAll`), plays the alias
   on the player and calls `sayTeam` (or `sayAll`), then `pingPlayer`.
+- The voice is `self playSound(alias)` in `doQuickMessage` (`_quickmessages.gsc:60` for the all-players variant, `:72` for the team
+  variant), not a local sound: every client receives it as the script sound event of docs/spec/net.md section 13 ("Script sound
+  events"), at the speaker's position. Both teams hear it, the speaker too (no own-player test in the client handler, 0x4e18c3).
+  The aliases are `<US|UK|RU|GE>_mp_cmd_*` / `_stm_*` / `_rsp_*` rows of `soundaliases/iw_multiplayer2.csv` (channel voice,
+  type streamed, loadspec all_mp), whose files are in the localized sound archives; `game["allies"]` / `game["axis"]` choose the
+  nation (`_quickmessages.gsc:20-24`). Before openiw2 sent these events a network client heard no quick message voice at all
+  (the text, a server command, arrived); the listen host always played them.
 - TODO(spec): `pingPlayer` (method 0x52add0, compass ping of the player for its team); a no-op here.
 
 ## Deviations from the original: chat history (OpenIW2 addition)

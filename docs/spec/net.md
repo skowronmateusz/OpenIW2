@@ -1776,6 +1776,25 @@ its own shots, which its prediction already made (a 1.3 client has no prediction
 deviation, otherwise every own impact would show twice. The shooter's spread is the server's, so impacts, tracers and blood
 land where the bullets did. Killcam spectators get none of the live events (the replay brings its own).
 
+**Script sound events.** The script methods `playSound` (VA 0x5064c0 in the patch 1.3 MP executable, 0x8111d2c in the 1.3
+Linux dedicated server) and `playSoundAsMaster` (0x506570, 0x8111d9c) read only their first argument, the alias name, and
+resolve it to the sound's index (the byte of the sound configstring order, 0x811d668). Each makes a temporary event
+entity (the entity allocator 0x811efc4; eType 10 + the event) at the current origin of the entity the method is called on
+(the origin is truncated to whole units), with event 0xb3 (`playSound`) or 0xb4 (`playSoundAsMaster`), the server flag 8
+set (broadcast: every client gets the entity, whatever its distance, as with the obituary) and the sound index in
+`eventParm` (+160). The sound is therefore never tied to the receiving client: the speaker's own client, its team mates and
+the enemy team all get the same event, and a dedicated server has nobody to play it. The client's handler (event table
+MP 0x4e1998; 0xb3 at 0x4e18c3, 0xb4 at 0x4e18ed) takes the alias of that index from the sound table, looks it up
+(0x42df80), picks one of its entries (0x42e6b0) and starts it (0x44d5d0) at the event entity's number and origin; the two
+handlers differ in one flag of that call (TODO(spec): its effect; the shipped scripts use `playSound` only). The handler has
+no test of the own player, so the speaker hears its own voice as well, at its own position.
+OpenIW2: the script builtins record the call in `MpState::entitySounds` (alias, origin, master flag; at most 512 pending,
+`World::mpTakeEntitySounds`), the network server (`WorldGame::pushEntitySound`) sends each as an event entity (the alias is
+registered as a sound configstring first, so the first use of an alias reaches the clients with its name), and the client's
+`RemoteView` plays each once, positionally and without a slot owner (`World::mpRemoteEntitySound`). A sound whose
+configstring has not arrived yet is retried while the event is in the snapshots. The listen host plays the call itself,
+as the local client of the same process.
+
 **Movement events.** The server's player state to entity state copy (0x80e00d2..0x80e01b7, called with the player
 state and the entity state) walks the player state's event ring from the last sequence it copied (ps +0xc8) to the
 current one (ps +0xa4) and appends each event with its parameter to the entity's ring, except the events of the list at
