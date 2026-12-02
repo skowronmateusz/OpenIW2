@@ -99,7 +99,14 @@ void test(iw2::fs::Vfs& vfs, bool hitCase) {
         ts.flags |= 0x10u;
         ts.hitBy = threat->obj;
         ts.yaw = 3.0f;
-        stage(gunner, gun, 150.0f); // far outside the arc; straight behind, the map blocks the sight the rule needs
+        // Far outside the arc (more than 25 degrees off the gun's yaw), at a spot the gunner sees: the rule gives the turret up only with a clear sight line
+        // to the threat (0x51c260). Which spot that is depends on the gunner's pose after the warm-up battle, so look for one.
+        bool seen = false;
+        for (float off = 30.0f; off <= 330.0f && !seen; off += 10.0f) {
+            stage(gunner, gun, off);
+            seen = w.debugGunnerSightClear(gunner, *threat);
+        }
+        CHECK(seen);
         w.frame();
         CHECK(!(ts.inUse && ts.owner == gunner.obj));
         CHECK(ts.yaw == 3.0f);

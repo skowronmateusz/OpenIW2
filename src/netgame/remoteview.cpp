@@ -1,4 +1,5 @@
 // Client side of the network game; implemented from the spec (docs/spec/net.md section 11, docs/spec/mp-hud.md).
+#include "game/mpchat.h"
 #include "netgame/remoteview.h"
 
 #include <algorithm>
@@ -103,6 +104,7 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
             rp.turretMapIndex = other - kFirstMapEntity + 1;
         rp.firing = (flags & kEfFiring) != 0;
         rp.aiming = (flags & kEfAiming) != 0;
+        rp.pinged = (flags & int(game::kMpEfPinged)) != 0;
         rp.lean = getF(es, 212);  // leanf (the player state's leanf, copied at 0x80dfeff)
         // solid (+156): x/y half size, down, up + 32 in three bytes (docs/spec/net.md section 11)
         if (const int solid = getI(es, 156); solid && solid != 0xffffff) rp.boxHeight = float(((solid >> 16) & 0xff) - 32);

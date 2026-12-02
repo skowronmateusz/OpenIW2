@@ -121,7 +121,10 @@ int World::mpTeamOf(const Entity* e) const {
 int World::mpLocalTeam() const {
     if (!mp_ || mp_->localClient < 0) return 0;
     const MpClient& cl = mp_->clients[size_t(mp_->localClient)];
-    return cl.ent ? mpTeamOf(cl.ent) : 0;
+    // A network client's slot 0 has no entity (World::mpSetRemotePlayers skips it): its local view is the player entity, whose
+    // sessionteam the front end takes from the snapshot's client state.
+    const Entity* e = cl.ent ? cl.ent : mpRemote_ ? player_ : nullptr;
+    return e ? mpTeamOf(e) : 0;
 }
 
 std::vector<MpObituary> World::takeMpObituaries() {

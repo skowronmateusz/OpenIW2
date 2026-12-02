@@ -10940,7 +10940,8 @@ int main(int argc, char** argv) {
                             if (pa < 0.0f || pingA != 1.0f) {
                                 Quad2D q{ix, iy, ix + icon, iy + icon};
                                 std::memcpy(q.rgba, col, 4);
-                                q.texture = tex;
+                                // Quick-message ping (0x4db641..0x4db67b): the arrow blinks with objective_friendly_chat.
+                                q.texture = !tanks && game::mpCompassPingBlinkOn(m.chatPingEndMs, now) ? materialTexture("objective_friendly_chat") : tex;
                                 q.rotDeg = rot;
                                 out.push_back(q);
                             }

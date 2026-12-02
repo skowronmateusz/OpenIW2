@@ -656,6 +656,7 @@ public:
         // animation's weapon position and its walk (docs/spec/mp-players.md "Aiming and the walk of a puppet").
         bool aiming = false;
         float lean = 0;
+        bool pinged = false;   // entity flag 0x400000 (pingPlayer; docs/spec/mp-chat.md "Compass ping")
     };
     void mpStartRemote();
     void mpSetRemotePlayers(const std::vector<RemotePlayer>& players);
@@ -767,6 +768,13 @@ public:
     Entity& debugSpawn(const std::string& classname) { return spawnEntity(classname); }
     Entity* debugEntity(int number) { return entityByNumber(number); }
     // The actor's current enemy (nullptr: none) and whether the eye-to-eye sight line to it is clear (IW2_ACTOR_TRACE).
+    // The gunner's sight test of the turret target choice (0x51c260 as World::turretGunnerThink uses it): eye to eye, mask 0x801803,
+    // not through smoke below 0.2.
+    bool debugGunnerSightClear(Entity& gunner, Entity& x) {
+        x.eyeFrameMs = -1; // the eye is cached per frame; x may have been moved in this one
+        const Vec3 from = sightEye(gunner, nullptr), to = sightEye(x, nullptr);
+        return !collision_->sightBlocked(from, to, {0, 0, 0}, {0, 0, 0}, 0x801803, gunner.number, x.number) && !(fxVisibility(from, to) < 0.2f);
+    }
     Entity* debugEnemy(Entity& e, bool* sight) {
         Entity* en = entityOf(e.obj->get("enemy"));
         if (sight) *sight = en && canSee(e, *en);
@@ -1238,7 +1246,9 @@ public:
     // Compass friendlies (ownerdraw 87, server 0x4db2ee..0x4db37b): with drawcompassfriendlies (0x4f4450, flag 0x1c61050) on, every
     // living ally actor whose `drawoncompass` field (actor +0x2120) is set is listed with its origin and yaw.
     // pingEndMs: the entry's sound-ping end (0xf79a88 +16, 0 = none), read by the friendly pass of 0x4c0f20.
-    struct CompassMarker { Vec3 pos{}; float yaw = 0; int64_t pingEndMs = 0; };
+    // chatPingEndMs: the compass slot's quick-message ping time (docs/spec/mp-chat.md "Compass ping"; 0 = none): while it lies ahead the
+    // arrow blinks with objective_friendly_chat (game::mpCompassPingBlinkOn).
+    struct CompassMarker { Vec3 pos{}; float yaw = 0; int64_t pingEndMs = 0; int64_t chatPingEndMs = 0; };
     std::vector<CompassMarker> compassFriendlies() const;
     // Compass sound pings (0x4c0e20): an actor's weapon fire (EV_FIRE_WEAPON 0x4b7800 -> 0x4b79bb, length of the fire sound) and an
     // actor's MG42 fire (0x4bb0b6, 50 ms at the turret origin). Axis actors' pings are drawn by ownerdraw 87 (compassping_enemyfiring).
@@ -2344,6 +2354,8 @@ private:
     std::string northYaw_ = "0";
     bool drawCompassFriendlies_ = true; // level init (VA 0x4d9c83 in the patch 1.3 SP executable) sets the flag to 1; the builtin only toggles it
     CompassPings compassPings_;
+    // The compass slots' quick-message ping times by client (0x4db175..0x4db189: re-armed by compassFriendlies).
+    mutable std::map<int, int64_t> compassChatPingEnd_;
     int crosshairTarget_ = -1; // ps+0x8678 as an entity number (updateCrosshairTarget)
     std::vector<FxSightBlocker> fxSightBlockers_;
     int nextEntityNumber_ = 0;

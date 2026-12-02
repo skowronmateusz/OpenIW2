@@ -92,8 +92,9 @@ Every frame per turret: nothing while a player uses it; the fire countdown drops
   more enemy sentient per frame (round robin; turret team 1 → allies, 2 → axis, others none) and switch when it is valid
   and closer. Valid (0x51c2c0): closer than maxRange², aimable inside the arcs from `tag_flash` (0x51ba20: the eye,
   else the origin + 2, else the eye at pitch 0), clear trace (mask 0x801). Else the script target, else idle.
-- AI gunner: the gunner's enemy while known (visible or within the suppression time) and in range, else the script
-  target, else idle (simplified, see TODO).
+- AI gunner: the rules of 0x51c630 (automatic) and 0x51cc80 (manual), see "Gunner target choice" below: the gunner's
+  enemy when visible and aimable, the remembered threat (+0x60) and the suppression of the engaged sentient's last known
+  position, the script target, else idle; a result of 0 makes the gunner give the turret up (0x54b020).
 - AI flag without a gunner: state 0. Manual without a gunner: the script target in range, else idle.
 
 Engaging a sentient (0x51bef0): a new target restarts the engagement clock. Until the yaw convergence time has passed
@@ -107,9 +108,38 @@ Turning (0x51b610 / 0x51b4e0): with a target, the rate that reaches the wanted a
 convergence time (else one frame), clamped to the weapon's min/max vert/hor turn speeds; without one 200°/s. The
 turret angles (entity +0x70 pitch, +0x74 yaw, relative) are published as `$turretangles` for the renderer.
 
-`shootturret` (0x51b250 → 0x51ada0): countdown = fireTime · 3; a bullet from `tag_flash`, towards the aim point with a
-random offset of up to 8 units across the line of fire (0x5501e0) when it stays within 0.95 of the barrel direction,
-else along the barrel; spread aiSpread (playerSpread for a player), range 8192. The aim-point step is chosen by the
+### Turret shot (0x51b250 → 0x51ada0; `World::shootTurret`, `src/game/turretshot.h`)
+
+`shootturret` (0x51b250 → 0x51ada0): countdown = fireTime · 3; a bullet from `tag_flash` along the barrel, or towards
+the aim point (turret info +0x18) when all of the following hold. VAs in the patch 1.3 SP executable.
+- The aim-point step is enabled (the third argument, below).
+- Flag 0x80 of the turret info is written first (0x51ae0b..0x51ae5b): set when the dot of the barrel direction and aim point
+  − muzzle is not above 0, cleared otherwise. No reader of it was found in the turret code.
+- An engaged entity (+0x14) exists and the barrel, as it points now, meets it (0x51acf0): a segment from the muzzle along
+  the barrel, as long as the distance from the muzzle to the entity's origin, tested against that one entity by 0x44c5b0
+  with a zero box and every contents bit. An entity without contents (a `script_origin` target, a dead actor) never passes,
+  so a turret given such a target by `settargetentity` shoots straight down the barrel. Sentients are tested with their
+  linked box (-15, -15, 0)..(15, 15, 72 for actors / the stance height for the player). TODO(spec): the clip model trace
+  of other entities (0x44b260 / 0x4191a0 after the box overlap) is not modelled; they count as not met.
+Then the point (0x51ae9d..0x51aec4): while the yaw convergence time is still running (+0x54 + +0x24 − level time > 0;
++0x54 is the yaw convergence time in ms, the setup stores it at 0x51e26a) or the smoke visibility from the muzzle to the
+aim point (0x48b090) is below 0.2 (0x592020), the near miss 0x550740; otherwise the small offset 0x5501e0. Either result
+replaces the barrel direction only when its dot with it is above 0.95 (0x59238c). With v the unit vector muzzle → aim
+point, up the muzzle frame's third axis and c = unit(v × up), both draw two rand() values u1, u2 (state >> 17, / 32768) in
+that order:
+- 0x5501e0: aim point + (2 u1 − 1) · 8 · c + (2 u2 − 1) · 8 · up (8: 0x592010).
+- 0x550740: aim point − 16 · v (0x5a5be8 = 15, + 1) + side · sqrt(1350) · c (0x592188 through the square root 0x565e40,
+  cached in 0x5a9924 whose 6969.0 marks "not computed") + (2 u2 − 1) · 3 · up (0x592028); side is −1 when u1 ≤ 0.5
+  (0x592180), else +1. At 300 units this is about 7° off the aim point, at 40 units it leaves the 0.95 cone, so a gunner
+  close to his target fires along the barrel until the convergence time is over.
+The bullet's end (0x5312b0 → 0x531210, range 8192): muzzle + 8192 · direction + the disc of 0x531170 (angle r1 · 360 / 32768
+degrees, radius r2 / 32768, two more draws) scaled by tan(spread) · 8192 on the frame's right and up axes; the frame keeps
+its own right and up after the forward axis is replaced. Spread is aiSpread (+0x84), or playerSpread (+0x88) when the user is a
+client (+0xfc). All draws use the game's rand() state (0x5a56f4). Projectile weapons (weaponType ≠ 0) go to 0x531a40
+instead; every shipped weapon file of class `turret` is a bullet weapon, so that path is not ported. Tests
+`tests/test_turretshot.cpp`, `tests/test_turretshotworld.cpp`.
+
+The aim-point step is chosen by the
 third argument of 0x51ada0 (tested at 0x51ae05): 0x51b250 passes 0 when the turret's user is a client (user +0xfc set,
 0x51b26e..0x51b27c) and the turret's flag 0x40 otherwise (0x51b296..0x51b2a5). So a player on a turret always shoots
 along the barrel, even when an engaged target and flag 0x40 are still on the turret from an AI gunner or a script
@@ -273,14 +303,27 @@ impulse of the player weapon is zero for them.
    it is nearly invisible; the jitter above is the visible part. Constants checked in the 1.3 executable: 18 / 16 / 10 degree
    gains, 8 pi / 15 pi / 12 pi rates, 600 ms time base.
 
+## useby and freeing a turret
+
+- `useby(user)` (0x4ef020) notifies "trigger" with the user, then runs the entity type's use function from the handler table
+  (0x5a5740, 11 words per type): both turret types (handlers 20 and 21, words 220 and 231) use 0x51db50, the same function
+  that puts the player on the gun. It has no test for a user already on the turret, so a player on the gun gets on again: the
+  saved origin (+0x74) and stance (+0x68) are taken from where he is now. Port: the `useby` builtin calls
+  `World::playerUseTurret` for the player (single player and the network server; not in a network client).
+- G_FreeEntity (0x4d7c30) runs 0x51da40 for an entity with turret info (+0x10c, test at 0x4d7e60): a client user gets off
+  through 0x51b3d0 (stance and saved origin + 1 back, as getting off with the use key), an actor user gives the turret up
+  (0x54b020); then the info is freed. No other turret is touched, so a turret whose target entity is freed keeps the pointer.
+  Port: `World::thinkPlayerTurret` does the client release when it finds its turret freed (no notify: the object is gone).
+- toujane_ride.gsc:856..862 relies on both: when the player is on that MG (defend_mg42), the script uses it
+  for him again, makes it unusable and deletes it, so the player is put down where he stands behind the gun.
+- Test `tests/test_turretshotworld.cpp`.
+
 ## Not implemented (TODO)
 
-- Full AI gunner rules of 0x51c630 / 0x51cc80 (remembered target +0x60, suppression and visibility from node
-  visibility, the 65536 distance check, giving up the turret 0x54b020); here simplified as above.
-- Turret bone rotation (tag positions ignore the turret angles), the near-miss spread 0x550740 before convergence,
-  the 0x48b090 visibility value, the bullet spread distribution (0x531210), drop pitch flags 0x100…0x400, projectile
-  turret weapons, and turret fire sounds/effects (0x4d8020).
-- `restoredefaultdroppitch` (0x51cf10), player use of turrets (`useby`, `maketurretusable` effects).
+- The muzzle frame of a client user: 0x51ab60 takes the frame from the player's view (0x4e8b70) when the user is a client
+  (+0xfc); openiw2 uses the tag_flash position and the turret angles for every user.
+- Projectile turret weapons (0x531a40 from the turret shot); no shipped `turret` class weapon is one.
+- See the TODO(spec) markers above for the remaining open points.
 
 ## Hint strings (sethintstring 0x4f0ec0)
 
@@ -429,7 +472,12 @@ What the client learns (VAs in the 1.3 Linux dedicated server; player-state offs
   (`TurretState::stopSounds`), and the network client takes the shots, the stop sound and the loop from the newer
   snapshot of its drawn pair (`RemoteView::turretEvents`, `World::mpSetRemoteTurretSound`), only from a snapshot newer
   than the last one checked (the pair steps back with a clock reset); its world runs no fire countdown sound of its own. The own turret plays loopFireSoundPlayer / stopFireSoundPlayer instead of the sent
-  loopFireSound / stopFireSound (TODO(spec): where the 1.3 cgame makes that choice). Test:
+  loopFireSound / stopFireSound, as the single-player server does for a client user (0x51b5c0). The 1.3 MP server sends only
+  loopFireSound / stopFireSound; in the patch 1.3 MP executable the field table names def +0xb4 / +0xbc (0x5dbab4 / 0x5dbacc),
+  no instruction reads those offsets from a def loaded through the def table 0x1728200 (the nearby +0xb0 / +0xb4 reads, e.g.
+  0x4c3ff0, are the cgame weapon info array 0x14b5c00), and the fire event's own-turret flag goes only to the muzzle flash.
+  TODO(spec): whether the 1.3 MP gunner hears the player variants at all (a def reached through a helper call was not
+  followed). Test:
   tests/test_mpturretview.cpp (for the gunner's and a watcher's front end: a stretch without snapshots while attack
   is held keeps the loop and plays no stop sound; the release plays the stop sound once and ends the loop; the watcher
   hears loopFireSound, the gunner loopFireSoundPlayer; an older snapshot and the newer one again replay nothing).

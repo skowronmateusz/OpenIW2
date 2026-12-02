@@ -376,6 +376,7 @@ void worldRoundTrip() {
         const uint32_t v17 = 17;
         std::memcpy(old.body.data() + sizeof iw2::game::kStateMagic, &v17, 4);
         iw2::script::StateWriter blockOnly; // a format 17 stream ends before the block
+        blockOnly.version = 18;
         iw2::game::writeClientMove(blockOnly, a.clientMove);
         old.body.resize(old.body.size() - blockOnly.bytes.size());
         iw2::game::World c(vfs, ls.info.mapName);
@@ -577,6 +578,7 @@ void clientMoveRoundTrip() {
     ps.mantling = true;
     ps.mantleFlags = 5;
     ps.eventSeq = 9; // not saved
+    ps.lastViewYaw = 37.5f; // format 19
     iw2::script::StateWriter w;
     iw2::game::writeClientMove(w, iw2::game::captureClientMove(ps, -30.0f, 181.0f));
     iw2::game::writeClientMove(w, iw2::game::SavedClientMove{}); // an absent block is one byte
@@ -596,6 +598,18 @@ void clientMoveRoundTrip() {
     CHECK(now.jumping && now.jumpOriginZ == 55.0f && now.ads && now.holdingBreath && now.breathTimerMs == 700);
     CHECK(now.proneYaw == 91.0f && now.bobCycle == 77 && now.mantling && now.mantleFlags == 5u);
     CHECK(m.pitch == -30.0f && m.yaw == 181.0f);
+    CHECK(now.lastViewYaw == 37.5f);
+    // Format 18 has no lastViewYaw: it reads as the saved view yaw.
+    {
+        iw2::script::StateWriter w18;
+        w18.version = 18;
+        iw2::game::writeClientMove(w18, iw2::game::captureClientMove(ps, -30.0f, 181.0f));
+        iw2::script::StateReader r18(w18.bytes.data(), w18.bytes.size());
+        r18.version = 18;
+        const iw2::game::SavedClientMove m18 = iw2::game::readClientMove(r18);
+        CHECK(m18.present && m18.ps.lastViewYaw == 181.0f && r18.atEnd());
+        CHECK(w.bytes.size() - 1 == w18.bytes.size() + 4); // the absent block byte, and 4 bytes of the new field
+    }
     // "no transition running" stays -1
     ps.transitionStartMs = -1;
     iw2::script::StateWriter w2;

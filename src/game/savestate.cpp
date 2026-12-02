@@ -657,6 +657,7 @@ void writeClientMove(StateWriter& w, const SavedClientMove& m) {
     SavedClientMove c = m;
     MoveOut io{w};
     moveFields(io, c.ps, c.pitch, c.yaw);
+    if (w.version >= 19) w.f32(c.ps.lastViewYaw); // version 19: the view yaw the last step ended with (ps+0xec, the prone turn's push back)
 }
 
 SavedClientMove readClientMove(StateReader& r) {
@@ -665,6 +666,8 @@ SavedClientMove readClientMove(StateReader& r) {
     if (!m.present) return m;
     MoveIn io{r};
     moveFields(io, m.ps, m.pitch, m.yaw);
+    // Version 18 has no field: the saved view yaw stands in for it (the yaw the step ended with when nothing pushed it back).
+    m.ps.lastViewYaw = r.version >= 19 ? r.f32() : m.yaw;
     return m;
 }
 

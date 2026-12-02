@@ -1,5 +1,7 @@
 // Network client view of a multiplayer map (docs/spec/net.md section 10): the server runs the game, this world only
 // shows the map, the local player and the other players as puppets placed from snapshots.
+#include "game/mpchat.h"
+#include <limits>
 #include "game/bytedirs.h"
 #include "game/mpgame.h"
 #include "game/mpplayers.h"
@@ -80,6 +82,8 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
         cl.ent->obj->set("sessionstate", Value(p.hidden ? "spectator" : p.dead ? "dead" : "playing"));
         cl.ent->obj->set("health", Value(int32_t(p.dead ? 0 : 100)));
         cl.ent->obj->set("$clipheight", Value(p.boxHeight));
+        // The snapshot's entity flag 0x400000 stands for the server's ping time: set while it is on (mpPingFlag in compassFriendlies).
+        cl.pingEndMs = p.pinged ? std::numeric_limits<int64_t>::max() : 0;
         // The animation input as the server's (stance and moves; src/game/mpplayers.cpp derives the rest).
         if (MpPlayerInput* pi = mpPlayerInput(p.client)) {
             pi->valid = true;

@@ -4,6 +4,7 @@
 // usable entity (0x534d40), the press (0x5343d0 → 0x5342b0 → 0x5341a0), and turrets used by the player (use
 // 0x51db50, think 0x51b5c0, release 0x51b3d0).
 #include "game/itempickup.h"
+#include "game/mpchat.h"
 #include "game/pickupprompt.h"
 #include "game/world.h"
 #include "game/pmove.h"
@@ -505,10 +506,25 @@ void World::thinkPlayerTurret() {
     if (mpRemote_) return;
     if (!playerOnTurret() || !playerTurret_) return;
     Entity& t = *playerTurret_;
-    if (t.obj->removed || !t.turret) { // 0x51da40: a freed turret releases its user
+    if (t.obj->removed || !t.turret) {
+        // G_FreeEntity (0x4d7e60) runs 0x51da40 for an entity with turret info: a client user gets off through 0x51b3d0 (stance and
+        // origin back as in releasePlayerTurret), an actor user gives the turret up (0x54b020). The script object is gone, so no notify.
+        if (t.turret) {
+            TurretState& ts = *t.turret;
+            ts.fireCountdownMs = 0;
+            TurretRelease r;
+            r.stance = ts.savedStance;
+            ts.savedStance = -1;
+            r.origin = {ts.savedOrigin[0], ts.savedOrigin[1], ts.savedOrigin[2] + 1.0f};
+            player_->obj->set("origin", Value(r.origin));
+            turretRelease_ = r;
+            ts.inUse = false;
+            ts.owner.reset();
+        }
         playerEFlags_ &= ~0x300u;
         playerTurret_ = nullptr;
         playerUseState_ = 0;
+        playerViewLocked_ = 0;
         return;
     }
     TurretState& ts = *t.turret;
@@ -542,7 +558,7 @@ void World::thinkPlayerTurret() {
     // The player variants (loopFireSoundPlayer / stopFireSoundPlayer, the "local" channel: no position) belong to the gunner this
     // process shows. A bot or a network client on the gun (the server's per-client think swaps it in as player_) sounds as
     // the turret: loopFireSound / stopFireSound at the turret, so it attenuates with the distance (docs/spec/turrets.md
-    // "Multiplayer"). TODO(spec): the original's cgame choice of the variant (see mpSetRemoteTurretSound).
+    // "Multiplayer"). TODO(spec): whether the 1.3 MP gunner hears the player variants at all (see mpSetRemoteTurretSound).
     const bool localGunner = !mp_ || (size_t(mp_->localClient) < mp_->clients.size() && mp_->clients[size_t(mp_->localClient)].ent == player_);
     turretFireSound(t, localGunner);
 }
@@ -590,8 +606,9 @@ namespace iw2::game {
 // The item ammo rules (random 0x370/0x374 ranges, caps) and the pickup events 0x90/0x91 are modelled (resolveItemAmmo, raisePickupEvent).
 // TODO(spec): [stays: not sent by the port] the "menu_show_notify" the pickup sends to the client (argument 4 when the weapon's
 // offhandClass is set, else 1; 0x5217d0..0x521832): it touches the fade time of HUD menu 1 or 4 (see the front end), which the pickup
-// events only approximate. TODO(spec): BG_CanItemBeGrabbed (0x4fad50) also needs room for rounds (0x4dcc00 > 0) for a weapon the player
-// does not own when it is used (0x4fade2); the refusal then prints the can't-get-primary message (0x521bc9). Not checked here.
+// events only approximate. By use, BG_CanItemBeGrabbed (0x4fad50, called from Touch_Item at 0x521b2a after the "touch" notify of
+// the use branch) also needs room for rounds (0x4dcc00 > 0) for a weapon the player does not own (0x4fade2); a refusal takes nothing
+// and, for a weapon of slot class 1 or 2 (def +0x80, 0x521bab..0x521bc3), prints GAME_CANT_GET_PRIMARY_WEAP_MESSAGE (0x521bc9).
 void World::pickUpWeaponItem(Entity& item) {
     const std::string w = lowerStr(item.classname.substr(7));
     if (!player_ || !weapon(w)) return;
@@ -601,6 +618,12 @@ void World::pickUpWeaponItem(Entity& item) {
     if (inv.owned.count(w)) {
         // The weapon is owned: only its rounds are taken (pickUpOwnedWeapon, 0x521656). The multiplayer pickup keeps its own flow.
         if (!mp_ && pickUpOwnedWeapon(item, w, true)) freeEntity(item);
+        return;
+    }
+    // 0x521b2a: room for rounds of the new weapon (single player; the multiplayer pickup keeps its own flow).
+    if (!mp_ && !canGrabWeaponItem(false, false, false, weaponRoom(inv, w))) {
+        const std::string sl = lowerStr(weaponField(w, "weaponSlot"));
+        if (sl == "primary" || sl == "primaryb") clientCommands_.push_back({"gm", "GAME_CANT_GET_PRIMARY_WEAP_MESSAGE"});
         return;
     }
     Entity* droppedItem = nullptr; // the swapped-out weapon item, the second "trigger" argument (0x521637..0x521651)
@@ -730,6 +753,12 @@ std::vector<World::CompassMarker> World::compassFriendlies() const {
             const Value ang = cl.ent->obj->get("angles");
             if (ang.isVector()) m.yaw = ang.asVector()[1];
             m.pingEndMs = compassPings_.endMs(cl.ent->number);
+            // The quick-message ping (0x4db145..0x4db189): a teammate whose entity carries flag 0x400000 re-arms its slot's time
+            // to now + 3000 once the slot's time has run out. On the server the flag is the client's pingEndMs; a network client
+            // keeps the snapshot's flag there (World::mpSetRemotePlayers).
+            int64_t& slot = compassChatPingEnd_[int(i)];
+            slot = mpCompassPingRearm(slot, timeMs_, mpPingFlag(cl.pingEndMs, timeMs_));
+            m.chatPingEndMs = slot;
             out.push_back(m);
         }
         return out;

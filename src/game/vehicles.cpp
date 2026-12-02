@@ -1422,6 +1422,9 @@ void World::registerVehicleBuiltins() {
             // trigger_hurt (handlers 6 / 7, use function 0x529280) toggles between off (6) and on (7).
             if (e->classname == "trigger_hurt") e->obj->set("$hurtOff", Value(!e->obj->get("$hurtOff").truthy()));
             if (e->classname == "trigger_damage") triggerDamageUse(*e); // entity type 8 use function 0x529450
+            // Turrets (handlers 20 / 21) use 0x51db50: the user gets on, with no test of a user already on it, so a player on the
+            // gun gets on again and its saved origin and stance are taken anew (toujane_ride.gsc:859 does this before deleting the gun).
+            if (e->turret && !e->obj->removed && user == player_ && !mpRemote_) playerUseTurret(*e);
         }
         return Value();
     });

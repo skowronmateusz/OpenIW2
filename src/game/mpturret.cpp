@@ -165,8 +165,9 @@ void World::mpRemoteTurretFire(Entity& turret) {
 void World::mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop) {
     if (!mpRemote_ || !turret.turret || turret.obj->removed) return;
     TurretState& ts = *turret.turret;
-    // The own turret plays the player variants (TODO(spec): where the 1.3 cgame picks loopFireSoundPlayer /
-    // stopFireSoundPlayer for the local gunner; the server sends loopFireSound and stopFireSound, docs/spec/turrets.md).
+    // The own turret plays the player variants as in single player (0x51b5c0 picks them for a client user). The 1.3 MP server
+    // sends loopFireSound / stopFireSound only, and no read of weapon def +0xb4 / +0xbc through the 1.3 MP def table was found
+    // (docs/spec/turrets.md "Multiplayer"). TODO(spec): whether the 1.3 MP gunner hears the player variants at all.
     const bool own = playerOnTurret() && playerTurret_ == &turret;
     auto variant = [&](const std::string& alias, const char* key, const char* playerKey) {
         if (!own || alias.empty() || alias != weaponField(ts.weapon, key)) return alias;

@@ -1,5 +1,6 @@
 // The multiplayer World behind the network server core; implemented from the spec (docs/spec/net.md sections 7, 8
 // and 11, docs/spec/mp-hud.md, docs/spec/mp-chat.md).
+#include "game/mpchat.h"
 #include "netgame/worldgame.h"
 
 #include <algorithm>
@@ -1090,6 +1091,10 @@ void WorldGame::writePlayerEntity(std::vector<uint8_t>& es, int client, const En
     // state copy does (0x80dfec3..0x80dfef3); the puppets' walk and weapon position follow it (docs/spec/mp-players.md).
     if (client >= 0 && size_t(client) < w_->mpState().clients.size() && w_->mpState().clients[size_t(client)].view.adsHeld)
         flags |= kEfAiming;
+    // pingPlayer (docs/spec/mp-chat.md "Compass ping"): entity flag 0x400000 while the client's ping time lies ahead.
+    if (client >= 0 && size_t(client) < w_->mpState().clients.size() &&
+        game::mpPingFlag(w_->mpState().clients[size_t(client)].pingEndMs, w_->timeMs()))
+        flags |= int(game::kMpEfPinged);
     if (const game::MpPlayerInput* pi = w_->mpPlayerInput(client); pi && pi->valid) {
         if (pi->move.viewHeightTarget <= 11) flags |= kEfProne;
         else if (pi->move.viewHeightTarget <= 40) flags |= kEfCrouch;

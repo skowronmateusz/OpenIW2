@@ -1,11 +1,11 @@
 // Turret think (0x51d250 and helpers, docs/spec/turrets.md "Turret think"): target choice, convergence, firing
 // state and turning for automatic turrets and AI gunners, and shootturret.
 #include "game/world.h"
+#include "game/turretshot.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <random>
 
 namespace iw2::game {
 
@@ -17,7 +17,6 @@ Vec3 sub(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] 
 Vec3 add(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vec3 scale(const Vec3& a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
 float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-Vec3 cross(const Vec3& a, const Vec3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 Vec3 normalized(Vec3 v) {
     const float l = std::sqrt(dot(v, v));
     return l > 0 ? scale(v, 1.0f / l) : v;
@@ -52,21 +51,15 @@ float weaponNumber(const std::map<std::string, std::string>* w, const char* key)
     return it == w->end() ? 0.0f : float(std::atof(it->second.c_str()));
 }
 
-std::mt19937& turretRng() {
-    static std::mt19937 rng(0x269ec3);
-    return rng;
-}
 // The gunner has arrived: flag 0x20 and the slide offsets at 0 (0x51c644.., 0x51cc9e..).
 bool gunnerArrived(const TurretState& ts) {
     return (ts.flags & 0x20u) && ts.gunnerOriginOffset[0] == 0.0f && ts.gunnerOriginOffset[1] == 0.0f && ts.gunnerOriginOffset[2] == 0.0f;
 }
 
-float rand11() { return std::uniform_real_distribution<float>(-1.0f, 1.0f)(turretRng()); }
-
 } // namespace
 
-// World position of a model tag on the turret (bind/animation pose through the entity angles; the turret bone
-// rotation the client applies is not modelled, TODO).
+// World position of a model tag on the turret: the pose includes the turret bone controls (pitch, yaw and drop, World::turretBoneControls)
+// through the entity angles (World::entityBones).
 bool World::turretTag(Entity& t, const char* tag, Vec3& pos) {
     const auto bones = entityBones(t);
     auto it = bones.find(tag);
@@ -334,10 +327,12 @@ int World::debugFireTurrets() {
     return n;
 }
 
-// One shot (0x51b250 → 0x51ada0): countdown = fireTime · 3; from tag_flash towards the aim point with a random
-// offset of up to 8 units on the two axes across the line of fire (0x5501e0) when engaging a target, else along the
-// barrel; bullet spread aiSpread (AI or no gunner) or playerSpread, range 8192.
+// One shot (0x51b250 → 0x51ada0): countdown = fireTime · 3; a bullet from tag_flash along the barrel, or, with the aim flag and
+// the barrel on the engaged entity, towards the aim point (offset 0x5501e0, or the near miss 0x550740 while converging or in smoke);
+// the end point gets the spread disc (0x531210) of aiSpread (AI or no gunner) or playerSpread, range 8192.
+// docs/spec/turrets.md "Turret shot".
 void World::shootTurret(Entity& t) {
+    namespace ts_ = turretshot;
     TurretState& ts = *t.turret;
     const auto* w = weapon(ts.weapon);
     ts.fireCountdownMs = int(weaponNumber(w, "firetime") * 1000.0f) * 3;
@@ -348,28 +343,51 @@ void World::shootTurret(Entity& t) {
         return;
     }
     const Vec3 base = t.obj->get("angles").asVector();
-    Vec3 dir = forwardOf({base[0] + ts.pitch, base[1] + ts.yaw, 0});
+    // The muzzle frame (0x51ab60): forward along the barrel, right and up of the same angles (no roll).
+    const Axis frame = anglesAxis({base[0] + ts.pitch, base[1] + ts.yaw, 0});
+    const Vec3 right{-frame[1][0], -frame[1][1], -frame[1][2]}, up = frame[2];
+    Vec3 dir = frame[0];
     Entity* target = ts.engaged ? entityOf(Value(ts.engaged)) : nullptr;
+    if (target && target->obj->removed) target = nullptr;
     // 0x51b250 passes the aim flag only for a user that is not a client (+0xfc): for the player it is 0, so the player's
     // shots always go along the barrel, even when an AI gunner or a script left an engaged target and flag 0x40 behind.
     Entity* owner = ts.inUse && ts.owner ? entityOf(Value(ts.owner)) : nullptr;
     const bool clientUser = owner && owner->isPlayer;
-    if (target && (ts.flags & 0x40u) && !clientUser) {
-        const Vec3 d = normalized(sub(ts.aimPoint, muzzle));
-        const Vec3 up{0, 0, 1};
-        const Vec3 across = normalized(cross(d, up));
-        const Vec3 p = add(ts.aimPoint, add(scale(across, rand11() * 8.0f), scale(up, rand11() * 8.0f)));
-        const Vec3 nd = normalized(sub(p, muzzle));
-        if (dot(nd, dir) > 0.95f) dir = nd;
+    if ((ts.flags & 0x40u) && !clientUser) {
+        // 0x51ae0b..0x51ae5b: flag 0x80 is set when the aim point is not in front of the muzzle (dot <= 0). No reader of it
+        // was found in the turret code.
+        if (ts_::dot(ts_::sub(ts.aimPoint, muzzle), dir) > 0.0f) ts.flags &= ~0x80u;
+        else ts.flags |= 0x80u;
+        const float vis = fxVisibility(muzzle, ts.aimPoint); // 0x48b090 from the muzzle to the aim point
+        const int64_t left = ts.engageStartMs + int64_t(ts.yawConvergenceTime * 1000.0f) - timeMs_; // +0x24 + +0x54 - level time
+        bool onTarget = false;
+        if (target) { // 0x51acf0
+            const Vec3 o = target->obj->get("origin").asVector();
+            const Vec3 d = ts_::sub(o, muzzle);
+            const Vec3 end = ts_::madd(muzzle, dir, std::sqrt(ts_::dot(d, d)));
+            // Sentients are linked with the box (-15, -15, 0)..(15, 15, height) (World::syncEntityClips); an entity without
+            // contents (a script_origin, a dead actor) is never met. TODO(spec): the clip model trace of other entities
+            // (0x44b260 / 0x4191a0, brush models and models with contents) is not modelled; they count as not met.
+            if (isSentient(*target) && isAlive(*target) && entityContents(*target) != 0) {
+                const float h = target->isActor ? 72.0f : playerClipHeight(*target);
+                onTarget = ts_::segmentHitsBox(muzzle, end, {o[0] - 15.0f, o[1] - 15.0f, o[2]}, {o[0] + 15.0f, o[1] + 15.0f, o[2] + h});
+            }
+        }
+        const ts_::AimStep step = ts_::aimStep(true, onTarget, left, vis);
+        if (step != ts_::AimStep::Barrel) {
+            const float u1 = ts_::unitDraw(nextRand()), u2 = ts_::unitDraw(nextRand());
+            const Vec3 nd = step == ts_::AimStep::NearMiss ? ts_::nearMissDir(ts.aimPoint, muzzle, up, u1, u2)
+                                                           : ts_::offsetDir(ts.aimPoint, muzzle, up, u1, u2);
+            if (ts_::keepsCone(nd, dir)) dir = nd;
+        }
     }
-    // Bullet spread in degrees (0x531210; the cone distribution is inferred).
-    const bool player = ts.inUse && ts.owner && entityOf(Value(ts.owner)) && entityOf(Value(ts.owner))->isPlayer;
-    const float spread = (player ? ts.playerSpread : ts.aiSpread) * float(M_PI) / 180.0f;
-    const Vec3 a = toAngles(dir);
-    const Vec3 sd = forwardOf({a[0] + rand11() * spread * 180.0f / float(M_PI), a[1] + rand11() * spread * 180.0f / float(M_PI), 0});
+    // Bullet end (0x5312b0 → 0x531210): spread playerSpread (+0x88) for a client user, else aiSpread (+0x84).
+    const float spread = clientUser ? ts.playerSpread : ts.aiSpread;
+    const int r1 = nextRand(), r2 = nextRand();
+    const Vec3 shotEnd = ts_::bulletEnd(muzzle, dir, right, up, spread, r1, r2);
     // The damage attacker is the turret's user, or the world without one (0x51ada0 → 0x5312b0).
     Entity* user = ts.inUse && ts.owner ? entityOf(Value(ts.owner)) : nullptr;
-    fireBullet(t, muzzle, add(muzzle, scale(sd, 8192.0f)), weaponDamage(ts.weapon), user, ts.weapon);
+    fireBullet(t, muzzle, shotEnd, weaponDamage(ts.weapon), user, ts.weapon);
     // A client's turret fire is heard by the bots as its own shots are (docs/spec/mp-bots.md "Hearing").
     if (mp_ && user && user->isPlayer)
         if (const int cl = mpClientOf(*user); cl >= 0) {
@@ -386,9 +404,11 @@ void World::shootTurret(Entity& t) {
     // The same event (0x4bb069..0x4bb0b6) pings the compass for the entity at es +0xa4 (the turret user) when it is an actor (type 9):
     // 50 ms at the turret's origin (centity +0x148) through 0x4c0e20. The centity byte +0x140 it tests is "present in the
     // current snapshot": 0x4a4336 clears it on every entity of the old snapshot and sets it for the new snapshot's entities and the
-    // own player. The ping is skipped when the event entity's number equals the snapshot ps word +0x570; ps +0x570 is not the turret
-    // link (turret use writes ps +0x568, 0x51db8d) and is not identified, so the skip is not modelled.
-    // TODO(spec): ps +0x570, and the snapshot membership of the user (the server's PVS / broadcast test; every actor counts as in it).
+    // own player. The ping is skipped when the entity number in the event's entity state (+0xa8) equals the snapshot word +0x570. The
+    // snapshot's player state starts 8 bytes in (the fire handler 0x4b789e tests the eFlags ps+0x7c at snapshot +0x84), so +0x570 is ps
+    // +0x568, the turret the local player is on (written by the turret use, 0x51db8d). The ping needs an actor user, and a turret the
+    // player is on has the player as its user, so the skip never decides anything and is not modelled.
+    // TODO(spec): the snapshot membership of the user (the server's PVS / broadcast test; every actor counts as in it).
     if (user && !user->isPlayer && user->obj->kind == "actor")
         compassPing(*user, t.obj->get("origin").asVector(), 50);
     const std::string flash = weaponField(ts.weapon, "worldFlashEffect");
@@ -679,7 +699,9 @@ bool World::turretManualThink(Entity& t, Entity* gunner) {
     const bool fire = ts.flags & 4u;
     Entity* script = ts.target ? entityOf(Value(ts.target)) : nullptr;
     // A freed target has no position any more (its script object lost its fields at the frame end, 0x467150 -> 0x464660).
-    // TODO(spec): whether the exe clears the turret's target entity when that entity is freed; here it is ignored.
+    // G_FreeEntity does not clear other turrets' targets: its only turret pass (0x4d7e60 -> 0x51da40) frees the freed entity's own
+    // turret info, so the turret keeps the pointer to the free slot. TODO(spec): what the think then reads from that slot; here the
+    // target is ignored.
     if (script && script->obj->removed) script = nullptr;
     if (script) {
         const Vec3 d = sub(script->obj->get("origin").asVector(), t.obj->get("origin").asVector());

@@ -165,10 +165,12 @@ VAs in the 1.3 MP executable.
   at least 250 draws `objective_friendly_chat`, below 250 the plain `objective_friendly`, so the arrow blinks with a
   500 ms period for about 3 s.
 
-Implemented: the server half (the method and the flag time, `MpClient::pingEndMs`) and the client rules as functions
-(`mpPingFlag`, `mpCompassPingRearm`, `mpCompassPingBlinkOn` in mpchat.h). Not yet wired: the flag on the wire (the
-entity state's flags of the snapshot), the compass slot's ping time on the client and the blinking arrow in the
-compass draw; the port sends no `iCompassFriendInfo`.
+Implemented: the server half (the method and the flag time, `MpClient::pingEndMs`), the flag on the wire (the player entity's
+eFlags 0x400000 while the time lies ahead, `src/netgame/worldgame.cpp`; a network client reads it back into the teammate's
+`pingEndMs`), the compass slot's ping time (`World::compassFriendlies` re-arms `CompassMarker::chatPingEndMs` with
+`mpCompassPingRearm`) and the blinking arrow in the compass draw (iw2view, `mpCompassPingBlinkOn`). The port sends no
+`iCompassFriendInfo`, so the 0x800000 copy for the teammate outside the snapshot is not done. Test
+`tests/test_mpcompassping.cpp`.
 
 ## Deviations from the original: chat history (OpenIW2 addition)
 Not in the original, which shows only the last `cg_chatHeight` lines for `cg_chatTime` ms and clears them at every map load.
