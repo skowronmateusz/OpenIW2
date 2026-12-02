@@ -11374,13 +11374,7 @@ int main(int argc, char** argv) {
                     for (const auto& cmd : world->takeClientCommands()) // --shot shows the death screen and script menus too
                         if (cmd.name == "opendeadscreen") deadScreenMs = cgNowMs();
                         else if (cmd.name == "popupopen" || cmd.name == "popupclose") menuCommand(cmd.name, cmd.arg);
-                        else if (cmd.name == "fog") {
-                            std::istringstream a(cmd.arg);
-                            float nearD = 0, farD = 0, one = 1, r = 0, g = 0, b = 0, ms = 0;
-                            a >> nearD >> farD >> one >> r >> g >> b >> ms;
-                            if (one >= 1.0f) world->clientFog.command(nearD, farD, r, g, b, int(ms), cgNowMs());
-                            else world->clientFog.commandExp(one, r, g, b, int(ms), cgNowMs());
-                        }
+                        else if (cmd.name == "fog") game::fogCommandApply(world->clientFog, cmd.arg, cgNowMs());
                         else if (cmd.name == "obj_update" || cmd.name == "obj_complete" || cmd.name == "gm")
                             shotMsgs.push_back({cmd.name == "gm" ? cmd.arg : "^2\x14" + cmd.arg, cgNowMs(), false}); // obj_*: "^2%s" (0x57f6a0)
                         else if (cmd.name == "gmb") shotMsgs.push_back({cmd.arg, cgNowMs(), true});
@@ -11701,6 +11695,7 @@ int main(int argc, char** argv) {
             if (atExitMarks) std::cout << "marks: " << scene.marks.marks().size() << "\n";
             updateWaterMaps(scene, dev, world ? float(cgNowMs()) / 1000.0f : 0.0f);
             renderer.fog = (world ? world->clientFog.consts(cgNowMs()) : game::FogConsts{});
+            std::cout << "fog: " << game::fogSummary(renderer.fog) << "\n"; // the scene's fog as drawn (tests/iw2view_fog.sh)
             renderer.farDist = rendererFarDist();
             applyTextureFilter(renderer);
             renderer.dlights.clear(); for (const auto& d : selectDlights(fxSystem.lights(), cam.pos, dlightLimitFrom(uiCvars), fxSystem.viewPlanes)) renderer.dlights.push_back({{d[0], d[1], d[2]}, d[3], {d[4], d[5], d[6]}});
@@ -12058,6 +12053,7 @@ int main(int argc, char** argv) {
         // and the sound stop-all 0x44f940 with no keep flags; docs/spec/net.md section 14). Times in here are the old level's
         // clock, which restarts with the next one: nothing may survive but what is kept across levels on purpose (the menu cvars, the
         // profile, the loaded assets). The World itself is freed by the caller. Returns the number of voices it stopped.
+        game::FogConfigTracker netFog; // configstring 12 of the server: a joined game never runs the level script that sets the fog
         netgame::AmbientConfigTracker netAmbient; // configstring 3 of the server (docs/spec/sound.md "Ambient on a network client")
         // The client state that is bound to one level instance: its entities (by number), its animation data (the player's shadow
         // body and the interpolation caches hold animation states that point into it) and what is drawn or kept of them (effects with
@@ -12151,6 +12147,7 @@ int main(int argc, char** argv) {
             menuEnv.setCvar("cl_bypassMouseInput", "0");
             // The network client's view of the server it left.
             netAmbient.reset(); // a level's track starts again from the configstring of the next level
+            netFog.reset();
             netPredictor.reset();
             netPredictorFor = {nullptr, -1};
             netClockOffset.reset();
@@ -12338,6 +12335,11 @@ int main(int argc, char** argv) {
                         std::cout << "[print] " << logText(game::printMessageText(tok[1])) << "\n";
                         game::addScreenMessage(screenMessages, game::printMessageText(tok[1]), false, SDL_GetTicksNS());
                     }
+                }
+                // The level fog: configstring 12 (the gamestate's and its later changes), once the level is up.
+                if (netClient->latest() && world && !pendingLevel) {
+                    const auto it = netClient->configstrings.find(netgame::kFogConfigstring);
+                    netFog.update(it != netClient->configstrings.end() ? it->second : std::string(), world->clientFog, cgNowMs());
                 }
                 // The level ambient: configstring 3 (the gamestate's and its later changes), once the level is up.
                 if (const net::ClientSnapshot* amb = netClient->latest(); amb && world && !pendingLevel) {
@@ -13751,12 +13753,7 @@ int main(int argc, char** argv) {
                         a >> vol >> ms;
                         mixer.fade(vol, ms);
                     }
-                    else if (cmd.name == "fog") { // fog <near> <far> <1> <r> <g> <b> <ms> (0x4a5770)
-                        float nearD = 0, farD = 0, one = 1, r = 0, g = 0, b = 0, ms = 0;
-                        a >> nearD >> farD >> one >> r >> g >> b >> ms;
-                        if (one >= 1.0f) world->clientFog.command(nearD, farD, r, g, b, int(ms), cgNowMs());
-                        else world->clientFog.commandExp(one, r, g, b, int(ms), cgNowMs());
-                    }
+                    else if (cmd.name == "fog") game::fogCommandApply(world->clientFog, cmd.arg, cgNowMs()); // fog <near> <far> <1> <r> <g> <b> <ms> (0x4a5770)
                     else if (cmd.name == "scr_fade") { // scr_fade <alpha> <start ms> <duration ms> (0x4a6f3c)
                         float alpha = 0;
                         int startMs = 0, durMs = 0;
@@ -14309,7 +14306,7 @@ int main(int argc, char** argv) {
                         { std::error_code ec; std::filesystem::create_directories(dir, ec); }
                         char name[32];
                         std::snprintf(name, sizeof name, "/frame_%05llu.png", static_cast<unsigned long long>(capFrame / uint64_t(every)));
-                        std::cout << "capture t=" << world->timeMs() << " anim=" << pweapon.anim() << " weapon=" << pweapon.name() << "\n"; // [server time]
+                        std::cout << "capture t=" << world->timeMs() << " anim=" << pweapon.anim() << " weapon=" << pweapon.name() << " fog=" << game::fogSummary(renderer.fog) << "\n"; // [server time]
                         hudKillcam = killcamView; // the capture's HUD is the killcam HUD too (killer's weapon and ammo)
                         screenshot(dev, renderer, scene, cam, w / uint32_t(div), h / uint32_t(div), dir + name, items, buildHud(w / uint32_t(div), h / uint32_t(div), cam), blur);
                         hudKillcam.reset();

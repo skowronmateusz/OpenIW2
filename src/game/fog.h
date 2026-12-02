@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <sstream>
 #include <string>
 
 namespace iw2::game {
@@ -140,5 +141,49 @@ private:
     FogParams from_, to_;
     int64_t start_ = 0, end_ = 0;
 };
+
+
+// The fog "server command" of the script builtins as a configstring (12): "<near> <far> <1 or density> <r> <g> <b> <ms>", the string
+// World::fogConfig keeps and a network server announces. Returns false for an empty or unreadable string.
+inline bool fogCommandParse(const std::string& cs, float& nearD, float& farD, float& one, float& r, float& g, float& b, int& ms) {
+    std::istringstream a(cs);
+    float msf = 0;
+    if (!(a >> nearD >> farD >> one >> r >> g >> b >> msf)) return false;
+    ms = int(msf);
+    return true;
+}
+// Applies one fog command (the text after "fog ") to a client fog state: a third value of 1 or more is a linear fog, below 1 the
+// exponential density (client 0x4a5770).
+inline bool fogCommandApply(FogState& st, const std::string& arg, int64_t nowMs) {
+    float nearD = 0, farD = 0, one = 1, r = 0, g = 0, b = 0;
+    int ms = 0;
+    if (!fogCommandParse(arg, nearD, farD, one, r, g, b, ms)) return false;
+    if (one >= 1.0f) st.command(nearD, farD, r, g, b, ms, nowMs);
+    else st.commandExp(one, r, g, b, ms, nowMs);
+    return true;
+}
+// A network client's fog: the server keeps the last fog command in configstring 12 (gamestate and later changes), and the client of
+// a joined game never runs the level script, so this is its only source. update() applies the string when it differs from the one
+// applied for this level; reset() on a level change (the next level's fog may be the same text).
+class FogConfigTracker {
+public:
+    void reset() { last_.clear(); }
+    bool update(const std::string& configstring, FogState& st, int64_t nowMs) {
+        if (configstring == last_) return false;
+        last_ = configstring;
+        return !configstring.empty() && fogCommandApply(st, configstring, nowMs);
+    }
+private:
+    std::string last_;
+};
+
+inline std::string fogSummary(const FogConsts& c) {
+    if (!c.active) return "off";
+    std::ostringstream o;
+    if (c.exponential) o << "exponential density " << -c.exponent;
+    else o << "linear scale " << c.scale << " shift " << c.shift;
+    o << " rgb " << c.color[0] << "," << c.color[1] << "," << c.color[2];
+    return o.str();
+}
 
 } // namespace iw2::game

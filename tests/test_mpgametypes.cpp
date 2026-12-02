@@ -5,6 +5,7 @@
 
 #include "game/mpbots.h"
 #include "game/mpgame.h"
+#include "game/fog.h"
 #include "game/world.h"
 
 #include <cmath>
@@ -249,6 +250,16 @@ int main(int argc, char** argv) {
         CHECK(ifield(w.mpClientEntity(0), "score") >= 1);
         w.vm().game()->set("iw2test_keep", Value(int32_t(5)));
         w.vm().level()->set("iw2test_level", Value(int32_t(9)));
+        // The fog of mp_toujane (script setexpfog, a "fog" command for the client and configstring 12 for a server) is set again by the
+        // restarted level: the in-place restart builds a new World, whose client fog state starts empty.
+        auto fogArg = [](iw2::game::World& wd) {
+            std::string a;
+            for (const auto& c : wd.takeClientCommands())
+                if (c.name == "fog") a = c.arg;
+            return a;
+        };
+        const std::string fogBefore = fogArg(w);
+        CHECK(!fogBefore.empty() && w.fogConfig() == fogBefore);
         const int64_t before = w.timeMs();
         CHECK(!w.mpFastRestartQueued());
         CHECK(w.mpQueueFastRestart());
@@ -258,6 +269,12 @@ int main(int argc, char** argv) {
         w.frame();
         CHECK(w.mpRestarts() == 1);
         CHECK(!w.mpFastRestartQueued());
+        {
+            const std::string fogAfter = fogArg(w);
+            CHECK(fogAfter == fogBefore && w.fogConfig() == fogBefore);
+            iw2::game::FogState fs; // what the front end does with the command
+            CHECK(iw2::game::fogCommandApply(fs, fogAfter, w.timeMs()) && fs.consts(w.timeMs()).active && fs.consts(w.timeMs()).exponential);
+        }
         CHECK(w.vm().game()->get("iw2test_keep") == Value(int32_t(5)));
         CHECK(!w.vm().level()->get("iw2test_level").truthy()); // the level object is new
         CHECK(w.timeMs() >= before + 300);                      // three settling frames of 100 ms: the level time goes on

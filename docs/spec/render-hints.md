@@ -315,3 +315,12 @@ Addresses are in the 1.3 renderer DLL unless marked exe. World pointer 0x101d1b9
   eye uniform and the l_point light positions of these items are shifted the same way, so distances (fog, specular half angle,
   light falloff) are unchanged. `IW2_NO_DEPTH_HACK=1` (view model without the depth range) draws it in world space as before,
   since the camera-relative path is taken only by depth-hack items. Test: tests/test_viewspace.cpp. TODO(spec): the original's own handling of this rounding.
+
+## Fog on a network client
+
+The fog reaches a client as the script's "fog" server command (setcullfog / setexpfog). A joined game never runs the level script, so a
+network client takes it from configstring 12, which the server keeps as the text of the last fog command (gamestate, and an
+announcement when it changes): `<near> <far> <1 or density> <r> <g> <b> <ms>`. The client applies the string once per level
+(`FogConfigTracker`, src/game/fog.h; reset with the level) with the command's own transition time. An in-place fast restart builds a
+new World on the server, whose script sets the same fog again, so the text does not change and the client keeps its fog. Tests:
+tests/test_fog.cpp, tests/test_mpgametypes.cpp (fog after fast_restart), tests/iw2view_fog.sh (host, SP, network client, restart, map change).
