@@ -15,12 +15,16 @@
 
 namespace iw2::game {
 
-// The raise and put-away sounds of a weapon as the client's weapon registration stores them (SP 0x4b399d / 0x4b3a2d,
-// MP 0x4d4abd / 0x4d4b4e): the weapon file's raiseSound / putawaySound, or the fixed alias weap_raise / weap_putaway
-// when the key is empty. TODO(spec): the registration also falls back when the named alias is not loaded (the lookup
-// result 0); the shipped weapon files name only loaded aliases, so the key is taken as it is here.
-inline std::string weaponRaiseSound(const std::string& key) { return key.empty() ? std::string("weap_raise") : key; }
-inline std::string weaponPutawaySound(const std::string& key) { return key.empty() ? std::string("weap_putaway") : key; }
+// The raise and put-away sounds of a weapon as the client's weapon registration stores them (SP 0x4b3980..0x4b39af /
+// 0x4b3a2d, MP 0x4d4abd / 0x4d4b4e): the weapon file's raiseSound / putawaySound looked up in the loaded alias table (the
+// hash chain at SP 0x745d30); an empty key or a name the table does not hold gives 0, and 0 is replaced by the fixed alias
+// weap_raise / weap_putaway. `loaded` answers whether an alias is in the table; without it a non-empty key is taken as it is.
+inline std::string weaponRaiseSound(const std::string& key, const std::function<bool(const std::string&)>& loaded = {}) {
+    return key.empty() || (loaded && !loaded(key)) ? std::string("weap_raise") : key;
+}
+inline std::string weaponPutawaySound(const std::string& key, const std::function<bool(const std::string&)>& loaded = {}) {
+    return key.empty() || (loaded && !loaded(key)) ? std::string("weap_putaway") : key;
+}
 
 class PlayerWeapon {
 public:
@@ -81,6 +85,15 @@ public:
     std::function<const Def*(const std::string&)> lookup;
     // Length in seconds of a view animation; <= 0 for looping or unknown ones (set by the viewer from the XAnim).
     std::function<float(const std::string&)> animLength;
+    // Whether a sound alias is loaded (the raise / put-away fallback, weaponRaiseSound); unset: every alias counts as loaded.
+    std::function<bool(const std::string&)> aliasLoaded;
+    // The loaded animation's frame span and frame rate as the multiplayer rates read them: {key count - 1, frame rate}, where the
+    // key count is the file's frame count, plus one for a looping animation (xanim loader SP 0x47a8a6..0x47a8d2, MP
+    // 0x48f0f6..0x48f122); nullopt when not loaded. Without it the rates fall back to animLength.
+    std::function<std::optional<std::pair<int, float>>(const std::string&)> animSpan;
+    // The view-animation rate of the MP cgame registration (0x4d401b..0x4d4047): (trunc(span / frameRate * 1000)) / timeMs, and
+    // 0 when timeMs is not positive.
+    static float mpRate(int span, float frameRate, int timeMs);
     // 0x4dc6d0: the first owned weapon of an offhand class ("Frag Grenade", "Smoke Grenade") with ammo, or "".
     std::function<std::string(const std::string& offhandClass)> findOffhand;
     // The player state's ammunition (ps+0x318 clip by clipName index, ps+0x118 stock by ammoName index; the world inventory):

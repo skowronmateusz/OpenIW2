@@ -64,7 +64,7 @@ stance `stand duck prone`; offhandClass `None, Frag Grenade, Smoke Grenade`.
   change the weapon in hand there: the client takes it as its selection and PM_Weapon runs the change (drop animation and time of the
   weapon in hand, then the raise of the new one). Port: `$weapon` carries the selection to the front end (`takeScriptedWeapon`), whose
   `PlayerWeapon` runs the drop and the raise (tests/test_playerweapon.cpp, scripted selection); the value is visible to scripts at
-  once, while the original keeps the old weapon in `getcurrentweapon` until the raise begins. TODO(spec): that delay.
+  once, while the original keeps the old weapon in `getcurrentweapon` until the raise begins. TODO(spec): that delay. Not done because `$weapon` is also the held weapon for every reader without a view front end (damage weapon, MP server clients, bots, use and pickup code); a separate selection channel needs each of them to apply it.
 - **giveweapon, offhand weapons (0x531e30)**: a weapon whose class is 7 or 8 is not given. With no offhand selected the new offhand
   weapon is selected (and the client told with `offhand <index>`, 0x5320b0). With one selected that still has clip + stock rounds
   (0x4dd580) the selection stays. With none left the selection is replaced by the owned weapon of the selected one's offhandClass that

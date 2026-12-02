@@ -60,14 +60,27 @@ float PlayerWeapon::rateFor(const Def& d, const char* animKey) const {
     for (const auto& [anim, timeKey] : kSlots) {
         if (std::string(anim) != animKey) continue;
         const std::string name = defValue(d, anim);
-        const float len = animLength && !name.empty() ? animLength(name) : 0.0f;
-        if (len <= 0) return 1.0f; // TODO(spec): a looping or missing animation (the exe reads the parts' frame count regardless)
         const int ms = int(defNumber(d, timeKey) * 1000.0f);
-        // TODO(spec): a slot whose time is not positive gets rate 0 in the exe; here it keeps 1 (no state lasts 0 ms visibly).
-        if (ms <= 0) return 1.0f;
+        // The registration reads the parts of the loaded animation whatever its loop flag (a looping one spans all its file
+        // frames). TODO(spec): a slot with no animation name; the registration's load of an empty or missing name is not read.
+        if (animSpan && !name.empty()) {
+            if (const auto span = animSpan(name)) return mpRate(span->first, span->second, ms);
+            return 1.0f;
+        }
+        const float len = animLength && !name.empty() ? animLength(name) : 0.0f;
+        if (len <= 0) return 1.0f;
+        if (ms <= 0) return 0.0f;
         return float(int(len * 1000.0f)) / float(ms);
     }
     return 1.0f;
+}
+
+float PlayerWeapon::mpRate(int span, float frameRate, int timeMs) {
+    if (timeMs <= 0) return 0.0f; // the slot keeps the 0.0 loaded before the test (0x4d3f94, 0x4d401b)
+    if (!(frameRate > 0)) return 1.0f; // not in the shipped files (the exe would divide by 0); kept at 1
+    // fild span; fdiv frameRate; fmul 1000.0; truncate (0x4d4022..0x4d4036); fild; fidiv timeMs.
+    const double lenMs = double(span) / double(frameRate) * 1000.0;
+    return float(double(int64_t(lenMs)) / double(timeMs));
 }
 
 void PlayerWeapon::noteAnim(const Def& d, const char* animKey) { animRate_ = rateFor(d, animKey); }
@@ -172,7 +185,7 @@ void PlayerWeapon::equip(const std::string& name, const Def& def) {
     enter(State::Raising, "raiseAnim", time("raiseTime", 0.5f));
     // Event 0x9a (0x4dde44), once per raise (the alt raise re-enters with its own anim). The weapon registration fills an
     // empty raiseSound with the fixed alias weap_raise (SP 0x4b399d..0x4b39af, MP 0x4d4abd..0x4d4ad2; weaponRaiseSound).
-    sounds_.push_back(weaponRaiseSound(fieldValue("raiseSound")));
+    sounds_.push_back(weaponRaiseSound(fieldValue("raiseSound"), aliasLoaded));
     stateEvent(0x9a);
 }
 
@@ -197,7 +210,7 @@ void PlayerWeapon::startDrop(const std::string& next) {
         playFirst({"altSwitchSound"});
         stateEvent(0x9c);
     } else if (std::atoi(fieldValue("clipOnly").c_str()) == 0 || clip_ != 0) {
-        sounds_.push_back(weaponPutawaySound(fieldValue("putawaySound"))); // an empty one is weap_putaway (SP 0x4b3a35, MP 0x4d4b56)
+        sounds_.push_back(weaponPutawaySound(fieldValue("putawaySound"), aliasLoaded)); // an empty one is weap_putaway (SP 0x4b3a35, MP 0x4d4b56)
         stateEvent(0x9b);
     }
 }

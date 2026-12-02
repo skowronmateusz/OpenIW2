@@ -7166,6 +7166,12 @@ int main(int argc, char** argv) {
                 const assets::XAnim* an = n.empty() ? nullptr : viewAnim(vfs, n);
                 return an && !an->looping ? an->length() : 0.0f;
             };
+            pweapon.aliasLoaded = [&](const std::string& n) { return aliases.exists(n); };
+            pweapon.animSpan = [&](const std::string& n) -> std::optional<std::pair<int, float>> {
+                const assets::XAnim* an = n.empty() ? nullptr : viewAnim(vfs, n);
+                if (!an) return std::nullopt;
+                return std::make_pair(an->keyCount() - 1, float(an->frameRate));
+            };
             pweapon.findOffhand = [&](const std::string& cls) { return world->playerOffhandFor(cls); };
             pweapon.binocularDef = [&]() { return world->binocularWeapon(); };
             // The weapon's clip and stock are the player state's (clip by clipName, stock by ammoName; the inventory): only for owned

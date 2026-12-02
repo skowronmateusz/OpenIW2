@@ -2,6 +2,7 @@
 
 #include "game/playerweapon.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -911,7 +912,64 @@ void clipOnlyLastRound() {
     }
 }
 
+// Exact MP view-animation rate (cgame registration 0x4d401b..0x4d4047): trunc(span / frameRate * 1000) / timeMs with the
+// loader's span (key count - 1, a looping animation spanning all its file frames), and rate 0 for a slot whose time is 0.
+void mpRateExact() {
+    CHECK(PlayerWeapon::mpRate(12, 30.0f, 0) == 0.0f);
+    CHECK(PlayerWeapon::mpRate(12, 30.0f, -5) == 0.0f);
+    CHECK(std::abs(PlayerWeapon::mpRate(12, 30.0f, 250) - 400.0f / 250.0f) < 1e-6f);
+    CHECK(std::abs(PlayerWeapon::mpRate(1, 30.0f, 100) - 33.0f / 100.0f) < 1e-6f); // 33.33 ms truncated to 33
+    const PlayerWeapon::Def d{{"weapontype", "grenade"}, {"raiseanim", "nade_idle"}, {"raisetime", "0"}, {"idleanim", "nade_idle"},
+                              {"dropanim", "nade_idle"}, {"droptime", "0"}, {"meleeanim", "melee_loop"}, {"meleetime", "0.5"},
+                              {"clipsize", "1"}, {"startammo", "1"}, {"firetime", "0.1"}};
+    PlayerWeapon w;
+    w.mpAnimRates = true;
+    w.animLength = [](const std::string&) { return 0.0f; }; // looping: no length for the idle deferral
+    // nade_idle: 20 frames, looping (key count 21, span 20); melee_loop: 15 frames, looping (span 15).
+    w.animSpan = [](const std::string& n) -> std::optional<std::pair<int, float>> {
+        if (n == "nade_idle") return std::make_pair(20, 30.0f);
+        if (n == "melee_loop") return std::make_pair(15, 30.0f);
+        return std::nullopt;
+    };
+    w.equip("nade_mp", d);
+    CHECK(w.anim() == "nade_idle" && w.animRate() == 0.0f); // raise slot with raiseTime 0
+    // Without animSpan the length path also gives 0 for a zero time.
+    PlayerWeapon v;
+    v.mpAnimRates = true;
+    v.animLength = [](const std::string&) { return 1.0f; };
+    v.equip("nade_mp", d);
+    CHECK(v.animRate() == 0.0f);
+}
+
+// Raise / put-away alias fallback (SP 0x4b3980..0x4b39af): an empty key or a key naming an alias that is not loaded gives the
+// fixed weap_raise / weap_putaway.
+void raiseSoundFallback() {
+    using iw2::game::weaponPutawaySound;
+    using iw2::game::weaponRaiseSound;
+    const auto loaded = [](const std::string& n) { return n == "weap_bar_raise"; };
+    CHECK(weaponRaiseSound("") == "weap_raise" && weaponPutawaySound("", loaded) == "weap_putaway");
+    CHECK(weaponRaiseSound("weap_bar_raise", loaded) == "weap_bar_raise");
+    CHECK(weaponRaiseSound("weap_missing", loaded) == "weap_raise");
+    CHECK(weaponPutawaySound("weap_missing", loaded) == "weap_putaway");
+    CHECK(weaponRaiseSound("weap_missing") == "weap_missing"); // no table test: the key as it is
+    PlayerWeapon w;
+    w.aliasLoaded = loaded;
+    const PlayerWeapon::Def d{{"clipsize", "5"}, {"startammo", "10"}, {"raisetime", "0.1"}, {"droptime", "0.1"},
+                              {"raisesound", "weap_missing"}, {"firetime", "0.1"}};
+    w.equip("a", d);
+    w.takeSounds();
+    w.lookup = [&](const std::string&) { return &d; };
+    PlayerWeapon::Input in;
+    in.weapon = "b";
+    for (int i = 0; i < 30; ++i) w.update(0.01f, in);
+    const auto snd = w.takeSounds();
+    CHECK(std::find(snd.begin(), snd.end(), "weap_raise") != snd.end());
+    CHECK(std::find(snd.begin(), snd.end(), "weap_missing") == snd.end());
+}
+
 int main() {
+    raiseSoundFallback();
+    mpRateExact();
     clipOnlyLastRound();
     reducedKickWindow();
     deadPlayer();

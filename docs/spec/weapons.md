@@ -237,8 +237,11 @@ client, no player variant). Of the shipped weapon files only `bar_mp` names its 
 `weap_bar_putaway`); every other weapon, in single player and in multiplayer, raises with `weap_raise` (a short weapon
 handling sound with layered variants) and puts away with `weap_putaway` (a silent sample). openiw2:
 `weaponRaiseSound` / `weaponPutawaySound` (src/game/playerweapon.h), used by the view weapon and by the event sounds of
-other players and of the killcam (src/game/mpremote.cpp). `TODO(spec)`: the fallback for a key naming an alias that is
-not loaded; openiw2 takes a non-empty key as it is (the shipped files name only loaded aliases). Before, a weapon change
+other players and of the killcam (src/game/mpremote.cpp). The registration looks the key up in the loaded alias
+table (SP 0x4b3980..0x4b399d, the hash chain at 0x745d30); an empty key and a name the table does not hold both give 0, and only
+then is the fixed alias loaded (0x4b39a3..0x4b39af). So a key naming an alias that is not loaded also falls back. openiw2: the
+view weapon passes the loaded-alias test (`PlayerWeapon::aliasLoaded`); the remote-player and killcam events still take a
+non-empty key as it is (the shipped files name only loaded aliases). Before, a weapon change
 was silent for every weapon but the BAR.
 
 ## Bullet passes (0x531340)
@@ -318,8 +321,22 @@ round. Sounds: reloadStartSoundPlayer / reloadSoundPlayer (the load sound) per p
 end; after a shot the rechamber (pump) of 0.7333 s with rechamberSoundPlayer.
 
 OpenIW2: `PlayerWeapon::mpAnimRates` (set for an MP world) and `animRate()`; iw2view samples the view animation at
-animTime · animRate. TODO(spec): the exe gives rate 0 to a slot whose time is not positive (here 1), and whether the parts'
-frame count is the file's frame count or one less (here the length (frames − 1) / frameRate).
+animTime · animRate.
+
+Exact form of a slot's rate. The registration first fills the 23 rates with 1.0 (0x4d3fbf..0x4d4009) and keeps 0.0 on the FPU
+stack (0x4d3f94, the float at 0x5c3d00). For each slot with a weapon time it tests the time in ms (an int, e.g. weapon +0x210 for
+holdFireTime): if it is not positive the slot stores that 0.0 (0x4d401b → 0x4d4047), so the slot plays at **rate 0** (frozen on
+its first frame). Otherwise it takes the slot's loaded animation parts (no null test), reads the 16-bit span at parts +0 and the
+float frame rate at parts +4, computes span / frameRate · 1000.0 (0x5c3ed8), truncates it to an int (the runtime's float-to-int
+helper 0x57f114, a truncating conversion) and divides that by the time (0x4d4022..0x4d4043). The span is written by the xanim
+loader (SP 0x47a8a6..0x47a8d2, MP 0x48f0f6..0x48f122): the key count (the file's frame count, plus one when the loop bit is set)
+minus one, with the frame rate stored as a float at +4. So a non-looping animation spans (frames − 1) / frameRate and a looping
+one frames / frameRate, and the loop flag plays no part in the rate. Shipped MP weapons with a zero time on a named slot: the
+alt raise / drop slots of most guns, the grenades' raise / drop (their looping idle animations) and the Panzerfaust's reload
+(its idle animation); they all play at rate 0 in those states.
+
+OpenIW2: `PlayerWeapon::mpRate` and the `animSpan` callback (iw2view: the XAnim's key count − 1 and frame rate). TODO(spec): a
+slot whose animation name is empty or fails to load is kept at rate 1; what the registration loads for it is not read.
 
 ## Multiplayer gun bob and movement offsets (patch 1.3 MP executable)
 
