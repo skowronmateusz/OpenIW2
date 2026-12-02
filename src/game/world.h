@@ -2128,6 +2128,7 @@ private:
     void registerKillcamBuiltins(); // setarchive, archivetime / psoffsettime storage (src/game/mpkillcam.cpp)
     void mpKillcamEndFrame();
     void mpKillcamReplayEvents();
+    void mpKillcamTurretLoops(const ArchivedFrame* f);
 public:
     int64_t mpKillcamFrame() const; // the archived frame the local client's killcam shows, -1 when not in a killcam
     bool mpLocalInKillcam() const;
@@ -2148,6 +2149,8 @@ private:
         std::unique_ptr<AnimState> anim;
         std::unique_ptr<AnimState> prevAnim; // the entity's animation in the frame before the shown one (nullptr: none)
         bool swappedAnim = false;
+        bool turretSwapped = false; // a turret's aim of the archived frame is in (the live pitch and yaw saved here)
+        float turretPitch = 0, turretYaw = 0;
         std::string weaponModel;
         int client = -1;
     };
@@ -2155,6 +2158,7 @@ private:
     std::vector<std::pair<Entity*, Value>> antilagSaved_; // rewound client entities and their live origins
     void antilagRelink();
     bool killcamSwapped_ = false;
+    std::map<int, std::pair<std::string, int>> killcamLoops_; // turret entity number -> the replayed fire loop (alias, sound handle)
     bool killcamReplay_ = false; // the killcam replays an archived explosion (not logged or archived again)
     void registerChatBuiltins(); // sayAll / sayTeam / pingPlayer (src/game/mpchat.cpp)
     void mpBotsFrame();

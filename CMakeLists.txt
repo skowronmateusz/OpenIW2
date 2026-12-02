@@ -925,6 +925,13 @@ if(IW2_TEST_MAIN)
   add_test(NAME mpkillcam_grenade_e2e COMMAND test_mpkillcam_grenade)
   set_tests_properties(mpkillcam_grenade_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
+# A map turret in the killcam (tests/test_mpkillcam_turret.cpp): the shown frame's shots, loop and idle state, for the local client and a network one.
+add_executable(test_mpkillcam_turret tests/test_mpkillcam_turret.cpp)
+target_link_libraries(test_mpkillcam_turret PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpkillcam_turret_e2e COMMAND test_mpkillcam_turret)
+  set_tests_properties(mpkillcam_turret_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
 # The recorded view state of the killcam (tests/test_mpkillcam_record.cpp): a bot's throw through the offhand states, and the
 # network killcam's view equal to the local one from the same archived frame.
 add_executable(test_mpkillcam_record tests/test_mpkillcam_record.cpp)

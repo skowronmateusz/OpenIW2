@@ -367,6 +367,28 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   events of its bullets) reach the client again: it hears the shots and sees the view weapon fire, the muzzle flash
   and the impacts of the replayed frames.
 
+### Turrets in the killcam
+- A map turret is an entity like any other in the archive (0x809b016 keeps every entity's state), and the killcam's snapshot takes
+  all its entities from the archived frame (0x809a408). What the turret's entity state carries is therefore the turret as it
+  was in the shown frame: its aim (angles2, set by the turret think around 0x810b729), its fire loop sound (the loop sound
+  field, set while the fire countdown runs, 0x810b926) and its event ring with the shot events (EV_FIRE_WEAPON_MG42 0xaf,
+  added at 0x810aa3a with the gunner's entity number) and the stop-sound event 0xb3 at the end of the loop (0x810b926).
+- The client plays those events as it does live ones (the MG42 event handler 0x4b7800: the weapon's worldFlashEffect on the
+  turret's tag_flash, its fireSound, the view shake; the loop sound of the entity state; the stop sound event). The replay of
+  a frame in which the followed player fired a mounted gun therefore shows its muzzle flash, tracers, impacts and sounds,
+  and a frame in which a turret stood idle (a player walking past it) shows no fire, whatever the live turret does while
+  the killcam runs: nothing of the live server state reaches a killcam client except the time.
+- openiw2: the archived entity of a turret keeps its weapon, aim, loop sound alias and the running counts of its shots and
+  stop sounds, the frame keeps the shot events (flash, fire sound, muzzle) and the stop sounds. The local killcam shows no
+  live turret flash, fire sound, shake or loop while it runs (the loop state goes on silently and sounds again after it),
+  replays the shot events of each newly shown frame and starts, changes and stops the loops of the shown frame; the
+  turret's aim is the archived one while the frame is drawn. The network killcam sends each turret's aim, loop and event
+  ring from the archived frame: a ring built from the counts of the frames newly shown to that client, starting empty with
+  the killcam, so the client's first sight of a ring in a killcam plays what it holds. The tracers and impacts of a network
+  client's replayed shots come from the client's own trace of the shot (as live ones do: the server sends no bullet event
+  for a turret's shot). TODO(spec): the ring's sequence at a killcam's start and end on the original's client (the
+  entity's event sequence of the archived state against the live one; here both sides restart their played sequences).
+
 ### The dead view before the killcam
 Player death on the server (0x810175a) calls LookAtKiller (0x810160a) after the killed callback: the player state's
 dead yaw (an int) is the yaw (vectoyaw 0x80a4d5a: 0 for a zero vector, otherwise atan2 in degrees in [0, 360)) from the

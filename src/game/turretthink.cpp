@@ -379,7 +379,10 @@ void World::shootTurret(Entity& t) {
     // EV_FIRE_WEAPON_MG42 (0xaf, sent at 0x51afc1) → cgame 0x4b7800: for an entity that is not the local client
     // the muzzle flash 0x4b6660 plays the weapon's worldFlashEffect (0xf48e48) at the model's tag_flash; fireSound
     // (empty for the MG42s) plays too. The event also shakes the view (0x4bf5e0 with scale 0.05, 100 ms, radius 100 at the entity origin, ViewShake). The effect is bolted on tag_flash of the turret entity.
-    shakeEvents_.push_back({t.obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
+    // In the killcam of the local client the live shot is not shown: its flash, fire sound and shake are an event of the archived frame,
+    // replayed with it (docs/spec/mp-hud.md "Turrets in the killcam"); a network client plays the events of the snapshots it gets.
+    const bool hide = mp_ && !mpRemote_ && mpLocalInKillcam();
+    if (!hide) shakeEvents_.push_back({t.obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
     // The same event (0x4bb069..0x4bb0b6) pings the compass for the entity at es +0xa4 (the turret user) when it is an actor (type 9):
     // 50 ms at the turret's origin (centity +0x148) through 0x4c0e20. The centity byte +0x140 it tests is "present in the
     // current snapshot": 0x4a4336 clears it on every entity of the old snapshot and sets it for the new snapshot's entities and the
@@ -389,7 +392,7 @@ void World::shootTurret(Entity& t) {
     if (user && !user->isPlayer && user->obj->kind == "actor")
         compassPing(*user, t.obj->get("origin").asVector(), 50);
     const std::string flash = weaponField(ts.weapon, "worldFlashEffect");
-    if (!flash.empty()) fxEvents_.push_back({flash, muzzle, dir, t.number, "tag_flash"});
+    if (!flash.empty() && !hide) fxEvents_.push_back({flash, muzzle, dir, t.number, "tag_flash"});
     // Shell eject: the same handler 0x4b7800 calls CG_EjectWeaponBrass (0x4b7730, 0x4b79dc) unless boltAction (+0x328) is set:
     // shellEjectEffect bolted on tag_brass. No shipped turret weapon (mg42_bipod_*, mg42_tank_*) defines shellEjectEffect, so
     // nothing ejects in the shipped data. The turret fire event is always 0xaf (0x51afc1), never the last-shot event 0xa0, and no shipped
@@ -397,9 +400,19 @@ void World::shootTurret(Entity& t) {
     const std::string brass = weaponField(ts.weapon, "shellEjectEffect");
     Vec3 brassAt;
     if (!brass.empty() && brass != "none" && std::atoi(weaponField(ts.weapon, "boltAction").c_str()) == 0 && turretTag(t, "tag_brass", brassAt))
-        fxEvents_.push_back({brass, brassAt, dir, t.number, "tag_brass"});
+        if (!hide) fxEvents_.push_back({brass, brassAt, dir, t.number, "tag_brass"});
     const std::string fireSnd = weaponField(ts.weapon, "fireSound");
-    if (!fireSnd.empty()) startSound(fireSnd, &muzzle);
+    if (!fireSnd.empty() && !hide) startSound(fireSnd, &muzzle);
+    if (mp_ && !mpRemote_) { // archived with the frame for the killcam
+        ArchivedEvent ev;
+        ev.kind = ArchivedEvent::TurretShot;
+        ev.name = flash;
+        ev.playerName = fireSnd;
+        ev.a = muzzle;
+        ev.b = dir;
+        ev.owner = t.number;
+        mpArchiveEvent(std::move(ev));
+    }
 }
 
 // Fire sounds (0x51b320): the entity's loop sound is cleared; while the fire countdown (+0x6c, set to fireTime · 3 by
@@ -421,7 +434,15 @@ void World::turretFireSound(Entity& t, bool playerOwner) {
             loop.clear();
             const std::string playerStop = weaponField(ts.weapon, "stopFireSoundPlayer");
             const Vec3 at = t.obj->get("origin").asVector();
-            startSound(playerOwner && !playerStop.empty() ? playerStop : stop, &at);
+            const std::string& alias = playerOwner && !playerStop.empty() ? playerStop : stop;
+            if (!(mp_ && !mpRemote_ && mpLocalInKillcam())) startSound(alias, &at);
+            if (mp_ && !mpRemote_) { // the killcam replays the stop sound with its frame
+                ArchivedEvent ev;
+                ev.name = alias;
+                ev.a = at;
+                ev.owner = t.number;
+                mpArchiveEvent(std::move(ev));
+            }
             ++ts.stopSounds;
         }
     }
@@ -430,15 +451,21 @@ void World::turretFireSound(Entity& t, bool playerOwner) {
 
 void World::setTurretLoop(Entity& t, const std::string& loop) {
     TurretState& ts = *t.turret;
-    if (loop != ts.loopSound) {
-        if (ts.loopHandle > 0) stopSound(ts.loopHandle);
-        ts.loopHandle = -1;
-        ts.loopSound = loop;
-        if (!loop.empty()) {
-            const Vec3 at = t.obj->get("origin").asVector();
-            ts.loopHandle = startSound(loop, &at);
-        }
+    // While the local client is in the killcam the live loop is silent (the replayed frame's loop plays instead, mpKillcamTurretLoops):
+    // the loop state goes on, and starts to sound again when the killcam ends.
+    const bool silent = mp_ && !mpRemote_ && mpLocalInKillcam();
+    if (loop == ts.loopSound && !(ts.loopMuted && !silent && !loop.empty()) && !(silent && ts.loopHandle > 0)) return;
+    if (ts.loopHandle > 0) stopSound(ts.loopHandle);
+    ts.loopHandle = -1;
+    ts.loopSound = loop;
+    ts.loopMuted = false;
+    if (loop.empty()) return;
+    if (silent) {
+        ts.loopMuted = true;
+        return;
     }
+    const Vec3 at = t.obj->get("origin").asVector();
+    ts.loopHandle = startSound(loop, &at);
 }
 
 // 0x51cf10 (first think 0x51ced0 and restoredefaultdroppitch): raises the stock point tag_butt about tag_aim in 3

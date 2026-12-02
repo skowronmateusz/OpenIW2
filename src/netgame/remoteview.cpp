@@ -678,6 +678,12 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
     // Only a snapshot newer than the last one checked: the drawn pair steps back when the clock does, and an older
     // ring would play its last events again. A much older number is a new connection: its rings start afresh.
     if (!s.valid || !newerSnapshot(s.messageNum, turretEventsSnapshot_, turretSeq_)) return;
+    // A killcam starting or ending swaps the turrets' rings between the live and the archived ones (the server sends the turrets as the
+    // shown frame had them): the other side's sequences are a new start, and the rings of a replay start empty, so its first sight
+    // plays what they hold.
+    const bool replay = following(s);
+    if (replay != turretFollowing_) turretSeq_.clear();
+    turretFollowing_ = replay;
     const auto sound = [&](int index) {
         const std::string* n = index > 0 ? cfg(cs, kSoundConfigstrings + index - 1) : nullptr;
         return n ? *n : std::string();
@@ -694,17 +700,18 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
         // Its shots and stop sounds: each new event of the ring (first sight: none replayed).
         std::string stop;
         const int seq = getI(es, 164) & 0xff;
-        if (auto ts = turretSeq_.find(number); ts == turretSeq_.end()) {
+        const auto ts = turretSeq_.find(number);
+        if (ts == turretSeq_.end() && !replay) {
             turretSeq_[number] = seq;
         } else {
-            int from = ts->second;
+            int from = ts == turretSeq_.end() ? 0 : ts->second;
             if (((seq - from) & 0xff) > 4) from = (seq - 4) & 0xff;
             for (int q = from; q != seq; q = (q + 1) & 0xff) {
                 const int ev = getI(es, 168 + 4 * (q & 3)) & 0xff;
                 if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) w.mpRemoteTurretFire(*e);
                 else if (ev == kEvSoundAlias) stop = sound(getI(es, 184 + 4 * (q & 3)) & 0xff);
             }
-            ts->second = seq;
+            turretSeq_[number] = seq;
         }
         // The fire loop of its entity state (the own turret's: the prediction's).
         if (!predicted) w.mpSetRemoteTurretSound(*e, sound(getI(es, 132) & 0xff), stop);

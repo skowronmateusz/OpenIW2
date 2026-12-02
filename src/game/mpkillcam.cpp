@@ -276,6 +276,18 @@ void World::mpKillcamEndFrame() {
             ae.bodyBornMs = e.obj->get("$bodyborn").asInt();
             ae.bodyThinkMs = e.obj->get("$bodythink").isNumber() ? e.obj->get("$bodythink").asInt() : ae.bodyBornMs;
         }
+        if (e.turret) { // its entity state: the aim, the loop sound and the event counts
+            const TurretState& ts = *e.turret;
+            ae.turret = true;
+            ae.turretWeapon = ts.weapon;
+            ae.turretLoop = ts.loopSound;
+            ae.turretPitch = ts.pitch;
+            ae.turretYaw = ts.yaw;
+            ae.turretFires = ts.fireCount;
+            ae.turretStops = ts.stopSounds;
+            if (ts.inUse && ts.owner)
+                if (const Entity* u = entityOf(Value(ts.owner))) ae.turretUser = u->number;
+        }
         // Missiles: the trajectories of their entity state (the archive keeps whole entity states, 0x809b016).
         if (e.grenade) {
             const GrenadeState& g = *e.grenade;
@@ -413,8 +425,10 @@ void World::mpKillcamReplayEvents() {
     const int64_t shown = mpKillcamFrame();
     if (shown < 0) {
         ar.replayed = -1;
+        mpKillcamTurretLoops(nullptr);
         return;
     }
+    mpKillcamTurretLoops(ar.frame(shown));
     const auto [from, to] = killcamReplayRange(ar.replayed, shown);
     ar.replayed = shown;
     const MpClient& lc = mp_->clients[size_t(mp_->localClient)];
@@ -439,6 +453,11 @@ void World::mpKillcamReplayEvents() {
                     if (ev.rocket) missileExplosionEvent(ev.name, ev.a, ev.b, ev.surface);
                     else grenadeExplosionEffects(ev.name, ev.a, ev.b, ev.surface);
                     killcamReplay_ = false;
+                } else if (ev.kind == ArchivedEvent::TurretShot) { // a turret's shot: its muzzle flash, fire sound and view shake
+                    if (!ev.name.empty()) fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, "tag_flash"});
+                    if (!ev.playerName.empty()) startSound(ev.playerName, &ev.a);
+                    if (const Entity* t = entityByNumber(ev.owner); t && !t->obj->removed)
+                        shakeEvents_.push_back({t->obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
                 } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b});
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
@@ -453,6 +472,27 @@ void World::mpKillcamReplayEvents() {
 }
 
 bool World::mpLocalInKillcam() const { return mpKillcamFrame() >= 0; }
+
+// The fire loops of the turrets of the shown frame (their entity states' loop sound): started, changed and stopped as the
+// frame says, apart from the live turrets' own loops, which are silent while the killcam runs (World::setTurretLoop).
+// nullptr: no killcam, every replayed loop stops.
+void World::mpKillcamTurretLoops(const ArchivedFrame* f) {
+    for (auto it = killcamLoops_.begin(); it != killcamLoops_.end();) {
+        const ArchivedEntity* ae = f ? f->find(it->first) : nullptr;
+        if (ae && ae->turret && ae->turretLoop == it->second.first) {
+            ++it;
+            continue;
+        }
+        if (it->second.second > 0) stopSound(it->second.second);
+        it = killcamLoops_.erase(it);
+    }
+    if (!f) return;
+    for (const ArchivedEntity& ae : f->entities) {
+        if (!ae.turret || ae.turretLoop.empty() || killcamLoops_.count(ae.number)) continue;
+        const Vec3 at = ae.origin;
+        killcamLoops_[ae.number] = {ae.turretLoop, startSound(ae.turretLoop, &at)};
+    }
+}
 
 void World::mpArchiveEvent(ArchivedEvent ev) {
     if (mp_ && !mpRemote_ && mp_->archive.enabled) mp_->archive.pending.push_back(std::move(ev));
@@ -696,6 +736,13 @@ bool World::mpKillcamApply(float lerpFrac) {
             }
         e.obj->set("origin", Value(org));
         e.obj->set("angles", Value(ang));
+        if (ae->turret && e.turret) { // the barrel as it pointed in that frame
+            s.turretSwapped = true;
+            s.turretPitch = e.turret->pitch;
+            s.turretYaw = e.turret->yaw;
+            e.turret->pitch = ae->turretPitch;
+            e.turret->yaw = ae->turretYaw;
+        }
         e.obj->set("model", Value(ae->model));
         e.obj->set("$hidden", ae->hidden ? Value(int32_t(1)) : Value());
         s.attachments = e.attachments;
@@ -743,6 +790,10 @@ void World::mpKillcamRestore() {
         e.obj->set("angles", it->angles);
         e.obj->set("model", it->model);
         e.obj->set("$hidden", it->hidden);
+        if (it->turretSwapped && e.turret) {
+            e.turret->pitch = it->turretPitch;
+            e.turret->yaw = it->turretYaw;
+        }
         e.obj->removed = it->removed;
         if (e.isPlayer) e.obj->set("sessionstate", it->sessionstate);
         if (it->swappedAnim) {

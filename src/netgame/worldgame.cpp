@@ -337,6 +337,7 @@ void WorldGame::setWorld(World* w, std::string map, std::string gametype, int se
     moves_.clear();
     otherRings_.clear();
     turretRings_.clear();
+    killcamTurrets_.clear();
     turretStopsSeen_.clear();
     grenadeRings_.clear();
     sentOffhand_.clear();
@@ -851,6 +852,7 @@ void WorldGame::clientDisconnect(int slot) {
     // What was sent to this connection does not hold for the next client of the slot.
     killcamReplayed_.erase(it->second);
     killcamEvents_.erase(it->second);
+    killcamTurrets_.erase(it->second);
     sentOffhand_.erase(slot);
     mp_.erase(it);
     moves_.erase(slot);
@@ -1547,6 +1549,34 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         }
         v.entities[re.number] = es;
     };
+    // The killcam's turret events: each frame newly shown to this spectator adds the shots and stop sounds its turrets' entity states
+    // carry (the counts against the frame before) to a ring of its own, which the turret entities below send.
+    if (self >= 0) {
+        if (!kc.frame) {
+            killcamTurrets_.erase(self);
+        } else {
+            KillcamTurrets& kt = killcamTurrets_[self];
+            const game::MpArchive* ar = w_->mpArchive();
+            const auto [from, to] = game::killcamReplayRange(kt.replayed, kc.number);
+            kt.replayed = kc.number;
+            for (int64_t n = from; n <= to; ++n) {
+                const game::ArchivedFrame* f = ar ? ar->frame(n) : nullptr;
+                const game::ArchivedFrame* p = ar ? ar->frame(n - 1) : nullptr;
+                if (!f) continue;
+                for (const game::ArchivedEntity& ae : f->entities) {
+                    if (!ae.turret) continue;
+                    const game::ArchivedEntity* pe = p ? p->find(ae.number) : nullptr;
+                    EventRing& ring = kt.rings[ae.number];
+                    const int fires = pe && pe->turret ? ae.turretFires - pe->turretFires : 0;
+                    const int stops = pe && pe->turret ? ae.turretStops - pe->turretStops : 0;
+                    for (int i = std::max(0, fires - 4); i < fires; ++i) ring.push(kEvFireWeaponMg42, ae.turretUser >= 0 ? ae.turretUser : 1022);
+                    if (stops > 0)
+                        if (const int si = sounds_.index(weaponKey(*w_, ae.turretWeapon, "stopfiresound")); si >= 0)
+                            for (int i = 0; i < std::min(stops, 4); ++i) ring.push(kEvSoundAlias, si + 1);
+                }
+            }
+        }
+    }
     // Script entities with a model (grenades, flags, the bomb, bodies, moved map models).
     std::set<int> live;
     for (const auto& e : w_->entities()) {
@@ -1584,10 +1614,12 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         auto a = av.isVector() ? av.asVector() : script::Vec3{0, 0, 0};
         bool hidden = e->obj->get("$hidden").truthy();
         // The killcam shows a moved model (a flag, a script model) where it was at the shown time.
+        const game::ArchivedEntity* arch = nullptr; // the entity's state in the shown frame
         if (kc.frame)
             for (const game::ArchivedEntity& ae : kc.frame->entities)
                 if (ae.number == e->number) {
                     o = ae.origin, a = ae.angles, hidden = ae.hidden;
+                    arch = &ae;
                     break;
                 }
         // Bodies of the body queue: number 64 + slot, eType 2, the client, eFlags 0xa0000 with bit 2 toggled on each
@@ -1716,17 +1748,25 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             // The turret's aim (pitch, yaw relative to its angles) goes in angles2 (the turret think, 0x810b729..
             // 0x810b79d and 0x810c562..0x810c5d6).
             if (e->turret) {
-                putF(es, 104, e->turret->pitch);
-                putF(es, 108, e->turret->yaw);
+                // The killcam sends the turret as the shown frame had it (its entity state in the archive: the aim, the loop sound and
+                // the fire and stop events), not the live one: a turret that fires now is not seen firing in the replay.
+                const bool replay = kc.frame != nullptr;
+                const bool known = !replay || (arch && arch->turret);
+                putF(es, 104, replay ? (known ? arch->turretPitch : 0.0f) : e->turret->pitch);
+                putF(es, 108, replay ? (known ? arch->turretYaw : 0.0f) : e->turret->yaw);
                 // The fire loop while the fire countdown runs (0x810b926: loopSound = loopFireSound's index).
-                if (!e->turret->loopSound.empty())
+                if (replay ? (known && !arch->turretLoop.empty()) : !e->turret->loopSound.empty())
                     if (const int li = sounds_.index(weaponKey(*w_, e->turret->weapon, "loopfiresound")); li >= 0) putI(es, 132, li + 1);
-                if (auto r = turretRings_.find(e->number); r != turretRings_.end()) {
-                    const EventRing& ring = r->second.second;
-                    putI(es, 164, ring.sequence);
+                const EventRing* ring = nullptr;
+                if (!replay) {
+                    if (auto r = turretRings_.find(e->number); r != turretRings_.end()) ring = &r->second.second;
+                } else if (auto k = killcamTurrets_.find(self); k != killcamTurrets_.end())
+                    if (auto r = k->second.rings.find(e->number); r != k->second.rings.end()) ring = &r->second;
+                if (ring) {
+                    putI(es, 164, ring->sequence);
                     for (int i = 0; i < 4; ++i) {
-                        putI(es, 168 + 4 * i, ring.events[size_t(i)]);
-                        putI(es, 184 + 4 * i, ring.parms[size_t(i)]);
+                        putI(es, 168 + 4 * i, ring->events[size_t(i)]);
+                        putI(es, 184 + 4 * i, ring->parms[size_t(i)]);
                     }
                 }
             }

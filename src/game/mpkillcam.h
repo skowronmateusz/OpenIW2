@@ -40,6 +40,14 @@ struct ArchivedEntity {
     int64_t bodyBornMs = 0; // the level time of its cloneplayer
     std::string itemWeapon; // a dropped weapon item: its weapon ("" otherwise); the network killcam sends the items of the frame
     int64_t bodyThinkMs = 0; // the level time its death animation ends (eFlags 0x80000 clears)
+    // A turret (misc_turret, spawnturret): what its entity state carries (the aim in angles2, the fire loop sound, the fire and
+    // stop-sound events as running counts), so the killcam shows the turret as it was: its shots, loop and aim come from the
+    // archived frame, never from the live turret (docs/spec/mp-hud.md "Turrets in the killcam").
+    bool turret = false;
+    std::string turretWeapon, turretLoop; // the turret weapon; the loop sound alias playing in that frame ("" none)
+    float turretPitch = 0, turretYaw = 0; // the aim relative to the turret's angles
+    int turretFires = 0, turretStops = 0; // shots and stop sounds so far (a change from the frame before is an event in this frame)
+    int turretUser = -1;                  // the entity number of the gunner (-1 none)
 };
 
 // The recorded first-person view state of a client (docs/spec/mp-hud.md "The recorded view state"): filled every
@@ -164,14 +172,16 @@ struct ArchivedClient {
 // A client event of an archived frame: what a shot made the client show (fire sound, impact effects, tracer). The
 // original sends the entity events of the archived snapshot again, so the killcam shows and plays them.
 struct ArchivedEvent {
-    enum Kind { Sound, Fx, Tracer, Explosion } kind = Sound;
+    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot } kind = Sound;
     std::string name;       // sound alias (Sound), effect path (Fx) or the missile's weapon (Explosion)
     std::string playerName; // Sound: the alias the shooter itself hears (firesoundplayer / lastshotsoundplayer), "" = name
     script::Vec3 a{}, b{};  // Sound: origin; Fx: origin, forward; Tracer: from, to; Explosion: point, direction
     int shooter = -1;       // Sound: the shooting client (-1 none)
-    int owner = -1;         // Sound: the slot owner (entity number)
+    int owner = -1;         // Sound: the slot owner (entity number); TurretShot: the turret's entity number
     bool rocket = false;    // Explosion: a rocket's (else a grenade's)
     int surface = 0;        // Explosion: the surface type under the point
+    // TurretShot (EV_FIRE_WEAPON_MG42 on the turret): name the worldFlashEffect (bolted on the turret's tag_flash), playerName the
+    // fireSound ("" none), a the muzzle and b the line of fire.
 };
 
 struct ArchivedFrame {
