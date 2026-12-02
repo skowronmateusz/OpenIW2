@@ -175,6 +175,7 @@ struct PlayerState {
     // View yaw change made by the prone yaw cap (degrees, not yet in delta_angles): the network server moves it into
     // delta_angles[1]; it is added to the command yaw of the following steps.
     float viewYawCorrection = 0;
+    float lastViewYaw = 0;       // the view yaw (ps+0xec) the last step ended with; the prone turn pushes a blocked view back toward it
     bool proneBlocked = false;   // pm_flags 0x10000: the prone body did not fit this step (cleared every step)
     std::array<float, 2> oldVelocity{}; // ps+0x2c: horizontal velocity smoothed by min(frametime, 1) per step (inertia check)
 };

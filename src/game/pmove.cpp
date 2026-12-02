@@ -152,9 +152,12 @@ bool proneBodyFits(const CollisionWorld& w, const Vec& origin, float yaw, bool a
     const Vec legStart{origin[0], origin[1], origin[2] + waist};
     Vec legEnd = add(legStart, scale(back, length - 6.0f));
     TraceResult t = box(legStart, legEnd);
+    bool partial = false; // the legs are partly blocked: the knee-to-foot traces below run (0x514c5e)
+    float reach = length;
     if (t.fraction < 1.0f) {
         if (!strict) return false;
-        const float reach = (length - 6.0f) * t.fraction + 6.0f;
+        partial = true;
+        reach = (length - 6.0f) * t.fraction + 6.0f;
         if (reach < radius + 2.0f) return false;
         const float need = waist * 0.7f + 48.0f;
         if (reach < need) {
@@ -162,11 +165,14 @@ bool proneBodyFits(const CollisionWorld& w, const Vec& origin, float yaw, bool a
             const Vec d{legEnd[0] - legStart[0], legEnd[1] - legStart[1], legEnd[2] - legStart[2]};
             const float len = std::sqrt(dot(d, d));
             t = box(legStart, legEnd);
-            if (t.fraction < 1.0f && len * t.fraction + 6.0f < need) return false;
+            partial = t.fraction < 1.0f;
+            if (partial) {
+                reach = len * t.fraction + 6.0f;
+                if (reach < need) return false;
+            }
         }
-        // TODO(spec): the knee-to-foot traces of a partly blocked leg trace (0x514c7f..0x514e15).
     }
-    const Vec legHit = lerp3(legStart, legEnd, t.fraction);
+    Vec legHit = lerp3(legStart, legEnd, t.fraction);
     auto fail = [&] { return !strict; }; // a missing ground only refuses the strict check
     // 4. The knees, 48 behind.
     const Vec kneeStart = add(Vec{origin[0], origin[1], origin[2] + waist}, scale(back, 48.0f));
@@ -176,6 +182,29 @@ bool proneBodyFits(const CollisionWorld& w, const Vec& origin, float yaw, bool a
     if (t.normal[2] < 0.7f) return false;
     Vec knee = lerp3(kneeStart, {kneeStart[0], kneeStart[1], kneeStart[2] - kneeDrop}, t.fraction);
     knee[2] -= 6.0f;
+    // 4a. Partly blocked legs (0x514c64..0x514e15): the legs must reach a quarter of the knee drop; then a box is traced from the
+    // knee start along the knee-to-leg-end direction, and where it is blocked once more from its hit point 18 higher. Its end
+    // replaces the leg end.
+    if (partial) {
+        const float kneeDist = kneeDrop * t.fraction + 6.0f;
+        if (reach - kneeDist < kneeDist * -0.75f) return false;
+        Vec dir{legHit[0] - knee[0] + back[0] * 6.0f, legHit[1] - knee[1] + back[1] * 6.0f, legHit[2] - knee[2] + back[2] * 6.0f + 6.0f};
+        const float dl = std::sqrt(dot(dir, dir));
+        if (dl > 0.0f) dir = scale(dir, 1.0f / dl);
+        const float span = length - 6.0f - 48.0f;
+        Vec s = kneeStart;
+        Vec e{(origin[0] + back[0] * (length - 6.0f) + s[0] + dir[0] * span) * 0.5f,
+              (origin[1] + back[1] * (length - 6.0f) + s[1] + dir[1] * span) * 0.5f, s[2] + dir[2] * span};
+        TraceResult r = box(s, e);
+        if (r.fraction < 1.0f) {
+            s = lerp3(s, e, r.fraction);
+            s[2] += 18.0f;
+            e[2] += 18.0f;
+            r = box(s, e);
+            if (r.fraction < 1.0f) return false;
+        }
+        legHit = lerp3(s, e, r.fraction);
+    }
     // 5. The feet below the leg end.
     const Vec footEnd{legHit[0], legHit[1], legHit[2] - ((legHit[2] - knee[2]) * 2.0f + radius)};
     t = box(legHit, footEnd);
@@ -211,36 +240,75 @@ bool proneTurnFits(const CollisionWorld& w, const PlayerState& ps, float viewYaw
     return proneBodyFits(w, ps.origin, yaw, true, ps.onGround, nullptr, t * 45.0f + (1.0f - t) * 66.0f, mp.passEntity, mp.maxs[0]);
 }
 
-// The prone part of the view angles (MP exe 0x519340): the body yaw follows the view where it fits, the view stays
-// within the body yaw ± bg_prone_yawcap (the change goes to viewYawCorrection).
-void proneTurn(const CollisionWorld& w, PlayerState& ps, float viewYaw, bool moving, int ms, const MoveParams& mp) {
+// The prone part of the view angles (MP exe 0x519340; docs/spec/mp-pmove.md "Prone body"). `viewYaw` is the view after the
+// command (command + delta_angles), `prevViewYaw` the view the last step ended with. The body yaw follows the view where it fits;
+// where the body at its own yaw no longer fits, the view is turned toward it; a blocked turn pushes the view back toward the
+// last one; the view stays within the body yaw ± bg_prone_yawcap. Every view change goes to viewYawCorrection.
+void proneTurn(const CollisionWorld& w, PlayerState& ps, float viewYaw, float prevViewYaw, bool moving, int ms, const MoveParams& mp) {
     const float cap = mp.proneYawCap;
-    const float d = angleNorm180(ps.proneYaw - viewYaw);
+    float view = viewYaw;
+    bool blocked = false; // pm_flags 0x10000 at the end
+    auto fits45 = [&](float yaw) {
+        return !mp.proneBodyCheck || proneBodyFits(w, ps.origin, yaw, true, ps.onGround, nullptr, 45.0f, mp.passEntity, mp.maxs[0]);
+    };
+    auto turnFits = [&](float yaw) { return !mp.proneBodyCheck || proneTurnFits(w, ps, view, yaw, mp); };
+    // 1. The body turns toward the view (0x5197a0..0x5198f5).
+    float d = angleNorm180(ps.proneYaw - view);
     if (std::fabs(d) > cap - 5.0f || (moving && d != 0.0f)) {
         const float rate = float(ms) * 0.055f;
-        float cand = rate <= std::fabs(d) ? (d <= 0 ? ps.proneYaw + rate : ps.proneYaw - rate) : viewYaw;
-        bool ok = !mp.proneBodyCheck;
-        if (mp.proneBodyCheck) {
-            for (int i = 0; i < 400; ++i) {
-                if (proneTurnFits(w, ps, viewYaw, cand, mp)) { ok = true; break; }
-                const float back = angleNorm180(ps.proneYaw - cand);
-                if (std::fabs(back) <= 1.0f) {
-                    cand = angleNorm360(cand + back);
-                    ok = proneTurnFits(w, ps, viewYaw, cand, mp);
-                    break;
-                }
-                cand = angleNorm360(cand + (back <= 0 ? -1.0f : 1.0f));
+        float cand = rate <= std::fabs(d) ? (d <= 0 ? ps.proneYaw + rate : ps.proneYaw - rate) : view;
+        bool cont = true, found = true;
+        while (!turnFits(cand)) {
+            if (!cont) { found = false; break; }
+            const float back = angleNorm180(ps.proneYaw - cand);
+            float step = back <= 0 ? -1.0f : 1.0f;
+            if (std::fabs(back) <= 1.0f) { // the last step lands on the old body yaw and counts as blocked
+                step = back;
+                cont = false;
+                blocked = true;
             }
-            if (ok)
-                ok = proneBodyFits(w, ps.origin, viewYaw, true, ps.onGround, nullptr, 45.0f, mp.passEntity, mp.maxs[0]) &&
-                     proneBodyFits(w, ps.origin, cand, true, ps.onGround, nullptr, 45.0f, mp.passEntity, mp.maxs[0]);
+            cand = angleNorm360(cand + step);
         }
-        if (ok) ps.proneYaw = angleNorm360(cand);
-        else ps.proneBlocked = true;
+        if (found) {
+            if (fits45(view) && fits45(cand)) ps.proneYaw = angleNorm360(cand);
+            else blocked = true;
+        }
     }
-    // TODO(spec): the view turn when the current body yaw no longer fits, the 0.98 push back, the pitch limit.
-    const float clamped = proneClampYaw(ps, viewYaw, cap);
-    ps.viewYawCorrection += angleNorm180(clamped - viewYaw);
+    // 2. The body at its own yaw no longer fits (0x5198fb..0x519a8b): the view turns one degree at a time toward the body yaw;
+    // while the 45-long body does not fit, the tried body yaw moves on by the remaining difference.
+    d = angleNorm180(ps.proneYaw - view);
+    if (d != 0.0f) {
+        float body = ps.proneYaw;
+        bool cont = true, found = true;
+        for (;;) {
+            const bool bodyFits = fits45(body);
+            if (bodyFits && turnFits(body)) break;
+            if (!cont) { found = false; break; }
+            float step = d > 0 ? 1.0f : -1.0f;
+            if (std::fabs(d) <= 1.0f) {
+                step = d;
+                cont = false;
+            }
+            blocked = true;
+            view = angleNorm360(view + step);
+            d = angleNorm180(ps.proneYaw - view);
+            if (!bodyFits) body = angleNorm360(body + d);
+        }
+        if (found) ps.proneYaw = body;
+    }
+    // 3. The yaw cap (0x519a97): tested with the last difference, set from the (new) body yaw.
+    if (d > cap || d < -cap) view = angleNorm360(d > cap ? ps.proneYaw - cap : ps.proneYaw + cap);
+    // 4. A blocked turn (0x519b26..0x519be3): when the view is within a degree of the last step's view and the command turned
+    // the same way, the view goes 0.98 of the way back to the last one.
+    if (blocked) {
+        ps.proneBlocked = true;
+        const float dv = angleNorm180(prevViewYaw - view);
+        if (std::fabs(dv) <= 1.0f && angleNorm180(viewYaw - view) * dv > 0.0f) view = angleNorm360(view + dv * 0.98f);
+    }
+    // TODO(spec): the prone view pitch limit (0x519be6: the view pitch held within ps+0x58c ± 45 through delta_angles[0]) and the
+    // eased body pitch angles it reads (ps+0x588 / 0x58c, MP exe 0x519e0f..0x519f6b and 0x5182da..0x518365) are not modelled: the
+    // port has no pitch correction channel to the server's delta_angles yet.
+    ps.viewYawCorrection += angleNorm180(view - viewYaw);
 }
 } // namespace
 
@@ -1866,9 +1934,10 @@ void playerMove(const CollisionWorld& w, PlayerState& ps, const PlayerInput& in,
         PlayerInput stepIn = in;
         stepIn.yaw = angleNorm360(in.yaw + ps.viewYawCorrection);
         if (ps.stance == Stance::Prone && ps.pmType == 0 && !in.dead && !in.controlsFrozen) {
-            proneTurn(w, ps, stepIn.yaw, in.forward != 0 || in.right != 0, step, mp);
+            proneTurn(w, ps, stepIn.yaw, ps.lastViewYaw, in.forward != 0 || in.right != 0, step, mp);
             stepIn.yaw = angleNorm360(in.yaw + ps.viewYawCorrection);
         }
+        ps.lastViewYaw = stepIn.yaw; // ps+0xec as the step leaves it
         moveStep(w, ps, stepIn, step, mp);
         ms -= step;
     }

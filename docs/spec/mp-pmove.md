@@ -197,10 +197,17 @@ checks). Traces use the mask 0x810011 (no player bodies) and skip the player.
 3. The legs: a box of ±6 from origin + (0,0,h-6) along the direction yaw - 180 (behind the player) for L - 6 units.
    Clear: the leg end is at full length. Blocked: the lenient check refuses at once; the strict one refuses when the
    reached distance (fraction · (L-6) + 6) is below r + 2, and below (h-6)·0.7 + 48 it tries again with the end raised
-   by 22 and refuses when that is still short. TODO(spec): the extra knee-to-foot traces done after a partly blocked
-   leg trace (0x514c7f..0x514e15) are not modelled; such a body is treated as a clear one.
+   by 22 and refuses when that is still short. The legs count as partly blocked when the last leg trace (the first, or
+   the raised one when it was tried) was blocked; see 4a.
 4. The knees: the ±6 box from 48 units behind at height h-6 traced down by 2.5·r + h - 12. No ground: refused when
    strict, else accepted. Ground with normal z below 0.7: refused. The knee point is the hit position 6 lower.
+4a. Partly blocked legs (0x514c5e..0x514e15). With k = the distance the knee box fell + 6 and R the reached leg distance,
+   R - k below -0.75·k refuses (with the default sizes k is at most 61.5 and R at least 17, so this cannot happen).
+   A direction is taken from the knee point to the leg end, plus 6 along the body direction and 6 up, normalized. A ±6
+   box goes from the knee start to an end whose x and y are the mean of the full-length leg end (origin + body direction
+   · (L-6)) and the knee start + direction · (L-6-48), and whose z is the knee start z + direction z · (L-6-48). Blocked:
+   it is traced again from its hit point to its end, both 18 higher, and a second block refuses. The end of the last of
+   these traces replaces the leg end for step 5.
 5. The feet: from the leg end down by 2·(leg end z - knee z) + r. Same rules; the foot point is the hit 6 lower.
 6. The pitch from origin to knee and from knee to foot (vectopitch); the second minus the first, normalized to ±180,
    outside -50..70 refuses. Point traces from origin to knee and knee to foot, both raised by 5, must be clear.
@@ -223,15 +230,30 @@ Uses:
   - view, t = |d| / 240, length 45·t + 66·(1-t), strict on the ground); when it fails the candidate steps back toward the
   old body yaw one degree at a time. Then the 45-long body at the view yaw and at the candidate must fit, else the
   body yaw stays. Last, the view yaw is held within body yaw ± bg_prone_yawcap (85) by changing delta_angles[1].
-  TODO(spec): the second loop of 0x519340 that turns the view when the current body yaw no longer fits, the 0.98 push
-  back of a blocked turn, the prone view pitch limit around ps+0x58c and the body pitch angles (ps+0x588/0x58c,
-  0x5a8..0x5b0) are not modelled.
+  The loop that steps the candidate back ends with a last step that lands on the old body yaw (within a degree); that
+  step marks the turn as blocked even when the body then fits, and when it does not fit the 45-long checks are skipped.
+  Next (0x5198fb..0x519a8b), when the view and the body yaw still differ: the 45-long body at the tried yaw (first the
+  body yaw) must fit and so must the turn check at it. Until both do, the view turns toward the body yaw one degree at a
+  time (the last step by the rest, below one degree, after which the search ends without a change), the turn counts as
+  blocked, and while the 45-long body does not fit the tried yaw moves on by the remaining difference (body yaw - view,
+  measured after the view moved). A found yaw becomes the body yaw. The cap below is tested with that last difference.
+  A blocked turn sets pm_flags 0x10000 and (0x519b26..0x519be3) when the view is within one degree of the view the last
+  step ended with (ps+0xec before the command) and the view the command asked for lies on the same side, the view is
+  moved 0.98 of the way back to the last one.
+  TODO(spec): the prone view pitch limit is not modelled: 0x519be6 holds the view pitch within ps+0x58c ± 45 through
+  delta_angles[0]. ps+0x588 / 0x58c are the slopes of the ground plane along the body yaw and the view yaw (0x42bdc0:
+  the pitch of the yaw direction projected onto the plane), eased every step by at most frametime · 70 degrees
+  (0x519e0f..0x519f6b; 0 off the ground) and set when going prone (0x5182da..0x518365, ps+0x58c within the view pitch ±
+  45). The port has no pitch correction path to the server's delta_angles yet. The body angles 0x5a8..0x5b0 are also
+  not modelled.
 - The leg direction of the player animation (ps+0x9c, MP exe 0x515c30) is the body yaw minus the view yaw, held to
   ±90: the prone body, and so its hit boxes, lies along the body yaw, not the view.
 
 OpenIW2: MoveParams::proneBodyCheck (on in multiplayerMoveParams) turns the check on; the network game moves the view
 correction into delta_angles on the server, the client draws its view within the same cap, and the server orients a
-prone player's entity by the body yaw (TODO(spec): the separate leg/torso yaws of the animation).
+prone player's entity by the body yaw (TODO(spec): the separate leg/torso yaws of the animation). PlayerState::lastViewYaw
+keeps the view a step ended with for the push back; the prediction starts it from the acknowledged view angles.
+tests/test_pmoveprone.cpp checks the knee-to-foot traces, the view turn and the push back on synthetic boxes.
 
 ## Players against each other
 
