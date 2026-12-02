@@ -9003,6 +9003,13 @@ int main(int argc, char** argv) {
                 if (const auto* g = f->find(ch)) width += float(g->dx) * gs;
             return width;
         };
+        // Label height (0x4c3760): the font's height (refexport +0x130) times its glyph scale for the textscale (+0x128,
+        // textscale x 48 / pixel height), truncated (0x565994). Used by the type-0 text-rect hit test (MenuStack::overActiveItem).
+        menuEnv.textHeight = [&](const ui::Item& it) {
+            const assets::Font* f = menuFont(it.textScale, it.textFont);
+            if (!f) return 0.0f;
+            return std::trunc(float(f->pixelHeight) * (it.textScale * 48.0f / float(f->pixelHeight)));
+        };
         // The scoreboard's scroll keys (0x4c6b30, called by the key event handler before the binding while a level runs):
         // true when the key press was taken.
         auto mpScoreboardScroll = [&](const std::string& key) {
@@ -9295,7 +9302,11 @@ int main(int argc, char** argv) {
                             const int a16 = (dur != 0.0f ? int(r * 360.0f / dur * 182.04444885f) : int(r * 1.0922666f)) & 0xffff;
                             Quad2D n = q;
                             n.texture = materialTexture(shader + "needle");
-                            n.rotDeg = float(a16) * 0.0054931640625f; // TODO(spec): [call site not read] rotation sign / pivot of 0x4b0310 as called by 0x4c2d7a
+                            n.rotDeg = float(a16) * 0.0054931640625f; // 0x4c2c30 -> 0x4b0310(x, y, w, h, degrees, colour, material)
+                            // 0x4b0310 pivots on the rect centre and turns clockwise on screen (y down) by +degrees, as the
+                            // overlay's rotDeg does. Its corner offsets use half the width for the sine term along x and half the
+                            // height for the sine term along y (a true rotation swaps them), which equals a rigid rotation only for a
+                            // square rect (a non-square clock is drawn as a true rotation here).
                             dst.push_back(n);
                         }
                         continue;
@@ -9513,14 +9524,15 @@ int main(int argc, char** argv) {
                 // fade at the end of its 2000 ms). Each row is placed with horizontal code 7 (the centre of the window) and vertical code
                 // 3 (BOTTOM): x = -0.5 * the row's width (the width in font pixels times the normalised scale, truncated), baseline y =
                 // cg_centerPrintY (default -60) - rows * row height + row * row height, row height 1.2 * the text height (0x57f114
-                // truncation of the font height times the scale). So the text sits near the bottom of the window. TODO(spec): the time
-                // it is shown: 0x4c8020 stores cg.time + 2000 and 0x4c8360 hands that and ftol(cg_centertime * 1000) (default 5 s) to 0x4c2860,
-                // which read literally is 7 s; the port keeps 2 s (docs/spec/mp-hud.md).
+                // truncation of the font height times the scale). So the text sits near the bottom of the window. The time it is
+                // shown: 0x4c8020 stores cg.time + 2000 and 0x4c8360 hands that and ftol(cg_centertime * 1000) (default 5 s) to
+                // 0x4c2860 (game::mpCenterPrintAlpha, docs/spec/mp-hud.md); the print is dropped when it returns a negative alpha.
                 if (world && world->multiplayer() && mpCenterStartMs >= 0) {
-                    const int64_t el = cgNowMs() - mpCenterStartMs;
-                    if (el < 0 || el >= 2000) mpCenterStartMs = -1;
+                    const std::string ct = menuEnv.getCvar("cg_centertime");
+                    const int ctMs = int((ct.empty() ? 5.0f : float(std::atof(ct.c_str()))) * 1000.0f);
+                    const float a = game::mpCenterPrintAlpha(mpCenterStartMs, cgNowMs(), ctMs);
+                    if (a < 0.0f) mpCenterStartMs = -1;
                     else {
-                        const float a = 2000 - el < 100 ? float(2000 - el) / 100.0f : 1.0f;
                         const std::string text = game::localizeTextMessage(mpCenterText, [&](const std::string& k) { return loc.find(k); });
                         const float scale = 9.0f / 32.0f;
                         const float vscale = scale * place.sy;
@@ -9831,8 +9843,10 @@ int main(int argc, char** argv) {
             // the menu's "0 130 40 40" with HORIZONTAL_ALIGN_CENTER / VERTICAL_ALIGN_CENTER: (320, 370) virtual, 40×40.
             // Text at x = rect.x − (text width + rect.w)/2 with its baseline at rect.y + text height/2; the icon at
             // (that x + text width, rect.y − rect.h/2). The item's textstyle goes to the text draw (see hudText).
-            // TODO(spec): [hint gate not fully read] the dvars it also tests.
-            if (world && mantleHint && mantleHintItem && !input.objectivesHeld() && menuEnv.getCvar("cg_drawpaused") != "0" /* 0x4a9fb1 */) { // 0xf791fc (+scores held, 0x4a4d40) hides it (0x4a9fc2)
+            // Gate (0x4a9f90): cg_drawMantleHint (0x1040c2c, bool default 1, registered 0x4a1282) and cg_drawpaused are on,
+            // +scores is not held, cl_paused (0x104309c) is 0, and the player state's mantle hint bit 8 (0xf70e8c) is set.
+            if (world && mantleHint && mantleHintItem && !input.objectivesHeld() && menuEnv.getCvar("cg_drawMantleHint") != "0" &&
+                menuEnv.getCvar("cg_drawpaused") != "0" /* 0x4a9fb1 */ && std::atoi(menuEnv.getCvar("cl_paused").c_str()) == 0) { // 0xf791fc (+scores held, 0x4a4d40) hides it (0x4a9fc2)
                 const float ts = mantleHintItem->textScale;
                 const float fs = ts * float(h) / 480.0f;
                 const assets::Font* f = font(fs <= 0.25f ? "smallFont" : fs >= 0.55f ? "extraBigFont" : fs < 0.4f ? "normalFont" : "bigFont");
@@ -13354,7 +13368,7 @@ int main(int argc, char** argv) {
                 // Camera bob (0x4ae290): up by the bob wave, sideways along the right vector (pitch/yaw/roll of the view).
                 // Landing dip (0xf790a0, viewImp.land), step offset and the minimum eye height (origin z + 8, 0x592010; applied below)
                 // are implemented; the damage kick is applied to the view angles further down (0x4ae371).
-                // TODO(spec): [branch not read] whether the 0x4ae775 minimum also applies while dead (it is skipped here).
+                // While dead the minimum does not apply: the pm_type >= 4 branch (0x4ae2fa) returns right after setting the dead view (0x4ae31a), before 0x4ae775.
                 if (!playerDead) {
                     const float xy = std::sqrt(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
                     const auto vb = game::viewBob(ps.bobCycle, xy, ps.viewHeightTarget, pweapon.adsFrac(), pweapon.number("adsViewBobMult"));

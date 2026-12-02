@@ -388,3 +388,12 @@ A slider's number (options_look "Mouse sensitivity") is a separate decimal-field
 rect starts inside the 96-wide track (the track begins after the label column, text rect x + width + 8), so the number was drawn over the
 track's end. `MenuStack::valueTextX` places such a field 8 units after the track end when its natural start lies inside the track.
 TODO(spec): the original's own placement of this field is not traced; the rule is a deliberate readability deviation. Test: tests/test_cheatkeys.cpp.
+
+## Mantle hint and clock needle (HUD ownerdraws)
+- The mantle hint ownerdraw (0x4a9f90) draws only when cg_drawMantleHint (bool, default 1, registered at 0x4a1282) and
+  cg_drawpaused are on, the +scores overlay is not held (0xf791fc), cl_paused is 0, and the predicted player state has the mantle
+  hint bit 8 set. Layout and key text are in `apps/iw2view/main.cpp` next to the draw.
+- The clock HUD element's needle (0x4c2c30) is drawn by the rotated-quad helper 0x4b0310 with the element's rect and the needle
+  angle in degrees. The helper pivots on the rect centre and turns clockwise on screen (y down) for a positive angle. Its corner
+  offsets take half the width for the sine term along x and half the height for the sine term along y, so only a square rect is
+  rotated rigidly; openiw2 rotates every rect rigidly.
