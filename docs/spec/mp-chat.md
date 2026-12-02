@@ -139,7 +139,8 @@ movement and buttons keep working, and the menu takes only its execKey keys and 
   ago (`self.spamdelay`, `_quickmessages.gsc:15-18`, `:251-254`). The response selects a team- and nation-specific
   sound alias and a `QUICKMESSAGE_*` string; `doQuickMessage` (`_quickmessages.gsc:724-750`) does nothing unless the
   player is playing, sets the head icon `talkingicon` (team-only unless `level.QuickMessageToAll`), plays the alias
-  on the player and calls `sayTeam` (or `sayAll`), then `pingPlayer`.
+  on the player and calls `sayAll` when `level.QuickMessageToAll` is set (dm), else `sayTeam` followed by `pingPlayer`
+  (`_quickmessages.gsc:728-748`).
 - The voice is `self playSound(alias)` in `doQuickMessage` (`_quickmessages.gsc:60` for the all-players variant, `:72` for the team
   variant), not a local sound: every client receives it as the script sound event of docs/spec/net.md section 13 ("Script sound
   events"), at the speaker's position. Both teams hear it, the speaker too (no own-player test in the client handler, 0x4e18c3).
@@ -147,7 +148,27 @@ movement and buttons keep working, and the menu takes only its execKey keys and 
   type streamed, loadspec all_mp), whose files are in the localized sound archives; `game["allies"]` / `game["axis"]` choose the
   nation (`_quickmessages.gsc:20-24`). Before openiw2 sent these events a network client heard no quick message voice at all
   (the text, a server command, arrived); the listen host always played them.
-- TODO(spec): `pingPlayer` (method 0x52add0, compass ping of the player for its team); a no-op here.
+
+### Compass ping (`pingPlayer`)
+
+VAs in the 1.3 MP executable.
+
+- `pingPlayer` (method 0x52add0) sets bit 0x400000 of the player's entity flags (player state +0xa0) and stores level
+  time + 3000 in the client (+0x283c). The client end of frame (0x5010a6..0x5010ba) clears the bit once that time is not
+  in the future, so the flag holds for 3 s after the last call (a second call restarts it).
+- Teammates in the snapshot: the compass's friendly pass (0x4db145..0x4db189) re-arms the teammate's slot ping time to
+  cg.time + 3000 when the entity carries the bit and the slot's ping time has run out; a running time is not extended.
+- The one teammate outside the snapshot (`iCompassFriendInfo`, docs/spec/mp-hud.md "Compass"): the server copies the
+  chosen teammate's bit into the receiving client's own player state flags as 0x800000 (0x50121d..0x501241); the compass
+  re-arms that slot the same way (0x4db2be..0x4db2e5).
+- Drawing (0x4db641..0x4db67b, 0x4db76d): while the slot's ping time lies ahead, the remaining time modulo 500 decides:
+  at least 250 draws `objective_friendly_chat`, below 250 the plain `objective_friendly`, so the arrow blinks with a
+  500 ms period for about 3 s.
+
+Implemented: the server half (the method and the flag time, `MpClient::pingEndMs`) and the client rules as functions
+(`mpPingFlag`, `mpCompassPingRearm`, `mpCompassPingBlinkOn` in mpchat.h). Not yet wired: the flag on the wire (the
+entity state's flags of the snapshot), the compass slot's ping time on the client and the blinking arrow in the
+compass draw; the port sends no `iCompassFriendInfo`.
 
 ## Deviations from the original: chat history (OpenIW2 addition)
 Not in the original, which shows only the last `cg_chatHeight` lines for `cg_chatTime` ms and clears them at every map load.

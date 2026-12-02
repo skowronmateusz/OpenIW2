@@ -1151,7 +1151,10 @@ struct Soak {
         if (death.cut) s << " (cut by the level's end after " << death.cutMs << " ms)";
         gReport.note("death " + gReport.map + "/" + gReport.gametype + " life " + std::to_string(gReport.life) + ": " + s.str());
         if (death.killer < 0 || death.killer == 0) return;  // suicide, world or a fall: no killcam
-        if (gReport.gametype == "sd") return;            // TODO(spec): sd killcam after the round
+        // sd: no killcam when the victim was the last of its team or the round ended during the 2 s death wait
+        // (sd.gsc:675-702); the soak does not track either, so a missing killcam is not a finding there, but a killcam
+        // that does run is checked like any other.
+        if (gReport.gametype == "sd" && !death.sawKillcamActive) return;
         // The killcam begins about two seconds after the death (the notes carry the measured time): a level that ends
         // before that shows none.
         const bool endedFirst = death.cut && death.cutMs < kKillcamStartMs;

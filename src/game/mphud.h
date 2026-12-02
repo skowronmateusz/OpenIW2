@@ -59,6 +59,16 @@ struct ObituaryLine {
     std::string centerText;
 };
 
+// Alpha of the centre print (0x4c8020 / 0x4c8360 / 0x4c2860): the print stores its start as print time + 2000 and the
+// draw hands that start and ftol(cg_centertime * 1000) to the fade helper, which hides it once now - start reaches the
+// duration and fades it over the last 100 ms. With the default cg_centertime 5 it shows for 7 s. -1 when gone.
+inline float mpCenterPrintAlpha(int64_t printMs, int64_t nowMs, int centertimeMs) {
+    const int64_t elapsed = nowMs - (printMs + 2000);
+    if (elapsed >= centertimeMs) return -1.0f;
+    const int64_t left = centertimeMs - elapsed;
+    return left < 100 ? float(left) / 100.0f : 1.0f;
+}
+
 ObituaryLine obituaryLine(const MpObituary& ev, const KillIconInfo& weapon, const std::string& victimName, int victimTeam,
                           const std::string& attackerName, int attackerTeam, int localClient);
 

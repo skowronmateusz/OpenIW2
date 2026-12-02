@@ -42,11 +42,16 @@ temporary event entity (event 0xc6) that every client receives (server flag 8, b
   call 0x5322c0, horizontal code 7 and vertical code 3 (BOTTOM), scale ftol(9.6) / 32, style 3, white; the rows, their
   placement and the row height are in docs/spec/screen-placement.md "HUD text call sites" (the text sits near the bottom of the window:
   cg_centerPrintY, default -60, is an offset from the bottom). The font is chosen by scale as everywhere (the same document).
-  The alpha comes from 0x4c2860 with a 100 ms fade at the end. TODO(spec): the time it is shown. 0x4c8020 stores cg.time + 2000
-  and 0x4c8360 passes that value as the start with the duration ftol(cg_centertime * 1000) (cg_centertime registered at 0x4be823, default 5,
-  flags 0x1080) to 0x4c2860; read literally that is 7 s, the port shows it 2 s until the dvar's run-time value and the stored
-  value's meaning are settled.
-- When the local client was killed, the attacker's name is also kept (0x15195cc; TODO(spec): its reader).
+  The alpha comes from 0x4c2860 with a 100 ms fade at the end. 0x4c8020 stores cg.time + 2000 as the start (0x4c81bc..0x4c81cd)
+  and 0x4c8360 passes it with the duration ftol(cg_centertime * 1000) (cg_centertime registered at 0x4be823, default 5,
+  flags 0x1080) to 0x4c2860, which returns nothing once cg.time - start reaches the duration (an earlier time, before
+  the start, still counts as shown at full alpha). The print therefore lasts cg_centertime + 2 s, 7 s by default, and
+  fades over its last 100 ms; the draw clears the stored start once it is gone (0x4c83a1), which also ends the
+  priority hold. `game::mpCenterPrintAlpha` implements this; iw2view still shows it 2 s (not yet switched).
+- When the local client was killed, the attacker's name is also kept (0x15195cc). Its only reader is ownerdraw 50
+  (`CG_KILLER` in ui/menudefinition.h): the text "Fragged by %s" (draw 0x4c64a0 from the ownerdraw switch at 0x4c6813,
+  its text for the item size 0x4c6470). No shipped MP menu uses that ownerdraw, so nothing shows it; the name is
+  cleared at 0x4dac2c once a 100 ms fade from the time at 0x15195b8 has run out. Not implemented (nothing draws it).
 
 Implemented: `obituary` (mphud.cpp) records the event for the local client's front end (`World::takeMpObituaries`);
 `game::obituaryLine` builds the line (texts, team colours, icon and its size) and the centre print; iw2view draws the
@@ -117,7 +122,11 @@ out over the last 100 ms (0x4c2860). Only a teammate's name is drawn (or any nam
 spectator); with team 0 (DM) nothing is drawn, so enemies are never named. Text: the name; position x
 `cg_drawCrosshairNamesPosX` (default 300, 0..640), y `cg_drawCrosshairNamesPosY` (default 180, 0..480) + 16, text scale
 1/3, style 3 (shadowed), white. The text call passes horizontal code 0 and vertical code 0 (the 4:3 box's left edge and the top), the
-position is the baseline's (docs/spec/screen-placement.md). TODO(spec): the health tint (0x1519e5c / 0x1519e60), which the call hands on as the colour.
+position is the baseline's (docs/spec/screen-placement.md). The colour (0x4c98a7..0x4c9948): white, except
+when the named client is the one whose health the snapshot carries (0x1519e5c / 0x1519e60, copied each snapshot at
+0x4df9da..0x4df9ec from player state +0x138 client and +0x13c health): f = health * 0.01 clamped to 0..1, then
+(1, 2f, 0) up to f = 0.5 and (2(1 - f), 1, 0) above, red through yellow to green. TODO(spec): the server's writer of
+those two player state fields (they are not among the port's networked player state fields).
 
 Implemented: `World::mpCrosshairClient()` (the trace); iw2view keeps the time and draws the name.
 
@@ -126,9 +135,15 @@ Implemented: `World::mpCrosshairClient()` (the trace); iw2view keeps the time an
 - Nothing player-related is drawn for a spectator (team 3). With team 0 (DM) no friendlies are drawn.
 - Friendlies: every player entity of the snapshot on the local client's team that is not dead (entity flag 0x20000)
   updates its slot (time, x, y, yaw); a slot updated in the last 800 ms is drawn except the local client: the arrow
-  `objective_friendly` (or `objective_friendly_chat` blinking with a 500 ms period while the client talks), turned by
+  `objective_friendly` (or `objective_friendly_chat` blinking with a 500 ms period for 3 s after a quick message's `pingPlayer`,
+  docs/spec/mp-chat.md "Compass ping"; not tied to voice chat), turned by
   its yaw, size `cg_hudCompassSize` × 10, placed as the SP friendly arrows (docs/spec/ui.md). The server also sends one
-  teammate outside the snapshot per frame (player state +0x5b0, `iCompassFriendInfo`; TODO(spec): its selection).
+  teammate outside the snapshot per frame (player state +0x5a4, read by the client at snapshot +0x5b0; `iCompassFriendInfo`). Its choice (0x4fe9c0, run from the client end of frame at 0x5011fc): nothing for team 0 or
+  3; otherwise the slots after the last chosen one (+0x2838; from 0 after none) are walked with wrap-around over the
+  64 entities, and the first in use with a client that is playing, on the same team, not the receiver and for which the
+  snapshot inclusion test 0x4568e0 fails (not linked or entity svFlags 1: out; svFlags 0x18: in; otherwise the PVS
+  from the receiver's point) is taken; its position relative to the receiver and its yaw are packed into
+  the field, and the slot becomes the new start. Not sent by openiw2.
 - Sound pings (0x4daed0): when a player entity starts a sound with a compass ping (the weapon fire sound, 0x4d72a3;
   0x4e1300), for any client but the local one and not a spectator: the ping lasts the sound's length; the shooter is
   an enemy when the local team is 0 or differs from the shooter's team, and only an enemy ping stores the position.

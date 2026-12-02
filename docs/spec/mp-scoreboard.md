@@ -54,6 +54,14 @@ The row code (0x4da210) draws the 13 x 13 icon in the first column from the mate
 no script state: a network client learns the icon names only from the server's configstrings, where icon i (1..8) sits
 at index 22 + i (precacheStatusIcon order). TODO(spec): the client address that registers them.
 
+Server side (VAs in the 1.3 Linux dedicated server): `precacheStatusIcon` (0x81134dc) compares the name with config
+strings 23..30; a name already there gets a console message only (no script error). Otherwise the first empty one of
+them takes it; with all 8 in use it is the script error "Too many player status icons precached. Max allowed is 8".
+Setting the `statusicon` field (lookup 0x81135d2, from 0x80f8169) maps the empty string to 0 and a precached name to
+its 1-based index; any other name is the script error "Status icon '<name>' was not precached". openiw2 raises the
+precache error; the field keeps the name and an unknown name scores as 0 (no field setter hook in the port), and the
+duplicate's console message is not printed.
+
 Implemented: `World::mpScoresCommand` (the index from the script field), `netgame::RemoteView::statusIconMaterial`
 (the configstring lookup, used by iw2view for a network game instead of the local world's table, which is empty there:
 the remote world runs no scripts, so a network client got no dogtag, in any gametype). Tests: `tests/test_mpdm.cpp`

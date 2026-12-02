@@ -219,12 +219,15 @@ std::string World::mpScoresCommand() {
 }
 
 void World::registerSpectateBuiltins() {
-    // precacheStatusIcon(name): the server keeps up to 8 status icon names (config strings); the scoreboard sends the
-    // index. TODO(spec): the config string range and the error past 8.
+    // precacheStatusIcon(name) (lnxded 0x81134dc): up to 8 names in config strings 23..30; the scoreboard sends the
+    // 1-based index. A name already there only gets a console message (no script error, not reproduced); a ninth name is
+    // a script error (docs/spec/mp-scoreboard.md).
     vm_.registerBuiltin("precachestatusicon", [this](CallContext& c) {
         const std::string n = c.arg(0).toString();
         auto& v = mp_->statusIcons;
-        if (std::find(v.begin(), v.end(), n) == v.end() && v.size() < 8) v.push_back(n);
+        if (std::find(v.begin(), v.end(), n) != v.end()) return Value();
+        if (v.size() >= 8) throw std::runtime_error("Too many player status icons precached. Max allowed is 8");
+        v.push_back(n);
         return Value();
     });
     // allowSpectateTeam(team, allow) (0x80fdbe0): the bit of "none" 1, "axis" 2, "allies" 4, "freelook" 0x10 is cleared

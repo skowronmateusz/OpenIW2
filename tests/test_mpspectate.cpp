@@ -229,7 +229,9 @@ int main() {
         f << "nofree()\n{\n\tself allowSpectateTeam(\"freelook\", false);\n}\n"
              "noaxis()\n{\n\tself allowSpectateTeam(\"none\", false);\n}\n"
              "all()\n{\n\tself allowSpectateTeam(\"none\", true);\n\tself allowSpectateTeam(\"freelook\", true);\n}\n"
-             "bad()\n{\n\tself allowSpectateTeam(\"red\", false);\n}\n";
+             "bad()\n{\n\tself allowSpectateTeam(\"red\", false);\n}\n"
+             "icons()\n{\n\tfor(i = 0; i < 6; i++)\n\t\tprecacheStatusIcon(\"icon\" + i);\n\tprecacheStatusIcon(\"icon0\");\n}\n"
+             "ninth()\n{\n\tprecacheStatusIcon(\"icon9\");\n}\n";
     }
     iw2::fs::Vfs vfs;
     vfs.mountDirectory(main);
@@ -294,6 +296,16 @@ int main() {
     const size_t errs = w.vm().errors().size();
     script("bad", c[1]);
     CHECK(w.vm().errors().size() == errs + 1);
+    // precacheStatusIcon: 8 config strings (23..30); the gametype's two plus 6 more fill them, a repeated name is no error,
+    // a ninth name is the script error (lnxded 0x81134dc).
+    CHECK(w.mpState().statusIcons.size() == 2);
+    script("icons", c[1]);
+    CHECK(w.mpState().statusIcons.size() == 8);
+    CHECK(w.vm().errors().size() == errs + 1);
+    script("ninth", c[1]);
+    CHECK(w.mpState().statusIcons.size() == 8);
+    CHECK(w.vm().errors().size() == errs + 2);
+    CHECK(!w.vm().errors().empty() && w.vm().errors().back().find("Too many player status icons precached. Max allowed is 8") != std::string::npos);
     // A followed client's death stops its followers.
     w.mpSetButtons(c[1], 1);
     run(w, 1);

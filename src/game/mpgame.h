@@ -56,6 +56,8 @@ struct MpClient {
     uint32_t spectateOldButtons = 0;
     // The client's last weapon fire (the event that pings the compass): the bots hear it (docs/spec/mp-bots.md).
     int64_t lastShotMs = -100000;
+    // pingPlayer (docs/spec/mp-chat.md "Compass ping"): the level time until which the entity flag 0x400000 stays set.
+    int64_t pingEndMs = 0;
     std::array<float, 3> lastShotPos{};
     int64_t lastReloadMs = -100000; // the start of its last reload (heard close by)
     // Shell shock in the client's player state (ps+0x5d8 index, +0x5dc start, +0x5e0 duration ms; docs/spec/mp.md

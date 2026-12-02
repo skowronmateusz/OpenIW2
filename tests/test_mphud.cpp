@@ -58,6 +58,12 @@ void pureRules() {
 
     // Client line (0x4e03f0).
     KillIconInfo wide{"killiconkar98", true, true};
+    // Centre print time: start = print + 2000, shown while now - start < cg_centertime * 1000, 100 ms fade at the end.
+    CHECK(mpCenterPrintAlpha(1000, 1000, 5000) == 1.0f);
+    CHECK(mpCenterPrintAlpha(1000, 7900, 5000) == 1.0f);
+    CHECK(mpCenterPrintAlpha(1000, 7950, 5000) == 0.5f);
+    CHECK(mpCenterPrintAlpha(1000, 8000, 5000) < 0.0f);   // 7 s with the default 5
+    CHECK(mpCenterPrintAlpha(1000, 2950, 0) == 0.5f);     // cg_centertime 0: the 2 s of the stored offset remain
     ObituaryLine l = obituaryLine(mpMakeObituary(1, 0, "kar98k_mp", "MOD_RIFLE_BULLET"), wide, "Bob", 1, "Ann", 2, 0);
     CHECK(l.icon == "killiconkar98");
     CHECK(std::fabs(l.iconW - 2.8f) < 1e-6f && std::fabs(l.iconH - 1.4f) < 1e-6f && l.flip);

@@ -231,9 +231,9 @@ void World::registerChatBuiltins() {
     };
     vm_.registerBuiltin("sayall", say(0));
     vm_.registerBuiltin("sayteam", say(1));
-    // pingPlayer (0x52add0): TODO(spec) the compass ping of the player for its team; nothing here.
-    vm_.registerBuiltin("pingplayer", [speaker](CallContext& c) {
-        speaker(c);
+    // pingPlayer (0x52add0): the entity flag 0x400000 for kMpPingMs from now (docs/spec/mp-chat.md "Compass ping").
+    vm_.registerBuiltin("pingplayer", [this, speaker](CallContext& c) {
+        mp_->clients[size_t(speaker(c))].pingEndMs = timeMs_ + kMpPingMs;
         return Value();
     });
 }

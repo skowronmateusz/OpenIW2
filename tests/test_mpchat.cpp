@@ -58,6 +58,18 @@ int main() {
     CHECK(!mpQuickMessageAllowedPs(0x400000, 6));        // killcam view
     CHECK(!mpQuickMessageAllowedPs(0, 0));               // no snapshot flags
     CHECK(mpQuickMessageAllowedSession(0) && mpQuickMessageAllowedSession(1));
+    // Compass ping (pingPlayer): the flag holds until the stored time; a client slot re-arms only once expired, then blinks
+    // in 250 ms halves.
+    CHECK(mpPingFlag(4000, 3999) && !mpPingFlag(4000, 4000));
+    CHECK(mpCompassPingRearm(0, 1000, true) == 4000);
+    CHECK(mpCompassPingRearm(4000, 2000, true) == 4000);   // still running: kept
+    CHECK(mpCompassPingRearm(4000, 4000, true) == 7000);   // run out while flagged: again
+    CHECK(mpCompassPingRearm(4000, 5000, false) == 4000);  // not flagged: untouched
+    CHECK(!mpCompassPingBlinkOn(4000, 1000));  // 3000 left: 0 in the period -> plain arrow
+    CHECK(mpCompassPingBlinkOn(4000, 1250));   // 2750 left: 250 -> chat arrow
+    CHECK(mpCompassPingBlinkOn(4000, 1001));   // 2999 left: 499
+    CHECK(!mpCompassPingBlinkOn(4000, 1251));  // 2749 left: 249
+    CHECK(!mpCompassPingBlinkOn(4000, 4000) && !mpCompassPingBlinkOn(4000, 4300)); // over
     CHECK(!mpQuickMessageAllowedSession(2) && !mpQuickMessageAllowedSession(3));
     // Cleaning (0x44a8d0, 0x4fe010).
     CHECK(mpCleanString("^1Red^7 Guy\x01!") == "Red Guy!");
@@ -266,6 +278,23 @@ int main() {
     w.mpMenuResponse(c0, "quickresponses", "1");
     run(w, 1);
     CHECK(takeChat(w).size() == 3);
+    CHECK(w.mpState().clients[size_t(c0)].pingEndMs == 0); // QuickMessageToAll (dm): sayAll, no pingPlayer
+    // Without QuickMessageToAll the message goes to the team and pings the speaker on the team's compasses
+    // (_quickmessages.gsc:737-748): the flag for 3 s from the call.
+    w.vm().level()->set("quickmessagetoall", iw2::script::Value(int32_t(0)));
+    run(w, 45);
+    takeChat(w);
+    w.mpMenuResponse(c0, "quickcommands", "2");
+    run(w, 1);
+    CHECK(takeChat(w).size() == 1); // c0 alone on axis
+    {
+        const int64_t end = w.mpState().clients[size_t(c0)].pingEndMs;
+        CHECK(end > w.timeMs() && end <= w.timeMs() + kMpPingMs);
+        CHECK(mpPingFlag(end, w.timeMs()));
+        run(w, 151); // > 3 s
+        CHECK(!mpPingFlag(end, w.timeMs()));
+    }
+    w.vm().level()->set("quickmessagetoall", iw2::script::Value(int32_t(1)));
     // A spectator's quick message is ignored.
     w.mpMenuResponse(c2, "quickstatements", "1");
     run(w, 1);

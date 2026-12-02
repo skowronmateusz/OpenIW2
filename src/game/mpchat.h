@@ -84,6 +84,22 @@ constexpr bool mpQuickMessageAllowedPs(int pmFlags, int pmType) {
 // The same rule for a world that runs the gametype itself (listen server, local game): session state 0 playing / 1 dead.
 constexpr bool mpQuickMessageAllowedSession(int sessionState) { return sessionState == 0 || sessionState == 1; }
 
+// Compass ping of a quick message (docs/spec/mp-chat.md "Compass ping"). pingPlayer sets the entity flag 0x400000 and
+// stores level time + kMpPingMs; the client end of frame clears the flag once that time is reached.
+constexpr int kMpPingMs = 3000;
+constexpr uint32_t kMpEfPinged = 0x400000u;
+constexpr bool mpPingFlag(int64_t pingEndMs, int64_t levelMs) { return pingEndMs > levelMs; }
+// The client's compass slot of a teammate: a flagged teammate re-arms the slot's ping time to now + 3000 only when the
+// slot's time has run out (0x4db175..0x4db189); otherwise the time stays.
+constexpr int64_t mpCompassPingRearm(int64_t slotEndMs, int64_t nowMs, bool flagged) {
+    return flagged && slotEndMs <= nowMs ? nowMs + kMpPingMs : slotEndMs;
+}
+// While the slot's time lies ahead, the arrow alternates in 250 ms halves: objective_friendly_chat when the remaining time
+// modulo 500 is at least 250, else the plain arrow (0x4db641..0x4db67b, 0x4db76d).
+constexpr bool mpCompassPingBlinkOn(int64_t slotEndMs, int64_t nowMs) {
+    return slotEndMs > nowMs && (slotEndMs - nowMs) % 500 >= 250;
+}
+
 // OpenIW2 addition: the history window's rectangle in virtual units, for the chat position (chatX, chatY) and the say
 // position's baseline: it spans kVisible rows above chatY, a 14-unit header row, and the message field below.
 struct MpChatPanelRect { float x0, y0, x1, y1; };
