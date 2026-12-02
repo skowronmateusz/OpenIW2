@@ -556,7 +556,9 @@ void World::thinkPlayerTurret() {
 // a level runs.
 void World::runPlayerUse() {
     if (!player_) return;
-    const uint32_t pressed = playerCmd_.buttons & ~playerOldButtons_;
+    // ClientThink runs every usercmd, several per server frame, and handles the press of each; a key tapped and released between two
+    // frames is a press all the same, so the bits that went down in any command since the last frame count (useEdge_).
+    const uint32_t pressed = (playerCmd_.buttons & ~playerOldButtons_) | useEdge_;
     playerOldButtons_ = playerCmd_.buttons;
     const bool binoculars = playerCmd_.weaponState >= 0x11 && playerCmd_.weaponState <= 0x16;
     if ((pressed & 0x28) && !binoculars) {
@@ -695,7 +697,7 @@ void World::pickUpWeaponItem(Entity& item) {
         trimSharedAmmo(inv, w); // 0x520f3d..0x520ff5
     }
     player_->obj->set("$weapon", Value(w)); // switch to it (0x532060)
-    if (!remotePickup_) startSound(pickupSoundAlias(weaponField(w, "pickupSound"), false, soundExists), nullptr); // event 0x90 on the player (Touch_Item 0x521c41)
+    playPickupSound(pickupSoundAlias(weaponField(w, "pickupSound"), false, soundExists)); // event 0x90 on the player (Touch_Item 0x521c41)
     raisePickupEvent(w, false);
     // After the swap, the item's "trigger" with the user and the dropped weapon item, or undefined when the weapon went into a free slot
     // (0x52173e: 0x46efb0 pushes undefined, 0x521637 pushes the dropped item; notify of the item, 2 arguments), then "pickup" on the player

@@ -4,6 +4,7 @@
 // is a bug or one of the network differences listed in `kJustified` (docs/spec/mp.md "Per-client player state").
 // Headless on mp_toujane (dm). Needs IW2_MAIN.
 #include <cstdlib>
+#include <utility>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -65,7 +66,9 @@ struct Host : Side {
         w.mpBegin(c);
         w.frame();
         w.mpAutoJoin(c);
+        w.playSound = [this](const std::string& a, const game::Vec3*, float*, int) { played.push_back(a); return 0; };
     }
+    std::vector<std::string> played; // what the host's own sound output was asked to play
     World& world() override { return w; }
     int client() const override { return 0; }
     void run(int frames, uint32_t buttons, float pitch) override {
@@ -78,7 +81,7 @@ struct Host : Side {
             w.frame();
         }
     }
-    std::vector<std::string> takeSounds() override { return {}; }
+    std::vector<std::string> takeSounds() override { return std::exchange(played, {}); }
 };
 
 struct Dedicated : Side {
@@ -173,6 +176,8 @@ struct Outcome {
     std::vector<Probe> probes;
     bool crouchTouched = false, standTouched = false;
     size_t sounds = 0, localSoundsLogged = 0;
+    size_t pickupLocalSounds = 0;
+    std::string pickupAliases; // the sounds of the weapon pickup as each side plays them
     std::string soundAliases; // the aliases of the sound commands as the client resolves them
 };
 
@@ -224,7 +229,11 @@ Outcome scenario(Side& s, const char* name) {
     s.run(10, 0, 30);
     const game::Vec3 o = p->obj->get("origin").asVector();
     w.debugDropItem(item, {o[0] + 30, o[1], o[2] + 8}, {0, 0, 0});
+    const size_t localBefore = w.mpState().localSounds.size();
+    s.takeSounds();
     for (int i = 0; i < 30 && !w.inventory(*p).owned.count(item); ++i) s.run(1, i % 4 < 2 ? uint32_t(game::Button::Activate) : 0, 30);
+    out.pickupLocalSounds = w.mpState().localSounds.size() - localBefore;
+    for (const std::string& a : s.takeSounds()) out.pickupAliases += a + " ";
     s.run(20, 0, 0); // the damage timer runs out on both
     out.probes.push_back(Probe::of(s)); // picked up
     // Death and respawn.
@@ -261,10 +270,14 @@ int main() {
     for (size_t i = 0; i < h.probes.size() && i < n.probes.size(); ++i) compare(steps[i], h.probes[i], n.probes[i]);
     // playLocalSound: the host plays it itself; the network client gets one sound command (docs/spec/mp-hud.md).
     CHECK(h.localSoundsLogged == 0);
+    // The pickup sound (event 0x90): the host plays it itself, the network client gets it as one sound command, the same alias.
+    CHECK(h.pickupLocalSounds == 0 && n.pickupLocalSounds == 1);
+    CHECK(h.pickupAliases == n.pickupAliases && h.pickupAliases.find("pickup") != std::string::npos);
     // Touch triggers use the stance box for both.
     CHECK(!h.crouchTouched && h.standTouched);
     CHECK(!n.crouchTouched && n.standTouched);
     CHECK(n.localSoundsLogged == 1 && n.sounds == 1);
+    CHECK(h.sounds == 1 && h.soundAliases == "MP_hit_alert"); // the host's own output got the alias
     // The alias was first registered by this playLocalSound: its configstring reached the client before the command.
     CHECK(n.soundAliases == "MP_hit_alert");
     for (const auto& e : host.w.vm().errors()) std::cerr << "host script error: " << e << "\n";

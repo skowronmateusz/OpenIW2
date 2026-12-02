@@ -118,7 +118,7 @@ Entity* World::mpDropWeapon(Entity& client, const std::string& weaponName, const
 // BG_CanItemBeGrabbed allows (ammunition of an owned weapon, a weapon for a free slot). `pressedOn` is the entity of this
 // frame's press of use (the client's last use search, -1 without a press): on a weapon item it swaps the weapon like the
 // local player's use, whether or not the client touches the item. The local player's HUD effects (pickup events, gm
-// the pickup sound at the listener) are not raised for other clients; the game message goes to that client as its print
+// the pickup sound at the listener) are not raised for other clients; the pickup sound goes to the picking client as a sound command (playPickupSound); the pickup sound goes to the picking client as a sound command (playPickupSound); the game message goes to that client as its print
 // command (letter f, 0x8105dbd: docs/spec/mp.md "Dropped weapons").
 void World::mpClientItems(Entity& client, int pressedOn) {
     Entity* const saved = player_;

@@ -909,6 +909,7 @@ void World::frame(bool advanceTime) {
     debugActorCounts();
     sampleFireMonitor();
     updatePlayerLink(); // ClientEndFrame (0x4e7f90, 0x4db144) after the entity pass
+    useEdge_ = 0;
     edgeButtons_ = 0;   // ... which clears the went-down button bits (client +0x8640)
     trimCorpses();      // 0x4db159
     runDeathScreen();

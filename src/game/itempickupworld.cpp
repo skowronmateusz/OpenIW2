@@ -18,6 +18,20 @@ bool isOffhandLike(const std::string& offhandClass, const std::string& weaponCla
 }
 } // namespace
 
+// The sound of the pickup event (0x90 / 0x91) for the picking player. The local player hears it at once. A client of this
+// server that is not the local one gets it as the sound command s, like playLocalSound (the alias is registered as a sound
+// configstring first); the entity event itself is not sent to it. TODO(spec): the other clients' positional hearing of the event.
+void World::playPickupSound(const std::string& alias) {
+    if (!remotePickup_) {
+        startSound(alias, nullptr);
+        return;
+    }
+    const int cl = player_ && mp_ ? mpClientOf(*player_) : -1;
+    if (cl < 0 || alias.empty()) return;
+    noteSound(alias);
+    mp_->localSounds.push_back({cl, alias});
+}
+
 void World::raisePickupEvent(const std::string& w, bool ammoOnly) {
     PickupEvent ev;
     ev.weapon = w;
@@ -149,7 +163,7 @@ bool World::pickUpOwnedWeapon(Entity& item, const std::string& w, bool byUse) {
     // The return value of 0x520e40 is the change of stock + clip; 0 when the shared trim took the weapon away (0x520fc4).
     const int added = inv.owned.count(w) ? inv.ammo[an] + inv.clip[cn] - before : 0;
     if (added != 0) clientCommands_.push_back({"gm", std::string(clipOnly ? "GAME_PICKUP_CLIPONLY_AMMO" : "GAME_PICKUP_AMMO") + "\x14" + display});
-    if (!remotePickup_) startSound(pickupSoundAlias(weaponField(w, "ammoPickupSound"), true, soundExists), nullptr); // event 0x91 on the player
+    playPickupSound(pickupSoundAlias(weaponField(w, "ammoPickupSound"), true, soundExists)); // event 0x91 on the player
     raisePickupEvent(w, true);
     vm_.notify(item.obj, "trigger", {Value(player_->obj), Value()});
     vm_.notify(player_->obj, "pickup", {Value(item.obj), Value()});
@@ -198,7 +212,7 @@ bool World::touchWeaponItem(Entity& item) {
             item.obj->set("$ammoClip", Value(rest.clip));
         }
         clientCommands_.push_back({"gm", std::string(clipOnly ? "GAME_PICKUP_CLIPONLY_AMMO" : "GAME_PICKUP_AMMO") + "\x14" + display});
-        if (!remotePickup_) startSound(pickupSoundAlias(weaponField(w, "ammoPickupSound"), true, soundExists), nullptr); // event 0x91 on the player
+        playPickupSound(pickupSoundAlias(weaponField(w, "ammoPickupSound"), true, soundExists)); // event 0x91 on the player
         raisePickupEvent(w, true);
     } else {
         giveWeapon(inv, w);
@@ -211,7 +225,7 @@ bool World::touchWeaponItem(Entity& item) {
         if (weaponInt(w, "clipOnly") == 0) inv.ammo[a] = std::min(inv.ammo[a], weaponInt(w, "maxAmmo"));
         inv.clip[c] = std::min(inv.clip[c], weaponInt(w, "clipSize"));
         trimSharedAmmo(inv, w);
-        if (!remotePickup_) startSound(pickupSoundAlias(weaponField(w, "pickupSound"), false, soundExists), nullptr); // event 0x90 on the player
+        playPickupSound(pickupSoundAlias(weaponField(w, "pickupSound"), false, soundExists)); // event 0x90 on the player
         raisePickupEvent(w, false);
     }
     vm_.notify(item.obj, "trigger", {Value(player_->obj)});

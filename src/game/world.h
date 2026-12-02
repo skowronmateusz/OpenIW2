@@ -834,6 +834,8 @@ public:
         const uint32_t now = c.buttons | c.rawButtons;
         edgeButtons_ |= now & ~heldButtons_;
         heldButtons_ = now;
+        useEdge_ |= c.buttons & ~prevCmdButtons_;
+        prevCmdButtons_ = c.buttons;
         playerCmd_ = c;
     }
     // pm_flags bits of the vehicle code: 0x20000 in a vehicle, 0x40000 the view yaw turns with the vehicle.
@@ -1391,6 +1393,7 @@ public:
     std::vector<PickupEvent> takePickupEvents() { return std::exchange(pickupEvents_, {}); }
     std::vector<PickupEvent> pickupEvents_;
     void raisePickupEvent(const std::string& weapon, bool ammoOnly);
+    void playPickupSound(const std::string& alias);
     std::vector<FxEvent> fxEvents_;
     std::vector<KnockbackHit> playerKnockbacks_;
     // Bullet tracers requested by impact events (0x4b8140): muzzle point and impact point; the host applies the
@@ -2114,6 +2117,8 @@ public:
     uint32_t scriptButtons() const { return heldButtons_ | edgeButtons_; }
 private:
     uint32_t playerOldButtons_ = 0;
+    uint32_t prevCmdButtons_ = 0; // buttons of the command before the latest (controls-frozen bits excluded)
+    uint32_t useEdge_ = 0;        // command buttons that went down since the last server frame: a tap shorter than a frame still counts
     uint32_t pmFlags_ = 0;
     std::vector<VehicleNode> vnodes_;
     std::map<std::string, std::unique_ptr<VehicleInfo>> vehicleInfos_;
