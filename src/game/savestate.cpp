@@ -397,6 +397,7 @@ void World::saveState(StateWriter& w) {
         w.b(e.ai.alive);             // version 16: actor +0x25c (cleared by the die callback 0x4ff530)
         w.str(e.ai.negotiationScript); // version 16: actor +0x208, the traverse animscript key of state 9 (0x543760)
         w.i32(e.ai.traverseMode);    // version 16: actor +0x210 (traversemode)
+        if (w.version >= 19) w.u32(e.shadowHint); // version 19: entity state bits 0x2000..0xe000 (setshadowhint 0x4ef700)
         w.b(e.grenade != nullptr);
         if (const GrenadeState* g = e.grenade.get()) {
             w.str(g->weapon);
@@ -515,6 +516,23 @@ void World::saveState(StateWriter& w) {
         }
     }
     writeClientMove(w, clientMove); // version 18
+    // version 19: a fog blend still running at save time (source record, start and end relative to the level time); see
+    // FogState::restoreTransition and docs/spec/savegame.md "Fog transition".
+    if (w.version >= 19) {
+        const bool running = clientFog.transitioning(timeMs_);
+        w.b(running);
+        if (running) {
+            const FogParams& f = clientFog.source();
+            w.b(f.active);
+            w.b(f.exponential);
+            w.f32(f.density);
+            w.f32(f.nearDist);
+            w.f32(f.farDist);
+            for (uint8_t c : f.color) w.u32(c);
+            w.i64(clientFog.startMs() - timeMs_);
+            w.i64(clientFog.endMs() - timeMs_);
+        }
+    }
 }
 
 // ---- Client movement state (format 18) ----
@@ -1010,6 +1028,7 @@ void World::loadState(StateReader& r) {
             // the traverse key and mode are lost (an actor saved mid-traversal runs animscripts/traverse/ with no key; the old stream does not hold them).
             e->ai.alive = e->ai.stack[size_t(e->ai.depth)] != AiDeath;
         }
+        e->shadowHint = r.version >= 19 ? r.u32() : 0; // older saves: the hint set before the save is lost (normal)
         e->grenade.reset();
         if (r.b()) {
             auto g = std::make_unique<GrenadeState>();
@@ -1147,6 +1166,19 @@ void World::loadState(StateReader& r) {
         fixes.push_back(fx);
     }
     clientMove = r.version >= 18 ? readClientMove(r) : SavedClientMove{};
+    if (r.version >= 19 && r.b()) { // older saves and finished blends: the target record is current at once (restore above)
+        FogParams f;
+        f.active = r.b();
+        f.exponential = r.b();
+        f.density = r.f32();
+        f.nearDist = r.f32();
+        f.farDist = r.f32();
+        for (uint8_t& c : f.color) c = uint8_t(r.u32());
+        const int64_t startAge = r.i64();
+        const int64_t endAge = r.i64();
+        const FogParams to = clientFog.target();
+        clientFog.restoreTransition(f, to, timeMs_ + startAge, timeMs_ + endAge);
+    }
     if (!r.atEnd()) throw std::runtime_error("savegame: trailing bytes in the state");
     // entities the fresh world has that the save does not (cannot happen with an unchanged map: numbers are never reused)
     for (const auto& ep : entities_)
@@ -1236,8 +1268,10 @@ std::string World::stateDigest() const {
 std::vector<uint8_t> buildSaveFile(World& world, const SaveRequest& req) {
     world.clearSaveRecentlyLoaded(); // G_WriteGame 0x4e3f2a
     StateWriter w;
+    w.version = req.formatVersion;
+    if (w.version != kStateVersion && w.version != 18) throw std::runtime_error("savegame: cannot write format " + std::to_string(w.version));
     w.raw(kStateMagic, sizeof kStateMagic);
-    w.u32(kStateVersion);
+    w.u32(w.version);
     world.saveState(w);
     const std::vector<uint8_t>& body = w.bytes;
     uLongf zsize = compressBound(uLong(body.size()));

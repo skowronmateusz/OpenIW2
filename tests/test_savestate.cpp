@@ -319,6 +319,13 @@ void worldRoundTrip() {
     }
     // The renderer fog record travels with the save (0x402d60 -> gfx 0x1000bca0); the level script does not resend it on a load.
     a.clientFog.command(0, 3000, 0.562f, 0.57f, 0.59f, 0, a.timeMs());
+    // Format 19: a fog blend still running at save time resumes after the load (here 4 s towards a nearer, redder fog).
+    a.clientFog.command(100, 1500, 0.8f, 0.3f, 0.2f, 4000, a.timeMs());
+    CHECK(a.clientFog.transitioning(a.timeMs()));
+    // Format 19: the setshadowhint bits of an entity travel with the save.
+    int hinted = -1;
+    for (const auto& e : a.entities())
+        if (e->number > 0 && e->obj) { e->shadowHint = 0x6000; hinted = e->number; break; }
     // The front end's movement state (format 18): velocity, stance, view and pm state travel with the save.
     iw2::game::PlayerState moving;
     moving.timeMs = 90000;
@@ -362,7 +369,10 @@ void worldRoundTrip() {
         CHECK(fresh.stance == iw2::game::Stance::Crouch && fresh.viewHeightTarget == 40 && fresh.viewHeight == 47.5f);
         CHECK(fresh.transitionDown && fresh.transitionStartMs == 400 && fresh.lean == -0.25f && fresh.pmTimeMs == 80 && fresh.onGround);
         // A format 17 save (no movement block) still loads: the state is absent and the front end starts as before.
-        iw2::game::LoadedSave old = ls;
+        iw2::game::SaveRequest req18 = req;
+        req18.formatVersion = 18;
+        iw2::game::LoadedSave old;
+        CHECK(iw2::game::parseSaveFile(iw2::game::buildSaveFile(a, req18), old).empty());
         const uint32_t v17 = 17;
         std::memcpy(old.body.data() + sizeof iw2::game::kStateMagic, &v17, 4);
         iw2::script::StateWriter blockOnly; // a format 17 stream ends before the block
@@ -376,6 +386,41 @@ void worldRoundTrip() {
     {
         const iw2::game::FogConsts fa = a.clientFog.consts(a.timeMs()), fb = b.clientFog.consts(b.timeMs());
         CHECK(fb.active && !fb.exponential && fb.scale == fa.scale && fb.shift == fa.shift && fb.color[2] == fa.color[2]);
+        // The blend continues on the loaded side exactly as on the saved side, and ends on the target.
+        CHECK(b.clientFog.transitioning(b.timeMs()));
+        for (int64_t dt : {int64_t(1000), int64_t(3999), int64_t(5000)}) {
+            const iw2::game::FogParams pa = a.clientFog.current(a.timeMs() + dt), pb = b.clientFog.current(b.timeMs() + dt);
+            CHECK(pa.nearDist == pb.nearDist && pa.farDist == pb.farDist && pa.color[0] == pb.color[0] && pa.color[2] == pb.color[2]);
+        }
+        const iw2::game::FogParams end = b.clientFog.current(b.timeMs() + 4000);
+        CHECK(end.nearDist == 100.0f && end.farDist == 1500.0f);
+        CHECK(b.clientFog.current(b.timeMs()).farDist > 1500.0f); // still between the two records
+    }
+    if (hinted >= 0) {
+        const iw2::game::Entity* eb = b.debugEntity(hinted);
+        CHECK(eb && eb->shadowHint == 0x6000);
+    }
+    {
+        // A format 18 save (no shadow hint, no running blend) still loads: the hint is the default and the target fog is current at once.
+        iw2::game::SaveRequest req18 = req;
+        req18.formatVersion = 18;
+        iw2::game::LoadedSave old;
+        CHECK(iw2::game::parseSaveFile(iw2::game::buildSaveFile(a, req18), old).empty());
+        uint32_t ver = 0;
+        std::memcpy(&ver, old.body.data() + sizeof iw2::game::kStateMagic, 4);
+        CHECK(ver == 18);
+        iw2::game::World d(vfs, old.info.mapName);
+        d.prepareStart();
+        iw2::game::restoreSave(d, old);
+        CHECK(!d.clientFog.transitioning(d.timeMs()));
+        const iw2::game::FogParams now = d.clientFog.current(d.timeMs());
+        CHECK(now.active && now.nearDist == 100.0f && now.farDist == 1500.0f);
+        if (hinted >= 0) {
+            const iw2::game::Entity* ed = d.debugEntity(hinted);
+            CHECK(ed && ed->shadowHint == 0);
+        }
+        CHECK(d.clientMove.present && d.clientMove.yaw == 271.0f);
+        CHECK(d.shellShockNames() == a.shellShockNames());
     }
     // The precacheshellshock table is part of the saved game state; the level script does not precache again on a load.
     CHECK(!a.shellShockNames().empty());

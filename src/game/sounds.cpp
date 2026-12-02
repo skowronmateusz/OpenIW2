@@ -102,7 +102,8 @@ void World::registerSoundBuiltins() {
     // setshadowhint(name) (0x4ef700): replaces the entity state bits 0x2000..0xe000 by the hint's value (shadowHintBits in fog.h); an unknown
     // name is the script error 0x587058. Render only: the bits are stored in Entity::shadowHint.
     // Consumers: the client maps the bits to refEntity render flags (0x4c1e2a, 0x4aacb0) and the gfx dll's shadow-caster selection
-    // scores them (shadowCasterScore in fog.h, docs/spec/render-hints.md). TODO(spec): their savegame round trip; no shadow pass here.
+    // scores them (shadowCasterScore in fog.h, docs/spec/render-hints.md). No shadow pass here. The bits are part of the entity state the
+    // original writes whole with the entity, so they travel with a save (save format 19, savestate.cpp).
     vm_.registerBuiltin("setshadowhint", [this](CallContext& c) {
         Entity* e = entityOf(c.self);
         if (!e) throw std::runtime_error("setshadowhint: not an entity");

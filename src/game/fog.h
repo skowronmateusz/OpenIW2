@@ -83,11 +83,25 @@ public:
     void commandExp(float density, float r, float g, float b, int ms, int64_t nowMs) { set(true, density, 0, 1, r, g, b, ms, nowMs); }
     void clear() { *this = FogState{}; }
     // The selected fog record (the transition target). A savegame stores it (the original archives its fog records and the selected
-    // index, not the running transition); restore() makes it the current fog at once. TODO(spec): a transition running at save time.
+    // index, not the running blend: the gfx dll's transition start and length live outside the 0xa0 record bytes that 0x1000bca0
+    // passes to the stream); restore() makes it the current fog at once. Since save format 19 openiw2 also stores a blend that is still
+    // running (source record, start and end as offsets from the save time), so a load resumes it instead of jumping to the target
+    // (an openiw2 choice, docs/spec/savegame.md "Fog transition").
     const FogParams& target() const { return to_; }
+    const FogParams& source() const { return from_; }
+    int64_t startMs() const { return start_; }
+    int64_t endMs() const { return end_; }
+    bool transitioning(int64_t nowMs) const { return to_.active && nowMs < end_; }
     void restore(const FogParams& p, int64_t nowMs) {
         from_ = to_ = p;
         start_ = end_ = nowMs;
+    }
+    // A blend running at save time: from -> to over [startMs, endMs) (times on the same clock as nowMs of current()).
+    void restoreTransition(const FogParams& from, const FogParams& to, int64_t startMs, int64_t endMs) {
+        from_ = from;
+        to_ = to;
+        start_ = startMs;
+        end_ = std::max(endMs, startMs);
     }
 
     // Blend of 0x100244d0: t = (now - start) / (end - start) clamped, near / far / density lerped as floats, colour bytes lerped.

@@ -19,6 +19,7 @@ namespace iw2::script {
 class StateWriter {
 public:
     std::vector<uint8_t> bytes;
+    uint32_t version = 0xffffffffu; // the save format being written; only the newest fields are gated (tests write format 18)
 
     void u8(uint8_t v) { bytes.push_back(v); }
     void b(bool v) { u8(v ? 1 : 0); }

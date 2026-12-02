@@ -273,9 +273,10 @@ Addresses are in the 1.3 renderer DLL unless marked exe. World pointer 0x101d1b9
   load; the shared sender 0x4f5512 also skips the command while 0x1c61048 is 2, the save-loading state) does not resend it.
 - The AI fog sight limit (0x1c61038) is saved too (0x4e36cd) and loaded (0x4e4aab).
 - OpenIW2: the fog state lives in World::clientFog (fed by iw2view from the "fog" client commands) and the save stream (version 6)
-  stores its selected record and the sight limit; a load makes that record current at once. TODO(spec): a fog transition running at
-  save time (the records are archived, the running blend 0x101d61cc / 0x101d61ec / 0x101d61f0 is not, and how the client picks the
-  restored record after the load was not traced).
+  stores its selected record and the sight limit; a load makes that record current at once. Since format 19 a blend still running at
+  save time is stored too (source record, start and end relative to the level time) and resumes after the load; the original archives
+  only the records, not the blend state 0x101d61cc / 0x101d61ec / 0x101d61f0, so this is an openiw2 choice (docs/spec/savegame.md).
+  TODO(spec): how the original client picks the restored record after the load was not traced.
 
 ## Decals on the triangles of their surface
 
