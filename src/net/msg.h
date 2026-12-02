@@ -40,6 +40,7 @@ public:
     float readAngle16();
 
     bool overflowed() const { return overflowed_; }
+    void markOverflowed() { overflowed_ = true; }  // a reader that finds the data invalid (a count above its table)
     int cursize() const { return cursize_; }
     int readcount() const { return readcount_; }
     int maxsize() const { return maxsize_; }

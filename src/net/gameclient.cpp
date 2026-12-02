@@ -426,7 +426,10 @@ void GameClient::parseSnapshot(Msg& msg, int64_t nowMs) {
     frame.serverTime = msg.readLong();
     frame.receivedMs = nowMs;
     const int deltaNum = msg.readByte();
-    frame.snapFlags = msg.readByte();  // TODO(spec): the flags other than the restart bit 4
+    // The byte is kept whole. Bit 2 (kSnapFlagNotActive) keeps the snapshot from setting the client's clock and first
+    // frame (MP 0x402ec0); bit 4 flips with every map restart. No other bit was found tested in the client paths
+    // read; openiw2's server sets only bit 4 (docs/spec/net.md section 4).
+    frame.snapFlags = msg.readByte();
     const ClientSnapshot* old = nullptr;
     bool bad = false;
     if (deltaNum > 0) {

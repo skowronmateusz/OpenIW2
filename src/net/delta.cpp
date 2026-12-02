@@ -233,6 +233,7 @@ void readDeltaField(Msg& msg, const uint8_t* from, uint8_t* to, const NetField& 
         return;
     }
     int bits = field.bits < 0 ? -field.bits : field.bits;
+    const int codedBits = bits;
     int low = bits & 7;
     uint32_t v = 0;
     int shift = 0;
@@ -242,7 +243,10 @@ void readDeltaField(Msg& msg, const uint8_t* from, uint8_t* to, const NetField& 
         bits -= low;
     }
     for (; bits > 0; bits -= 8, shift += 8) v |= static_cast<uint32_t>(msg.readByte() & 0xff) << shift;
-    // TODO(spec): sign extension of negative-coded (signed) integer fields on read (E2, player-state reader).
+    // A negative-coded (signed) field is sign-extended from its top bit, by both the player-state and the struct
+    // reader (MP 0x446ca0, 0x445700; docs/spec/net.md section 7). The original shifts by the full width for a 32-bit
+    // field; no table field has one.
+    if (field.bits < 0 && codedBits < 32 && ((v >> (codedBits - 1)) & 1)) v |= ~0u << codedBits;
     storeInt(to, field.offset, static_cast<int32_t>(v));
 }
 
@@ -300,7 +304,13 @@ StructDelta readDeltaStructBody(Msg& msg, const uint8_t* from, uint8_t* to, int 
     if (msg.readBit() == 1) return StructDelta::Removed;
     if (msg.readBit() == 0) return StructDelta::Unchanged;
     int lc = msg.readByte();
-    if (lc > fieldCount) lc = fieldCount;  // TODO(spec): the reader's handling of a bad count
+    // A count above the field count marks the message overflowed and reads no field (MP 0x445a40: the caller drops
+    // the snapshot or gamestate); the result stays the copy of `from`. A count of -1 (the byte was past the end of
+    // the message) reads none either.
+    if (lc > fieldCount) {
+        msg.markOverflowed();
+        return StructDelta::Changed;
+    }
     for (int i = 0; i < lc; ++i) readDeltaField(msg, from, to, fields[i]);
     return StructDelta::Changed;
 }

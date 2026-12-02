@@ -127,10 +127,14 @@ public:
     int index(const std::string& name);
     const std::vector<std::string>& names() const { return names_; }
     int base() const { return base_; }
-    void clear() { names_.clear(); }
+    void clear() { names_.clear(); overflowed_.clear(); }
     std::function<void(int configstring, const std::string& value)> onAdd;
+    // Receives the overflow error text (G_FindConfigstringIndex: overflow, 0x811d300); stderr when unset.
+    std::function<void(const std::string& text)> onError;
 
 private:
+    void reportError(const std::string& text);
+    std::vector<std::string> overflowed_;  // names already reported
     int base_, count_;
     bool list_ = false;
     bool lower_ = false;
@@ -311,6 +315,7 @@ private:
     void registerWeaponNames(const std::string& weapon);
     std::map<int, int> wireOf_;       // world entity number -> wire number
     std::vector<bool> wireUsed_;
+    bool entityOverflowReported_ = false;
     std::vector<Event> events_;
     // The fire events of the players that are not network clients (the host, bots): MP client -> (shots seen, ring).
     std::map<int, std::pair<int, EventRing>> turretRings_; // map turrets (entity number): shots seen, fire events

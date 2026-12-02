@@ -212,7 +212,9 @@ std::optional<std::string> ConnectionlessServer::handle(const Address& from, con
         for (const Challenge& c : challenges_)
             if (c.used && c.adr == from && c.challenge == challenge) ok = true;
         if (!ok) return std::string("error\nEXE_BAD_CHALLENGE");
-        // TODO(spec): ping limits, reconnect throttling, password, slots, game rejection (E2).
+        // The password and the slot search are Server's (private slots: dedicated.md section 5); the game's rejection
+        // is the connect filter there. TODO(spec): ping limits (EXE_ERR_HIGH_PING_ONLY, EXE_ERR_LOW_PING_ONLY) and the
+        // reconnect throttle, both optional.
         if (accepted) *accepted = ConnectRequest{from, userinfo, qport, challenge};
         return std::string("connectResponse");
     }

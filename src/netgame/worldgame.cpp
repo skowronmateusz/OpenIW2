@@ -104,13 +104,26 @@ int ConfigstringRange::index(const std::string& nameIn) {
         for (char& ch : name) ch = char(std::tolower(static_cast<unsigned char>(ch)));
     for (size_t i = 0; i < names_.size(); ++i)
         if (names_[i] == name) return int(i);
-    if (int(names_.size()) >= count_) return -1;  // TODO(spec): the original's overflow error
+    if (int(names_.size()) >= count_) {
+        // The original's search-or-add routine (0x811d300) raises a dropping error with this text when its table is
+        // full. openiw2 reports it once per name and goes on with index -1 (nothing is sent for that name).
+        if (std::find(overflowed_.begin(), overflowed_.end(), name) == overflowed_.end()) {
+            overflowed_.push_back(name);
+            reportError("G_FindConfigstringIndex: overflow (" + std::to_string(base_) + "): '" + name + "'");
+        }
+        return -1;
+    }
     names_.push_back(name);
     if (onAdd) {
         if (list_) onAdd(base_, joined());
         else onAdd(base_ + int(names_.size()) - 1, name);
     }
     return int(names_.size()) - 1;
+}
+
+void ConfigstringRange::reportError(const std::string& text) {
+    if (onError) onError(text);
+    else std::fprintf(stderr, "%s\n", text.c_str());
 }
 
 std::string ConfigstringRange::joined() const {
@@ -368,6 +381,7 @@ void WorldGame::setWorld(World* w, std::string map, std::string gametype, int se
     lastDynamic_ = dynamicConfigstrings();
     wireOf_.clear();
     wireUsed_.assign(size_t(kFirstEventEntity), false);
+    entityOverflowReported_ = false;
     events_.clear();
     if (!w_) return;
     // A previous state's counters: anything already in the world's logs belongs to before the clients came.
@@ -1031,7 +1045,13 @@ int WorldGame::wireNumber(int key, int mapIndex) {
         wireOf_[e.number] = n;
         return n;
     }
-    return -1;  // TODO(spec): the original's entity overflow
+    // The original's spawn routine (0x811ea04) dumps the entity list and raises a dropping error "G_Spawn: no free
+    // entities" when every slot is used. openiw2 reports it once and sends no entity for the object.
+    if (!entityOverflowReported_) {
+        entityOverflowReported_ = true;
+        std::fprintf(stderr, "G_Spawn: no free entities\n");
+    }
+    return -1;
 }
 
 void WorldGame::writePlayerEntity(std::vector<uint8_t>& es, int client, const Entity& e) {

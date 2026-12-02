@@ -25,6 +25,11 @@ namespace iw2::net {
 enum class ClientState { Disconnected, Challenging, Connecting, Primed, Active };
 const char* clientStateName(ClientState s);
 
+// Snapshot flag bits (docs/spec/net.md section 4). The original's first-snapshot routine (MP 0x402ec0) does nothing
+// for a snapshot with bit 2 set.
+constexpr int kSnapFlagNotActive = 2;
+constexpr int kSnapFlagMapRestart = 4;
+
 struct ClientSnapshot {
     bool valid = false;
     int messageNum = 0;

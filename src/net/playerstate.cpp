@@ -121,7 +121,8 @@ void readHudElems(Msg& msg, const uint8_t* from, uint8_t* to) {
         int last = msg.readBits(5) & 31;
         for (int i = 0; i <= last; ++i) readDeltaField(msg, a, b, kHudElemFields[i]);
     }
-    // TODO(spec): elements at and after count are cleared by the reader (type 0).
+    // The elements at and after the count are cleared (MP 0x445db0: the tail of the array is zero-filled; the fields
+    // after `last` of a named element keep the delta base's values).
     for (int e = count; e < kPsHudElemCount; ++e) std::memset(to + e * kHudElemSize, 0, kHudElemSize);
 }
 
@@ -248,7 +249,13 @@ void readDeltaPlayerState(Msg& msg, const uint8_t* fromIn, uint8_t* to) {
     std::memcpy(to, from, kPlayerStateSize);
     int lc = msg.readByte();
     if (lc < 0) lc = 0;
-    if (lc > 105) lc = 105;  // TODO(spec): reader behaviour for a count above the table size
+    // The original has no check here: its loop runs `lc` times over the 105-entry table and reads on past its end
+    // (MP 0x446ca0, behaviour undefined). openiw2 treats a count above the table as invalid data: the message is
+    // marked overflowed, so the snapshot is dropped, and no field is applied.
+    if (lc > 105) {
+        msg.markOverflowed();
+        return;
+    }
     for (int i = 0; i < lc; ++i) readPsField(msg, from, to, kPlayerStateFields[i]);
     if (msg.readBit()) {
         int statsMask = msg.readBits(6);

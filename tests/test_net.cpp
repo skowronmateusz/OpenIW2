@@ -544,6 +544,97 @@ void testPlayerStateRoundTrip() {
     CHECK(ldi(out, 20) == 0);
 }
 
+// Signed struct fields are sign-extended on read; a field count above the table marks the message overflowed and
+// reads nothing (docs/spec/net.md section 7).
+void testStructReaderInvalidData() {
+    struct S {
+        int32_t number;
+        int32_t a;
+        int32_t b;
+        int32_t c;
+    };
+    static const NetField fields[] = {
+        {"a", offsetof(S, a), -8},
+        {"b", offsetof(S, b), -16},
+        {"c", offsetof(S, c), 12},
+    };
+    S from{};
+    S to{};
+    to.a = -3;
+    to.b = -200;
+    to.c = 0xabc;
+    uint8_t buf[64];
+    Msg m(buf, sizeof buf);
+    writeDeltaStruct(m, reinterpret_cast<const uint8_t*>(&from), reinterpret_cast<const uint8_t*>(&to), false, fields,
+                     3, 9, 10, false);
+    m.beginReading();
+    CHECK(m.readBits(10) == 9);
+    S back{};
+    CHECK(readDeltaStructBody(m, reinterpret_cast<const uint8_t*>(&from), reinterpret_cast<uint8_t*>(&back),
+                              sizeof back, fields, 3) == StructDelta::Changed);
+    CHECK(back.a == -3 && back.b == -200 && back.c == 0xabc && !m.overflowed());
+    // The highest positive values stay positive.
+    to.a = 127;
+    to.b = 32767;
+    Msg p(buf, sizeof buf);
+    writeDeltaStruct(p, reinterpret_cast<const uint8_t*>(&from), reinterpret_cast<const uint8_t*>(&to), false, fields,
+                     3, 9, 10, false);
+    p.beginReading();
+    p.readBits(10);
+    readDeltaStructBody(p, reinterpret_cast<const uint8_t*>(&from), reinterpret_cast<uint8_t*>(&back), sizeof back,
+                        fields, 3);
+    CHECK(back.a == 127 && back.b == 32767);
+
+    // Count 3 is the table size: fine. Count 4 is above it: overflowed, no field read, result = base.
+    for (int count = 3; count <= 4; ++count) {
+        Msg q(buf, sizeof buf);
+        q.writeBits(9, 10);
+        q.writeBit0();
+        q.writeBit1();
+        q.writeByte(count);
+        q.writeBit0();  // field a: unchanged
+        q.writeBit0();
+        q.writeBit0();
+        q.beginReading();
+        q.readBits(10);
+        S base{};
+        base.a = 7;
+        S out{};
+        readDeltaStructBody(q, reinterpret_cast<const uint8_t*>(&base), reinterpret_cast<uint8_t*>(&out), sizeof out,
+                            fields, 3);
+        CHECK(q.overflowed() == (count > 3));
+        CHECK(out.a == 7);
+    }
+}
+
+// Player state: a field count above the 105-entry table is invalid data (the message is overflowed and nothing is
+// applied); the hud element arrays are cleared from the sent count on.
+void testPlayerStateInvalidData() {
+    std::vector<uint8_t> base(kPlayerStateSize, 0), out(kPlayerStateSize, 0);
+    sti(base, 0, 5);
+    uint8_t buf[64];
+    Msg m(buf, sizeof buf);
+    m.writeByte(106);
+    for (int i = 0; i < 20; ++i) m.writeBit0();
+    m.beginReading();
+    readDeltaPlayerState(m, base.data(), out.data());
+    CHECK(m.overflowed());
+    CHECK(std::memcmp(base.data(), out.data(), kPlayerStateSize) == 0);
+
+    std::vector<uint8_t> from(kPlayerStateSize, 0), to(kPlayerStateSize, 0);
+    sti(from, kPsHudElemsOffset + 5 * kHudElemSize, 1);
+    sti(from, kPsHudElemsOffset + 5 * kHudElemSize + 4, 77);
+    sti(from, kPsArchivalHudElemsOffset + 2 * kHudElemSize, 3);
+    sti(to, kPsHudElemsOffset, 1);
+    static uint8_t big[0x4000];
+    Msg w(big, sizeof big);
+    writeDeltaPlayerState(w, from.data(), to.data());
+    w.beginReading();
+    readDeltaPlayerState(w, from.data(), out.data());
+    CHECK(!w.overflowed());
+    CHECK(std::memcmp(out.data(), to.data(), kPlayerStateSize) == 0);  // elements 1.. and the archival ones cleared
+}
+
 void testFieldList() {
     std::vector<uint8_t> a(kObjectiveSize, 0), b(kObjectiveSize, 0), out(kObjectiveSize, 0);
     uint8_t buf[256];
@@ -581,6 +672,8 @@ int main() {
     testScrambleAndHash();
     testNetfieldTables();
     testPlayerStateRoundTrip();
+    testStructReaderInvalidData();
+    testPlayerStateInvalidData();
     testFieldList();
     testUsercmdBase();
     testMsgMixedPacking();

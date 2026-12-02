@@ -187,7 +187,8 @@ the decompressed buffer.
     weapons gone, or of the wrong type.
   - 7: end, followed by `int32 clientNum` and `int32 checksumFeed` (the base of the user-command key, section 6).
 - Snapshot (6, MP 0x4136c0): `int32 serverTime`; `uint8 deltaNum` (0 = not delta-coded, otherwise the frame
-  `messageNum - deltaNum`, where messageNum is the netchan sequence of this message); `uint8 snapFlags`; the player
+  `messageNum - deltaNum`, where messageNum is the netchan sequence of this message); `uint8 snapFlags` (bit 2: the snapshot is not used to set the client's first frame and clock, MP 0x402ec0; bit 4 flips
+with every map restart; no other bit was found tested by the client paths read); the player
   state (section 7.3); the entity list (MP 0x412fb0); the client list (MP 0x413310 / server 0x809847f).
   - The client keeps 32 frames by `messageNum & 31`; a delta from a frame that is missing or overwritten is dropped
     ("Delta frame too old"), as is one whose entities or clients fell out of the 2048-entry parse rings.
@@ -369,7 +370,11 @@ The single argument is the client's userinfo. The handler checks, in order: `pro
 is `error\nEXE_SERVER_IS_DIFFERENT_VER` followed by byte 0x15 and `1.3\n` (the 0x15 separates a localisation key from
 its argument); `challenge` must match the stored challenge for the address (`error\nEXE_BAD_CHALLENGE`); ping limits
 (`EXE_ERR_HIGH_PING_ONLY`, `EXE_ERR_LOW_PING_ONLY`); reconnect throttling; password; free slot
-(`error\nEXE_SERVERISFULL`). The `qport` key is taken from the userinfo. On success the server creates the netchan for
+(`error\nEXE_SERVERISFULL`). The password step (0x808eb0d) reads the userinfo key `password` and compares it with
+`sv_privatePassword`: equal, the free-slot search starts at slot 0, else at `sv_privateClients`; it runs up to
+`sv_maxclients`, and the first free slot (state 0) is taken, none gives `error\nEXE_SERVERISFULL` and the console line
+"Rejected a connection." (openiw2: `Server`, tests `svconsole`). A wrong password is not an error by itself; the game's own
+`g_password` check rejects with GAME_INVALIDPASSWORD later. The `qport` key is taken from the userinfo. On success the server creates the netchan for
 the client and replies `connectResponse`. Details of slot allocation and the game's own rejection are E2 work.
 
 ## 6. Delta-coded user commands
@@ -421,7 +426,10 @@ Each structure is described by a table of `{name, byte offset, bits}` entries (1
 - `N` (other): integer of |N| bits. 0 → 0 bit; else 1 bit, the low `|N| mod 8` bits as loose bits, then the remaining
   bits as whole bytes, least significant first.
 
-All fields begin with the changed/unchanged bit described above.
+All fields begin with the changed/unchanged bit described above. A negative code -N (N below 32) is a signed integer:
+after the |N| bits are read, bit N-1 is extended into the higher bits (MP 0x445700 for the structure reader, MP
+0x446ca0 for the player state). openiw2's tables have no signed 32-bit field (the original's extension would turn such a
+value with its top bit set into -1).
 
 ### Structure frame (0x80696bc)
 
@@ -431,6 +439,12 @@ All fields begin with the changed/unchanged bit described above.
 - Otherwise the writer finds the last changed field (count `lc`, 1-based). If none changed and the caller does not
   force output, nothing is written. If none changed but output is forced: number, 0 bit (not removed), 0 bit (no
   changes). If something changed: number, 0 bit, 1 bit, one byte `lc`, then the first `lc` fields in table order.
+- Reading (MP 0x445a40, shared by the entity, archived-entity and client tables, each with its field count): a 1 bit
+  is a removal. A 0 bit then 0 bit is "unchanged" (the result is the base). Otherwise `lc` is read; **a count above the
+  table's field count marks the message overflowed and returns without reading a field** (the snapshot reader checks
+  the overflow flag after the entity and client lists, 0x4138b7, and drops the whole snapshot). openiw2 does the same
+  (`readDeltaStructBody` marks the message; the clients drop the snapshot or gamestate). The fields after `lc` are
+  the base's.
 
 Tables (VAs): entity state 59 fields at 0x81417a0, number in 10 bits (0x806984c); archived entity (shared entity
 data, begins with `absmin`) 68 fields at 0x8141ae0, number in 10 bits (0x806989a); client state 22 fields at
@@ -492,7 +506,10 @@ and floats:
 - angle (-100): 0 bit when the raw value is 0, else 1 bit and a 16-bit angle as a short.
 - integer: the low `|N| mod 8` bits as loose bits, then whole bytes. A negative bit code marks a signed field: the
   reader sign-extends from bit `|N| - 1`.
-Fields after `lc` are copied from the delta base. Then the extra sections, each guarded by one bit:
+Fields after `lc` are copied from the delta base. The original checks nothing against the table here: its loop runs
+`lc` times over the 105-entry table (MP 0x446ca0) and would read past its end for a larger count, so the behaviour for
+`lc` above 105 is undefined there. openiw2 treats it as invalid data: the message is marked overflowed (the snapshot is
+dropped) and no field is applied. Then the extra sections, each guarded by one bit:
 1. stats (+300, 6 int32): bit, 6-bit change mask; stats 0, 1, 2 and 4 as shorts, stat 3 in 6 bits, stat 5 as a byte.
 2. ammo (+324, 64 int32): bit, then four groups of 16: per group a bit, a short mask, one short per masked slot.
 3. ammo in clip (+836, 64 int32): the four groups as above **without** a leading section bit: they are always
@@ -503,7 +520,8 @@ Fields after `lc` are copied from the delta base. Then the extra sections, each 
 5. HUD elements: bit, then two arrays of 31 elements of 128 bytes, the one at +5928 first, then the one at +1960
    (0x8069f84): count of leading elements whose type (int32 at +0) is non-zero in 5 bits; per element the index of the
    last changed field in 5 bits and the fields up to and including it with the entity field coder (table of 32 at
-   0x8142b80). `TODO(spec)`: what the reader does with elements at or after the count.
+   0x8142b80). The reader (MP 0x445db0) zero-fills every element from the count to the end of the array (31 elements,
+   128 bytes each) and keeps the base's values for the fields after `last` of a listed element.
 
 ## 8. Implementation notes (openiw2)
 
@@ -1400,7 +1418,7 @@ view in slot 0, so the server's client 0 takes the local client's number there.
 ### Configstrings of the 1.3 gamestate
 
 The game keeps its name tables with one search-or-add routine (0x811d300; it fails with "G_FindConfigstringIndex:
-overflow") that takes the first configstring, the table size and whether to add a missing name. Index 0 means
+overflow", a dropping error with the text `G_FindConfigstringIndex: overflow (<base>): '<name>'`) that takes the first configstring, the table size and whether to add a missing name. Index 0 means
 "none", so name i of a table is configstring base + i. The bases at the call sites:
 
 | table | base | size | call site |
@@ -1413,6 +1431,12 @@ overflow") that takes the first configstring, the table size and whether to add 
 | localized strings | 1310 | 256 | 0x811d43c |
 | materials (shaders) | 1566 | 128 | 0x811d494 |
 | (a table of 32 at 110) | 110 | 32 | 0x811d5f8, `TODO(spec)` |
+
+When the table is full and the name is new, the routine prints the error and the server session ends (error type 1). openiw2
+(`ConfigstringRange`) reports the same text once per name on stderr, keeps running, and sends nothing for the name (index
+-1). Entities: the spawn routine (0x811e9d6) takes the next free slot, and when all 1022 are used (0x3fe) it lists the
+entities and raises "G_Spawn: no free entities" (0x811ea04); openiw2 reports that text once per level on stderr when
+`WorldGame` has no wire number left, and the object gets no entity on the wire.
 
 Fixed configstrings set by the server (SV_SetConfigstring, 0x8092780; constant first argument at the call sites):
 0 server info and 1 system info (0x8096d3b, 0x8096d6d; keys in the order observed: server info `g_antilag g_gametype
