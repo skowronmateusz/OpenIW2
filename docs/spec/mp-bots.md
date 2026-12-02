@@ -342,6 +342,20 @@ head point moved by the lean's shift of the head bone and to a chest point moved
 the leaned head or shoulder is in the clear sees the enemy, one that stands where the upright body is hidden does not
 (tests/test_mplean.cpp).
 
+### Peeks
+
+A seen enemy of which only some of the three sight lines (head, chest, legs) are clear is exposed in a narrow window: a
+player leaning around a wall or showing his head over a low one is in the clear from a few units of the bot's place only.
+The combat movement of "Combat behaviour" (a strafe step, closing in, backing off) took the bot out of that window within a frame
+or two; the sight was lost, found again later, every time with a new reaction time, and the bot never fired a shot at a
+leaning player it saw. The rule: while the enemy the bot fights is partly exposed (`enemyParts` is not all three), the bot takes
+no combat step and holds its place, for at most 3 s of a continuous peek (then it strafes again, and a peek that lasts is
+left to its normal movement). Its aim, reaction time and trigger rules are the usual ones, so it fires at the exposed head or chest
+(the aim point is the chest bone when its line is clear, else the head, else the legs; both follow the lean) as soon as the
+view is on it. The enemy hidden behind the wall is not in sight at all, so nothing is fired through the wall.
+Test: tests/test_mplean.cpp (a rifle, a submachine gun and a light machine gun fire at and hit a leaning player; the same
+bot fires nothing at him upright behind the wall).
+
 ## Aim
 
 `src/game/mpbotaim.cpp`. The first controller turned the view at a fixed rate straight at the enemy and decided each

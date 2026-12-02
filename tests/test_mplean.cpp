@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,7 @@
 namespace {
 
 int failures = 0;
+constexpr int kBig = 100000; // health that the bots' shots do not use up
 #define CHECK(cond)                                                                 \
     do {                                                                            \
         if (!(cond)) {                                                              \
@@ -339,6 +341,7 @@ void worldTest(fs::Vfs& vfs) {
     }
     // The bot sees the leaned player and shoots him.
     {
+        g.host.mpClientEntity(b)->obj->set("health", Value(kBig)); // the shots must not kill him: the next checks stand at the same place
         g.host.mpBotSetCombat(bot, true);
         bool seen = false;
         const float hp0 = healthOf(g.host.mpClientEntity(b));
@@ -349,12 +352,68 @@ void worldTest(fs::Vfs& vfs) {
             be->obj->set("origin", Value(sp.shooter));
             if (game::MpBot* mb = g.host.mpBot(bot); mb && !mb->enemyVisible) mb->yaw = sp.yaw, mb->pitch = 0; // turned to the corner until it sees him
             g.frame();
+            if (healthOf(g.host.mpClientEntity(b)) > 0) g.host.mpClientEntity(b)->obj->set("health", Value(kBig));
             if (const game::MpBot* mb = g.host.mpBot(bot)) seen |= mb->enemy == g.host.mpClientEntity(b)->number && mb->enemyVisible;
             hp = healthOf(g.host.mpClientEntity(b));
         }
         std::cout << "leaned: bot sees " << seen << ", health " << hp0 << " -> " << hp << "; " << g.host.mpBotDescribe(bot) << "\n";
         CHECK(seen);
+        CHECK(g.host.mpBotStats(bot)->hits > 0); // fired at and hit
         g.host.mpBotSetCombat(bot, false);
+    }
+    // The bot fires at the leaned player with a rifle, a submachine gun and a light machine gun, and hits him; with the same
+    // weapon it fires nothing at him while he stands upright behind the wall (docs/spec/mp-bots.md "Peeks").
+    for (const char* wn : {"m1garand_mp", "thompson_mp", "bren_mp"}) {
+        const std::map<std::string, std::string>* def = g.host.weapon(wn);
+        CHECK(def != nullptr);
+        if (!def) continue;
+        auto field = [&](const char* k) {
+            const auto it = def->find(k);
+            return it == def->end() ? std::string() : it->second;
+        };
+        be = g.host.mpClientEntity(bot);
+        auto& inv = g.host.inventory(*be);
+        inv.owned.insert(wn);
+        inv.slot[1] = wn, inv.slot[2].clear();
+        inv.clip[field("clipname")] = std::atoi(field("clipsize").c_str());
+        inv.ammo[field("ammoname")] = 400;
+        be->obj->set("$weapon", Value(std::string(wn)));
+        const game::MpBotStats* st = g.host.mpBotStats(bot);
+        const auto healTarget = [&] { g.host.mpClientEntity(b)->obj->set("health", Value(kBig)); };
+        const auto run = [&](uint32_t buttons, bool combat, int frames, bool turn) {
+            g.cmds[1].buttons = buttons;
+            g.host.mpBotSetCombat(bot, combat);
+            for (int i = 0; i < frames; ++i) {
+                hold();
+                be = g.host.mpClientEntity(bot);
+                be->obj->set("origin", Value(sp.shooter));
+                if (turn)
+                    if (game::MpBot* mb = g.host.mpBot(bot); mb && !mb->enemyVisible) mb->yaw = sp.yaw, mb->pitch = 0;
+                g.frame();
+                if (healthOf(g.host.mpClientEntity(b)) > 0) g.host.mpClientEntity(b)->obj->set("health", Value(kBig));
+            }
+        };
+        run(0, false, 40, false); // upright, the weapon raised
+        healTarget();
+        const int shots0 = st->shots;
+        run(0, true, 60, true);
+        std::cout << wn << ": upright behind the wall: bot shots " << st->shots - shots0 << ", health " << healthOf(g.host.mpClientEntity(b)) << "\n";
+        CHECK(st->shots == shots0); // the control: nothing is fired through the wall
+        run(leanButton, false, 20, false);
+        healTarget();
+        const int shots1 = st->shots, hits1 = st->hits;
+        g.cmds[1].buttons = leanButton;
+        g.host.mpBotSetCombat(bot, true);
+        for (int i = 0; i < 100; ++i) { // five seconds
+            run(leanButton, true, 1, true);
+        }
+        std::cout << wn << ": leaned: bot shots " << st->shots - shots1 << ", hits " << st->hits - hits1 << ", ("
+                  << g.host.mpBotDescribe(bot) << ")\n";
+        CHECK(st->shots - shots1 >= 2);
+        CHECK(st->hits - hits1 >= 1);
+        g.host.mpBotSetCombat(bot, false);
+        g.cmds[1].buttons = 0;
+        for (int i = 0; i < 20; ++i) hold(), g.frame();
     }
     // The network shooter with the antilag: the target leaned out and in again (the shooter's screen, 400 ms back, shows the lean,
     // the live body is upright and hidden).

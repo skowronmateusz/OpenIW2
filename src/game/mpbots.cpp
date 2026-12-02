@@ -834,7 +834,15 @@ void World::mpBotFrame(MpBot& b) {
     if (!ads) b.adsSinceMs = -1;
 
     // Combat movement: a standing bot strafes, closes in from far and backs off when close.
-    if (engage && !walkObjective && !atUse && now >= b.reactAtMs - 200) {
+    // An enemy seen in part only (a leaning player's head and shoulder, a head over a wall) is exposed in a narrow window: a
+    // bot that strafes or closes in leaves it within a frame or two and the sight has to be found again with a new reaction
+    // time, so it never fires. The bot holds its place while the enemy is partly exposed, for at most 3 s (docs/spec/mp-bots.md
+    // "Peeks").
+    const bool partialEnemy = engage && b.enemyVisible && b.enemyParts != 7;
+    if (!partialEnemy) b.partialSinceMs = -1;
+    else if (b.partialSinceMs < 0) b.partialSinceMs = now;
+    const bool holdPeek = partialEnemy && now - b.partialSinceMs < 3000;
+    if (engage && !walkObjective && !atUse && now >= b.reactAtMs - 200 && !holdPeek) {
         if (now >= b.strafeFlipMs) {
             b.strafe = (nextRand() & 1) ? 1.0f : -1.0f;
             b.strafeFlipMs = now + 600 + nextRand() % 900;

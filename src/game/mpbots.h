@@ -373,6 +373,7 @@ struct MpBot {
     BotTrait trait;
     float strafe = 1;
     int64_t strafeFlipMs = 0;
+    int64_t partialSinceMs = -1;  // since when the seen enemy has had a part without a clear line (a peek: leaning, a low wall); -1 none
     // Weapon
     std::string clipWeapon;
     int clip = 0;
