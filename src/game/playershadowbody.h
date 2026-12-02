@@ -17,6 +17,8 @@
 
 namespace iw2::game {
 
+class World;
+
 struct PlayerShadowInput {
     int64_t renderMs = 0;       // the client render clock (clientRenderTimeMs): steps the animation, never the 20 Hz world time
     // The cases with no body: on a turret, in a vehicle, linked by script, dead, spectating or in the killcam.
@@ -79,6 +81,24 @@ private:
     // The aim pose's legs animation and item, played beside the hip one (st_.legsNode) with the aim fraction's share of the weight.
     int aimNode_ = 0;
     const PaItem* aimItem_ = nullptr;
+};
+
+// The owner of the body for the running level. The body points into its level's animation library (the tree and the xanims the state
+// reads), so it lives exactly as long as that level instance: the owner builds it when the World it is asked with is another
+// instance than the one it was built for (World::instanceId(), not the address: a fast restart rebuilds the World in the same
+// object) and drops it on drop(). A body for a level that is gone can therefore not be reached.
+class PlayerShadowBodyOwner {
+public:
+    // The body for `world`; built anew when the level instance changed.
+    PlayerShadowBody& get(World& world, const PlayerAnimScript& script);
+    // Ends the body (the level it belonged to restarts or is gone).
+    void drop() { body_.reset(), instance_ = 0; }
+    bool has() const { return bool(body_); }
+    uint64_t instance() const { return instance_; }
+
+private:
+    std::unique_ptr<PlayerShadowBody> body_;
+    uint64_t instance_ = 0;
 };
 
 } // namespace iw2::game

@@ -408,6 +408,10 @@ void World::mpFastRestart() {
     const std::shared_ptr<const ScriptNames> scriptNames = scriptNames_;
     const bool dedicated = mpDedicated_;
 
+    // Every entity of the level goes: the loops they started (the voices are the front end's, not the World's) end with them, as
+    // freeing an entity ends its loop; otherwise they would play on from their old place beside the new level's own.
+    for (const auto& e : entities_)
+        if (e) stopEntitySounds(*e);
     this->~World();
     new (this) World(vfs, mapName, true, scriptNames);
     mpDedicated_ = dedicated;

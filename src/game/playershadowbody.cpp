@@ -2,6 +2,7 @@
 
 #include "game/playershadowbody.h"
 #include "game/renderenhanced.h"
+#include "game/world.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +38,15 @@ constexpr float kPitchLimit = 60.0f, kPronePitchScale = 0.15f;
 
 PlayerShadowBody::PlayerShadowBody(AnimLibrary& lib, const PlayerAnimScript& script) : lib_(lib), script_(script), tree_(lib.tree("multiplayer")) {
     if (tree_) anim_ = std::make_unique<AnimState>(*tree_, lib);
+}
+
+PlayerShadowBody& PlayerShadowBodyOwner::get(World& world, const PlayerAnimScript& script) {
+    if (!body_ || instance_ != world.instanceId()) {
+        body_.reset(); // before the new one: the old body must never outlive the library it points into
+        body_ = std::make_unique<PlayerShadowBody>(world.animLibrary(), script);
+        instance_ = world.instanceId();
+    }
+    return *body_;
 }
 
 void PlayerShadowBody::reset() {

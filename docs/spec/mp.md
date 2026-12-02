@@ -574,8 +574,18 @@ callers: `World::mpQueueFastRestart()` is the console command (the dedicated ser
 match with an empty rotation, iw2view's console and its rotation step); a request while one is queued changes nothing.
 Each client gets `B` / `n` through the World's client command log before its connect, so it arrives before the menus
 the connect opens (`WorldGame` forwards it like every other command; the snapshot flag flip is its `onRestart`).
-iw2view's host and a network client reset the same client state on a restart: the entity interpolation caches, the view
-weapon and the weapon selection, the damage and landing events, and (without persist) the open script menu. The
+iw2view's host and a network client reset the same client state on a restart, through the one function that a level change
+also runs for what belongs to a level: the entity interpolation caches (origins, animation states, turret and tread values),
+the player's shadow body (its animation state points into the old level's animation data), the effects with their bolts and
+cached tags, the view weapon and the weapon selection, the killcam, the predicted weapon, the damage and landing events, and
+(without persist) the open script menu. A level instance has a number (`World::instanceId()`, new for every World built, also
+the one a restart builds in the same object): client data that points into a level is keyed by it, never by the World's
+address, so a body or cache built for the old level cannot be reached from the new one; the caches also tie themselves to the
+instance on every use (`ClientLevelCaches::bind`), whatever the order of the restart's detection and the frame's work. The old
+level's entities end their loop sounds when the World is rebuilt, as freeing an entity does (`World::stopEntitySounds`), so the
+loops do not play on beside the new level's own. TODO(spec): the original's cgame restart also stops every other voice
+(0x44f940: music, ambient, one-shots); iw2view leaves those running, because on a network client the ambient and music commands
+of the new level can come before B in the same message, so a stop at B would end them. The
 restart without a server of its own (a network client typing `fast_restart`) prints `Server is not running.`.
 The server id's low nibble is not raised (docs/spec/net.md section 4: the clients keep the id they have).
 

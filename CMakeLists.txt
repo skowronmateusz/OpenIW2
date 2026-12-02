@@ -1133,6 +1133,10 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # The 3D output below the window size and dynamic resolution (docs/render-enhanced.md "3D output scale", "Dynamic resolution").
   add_test(NAME iw2viewdynres_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dynres.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)
+  # The client's state over an in-place restart (docs/spec/mp.md "Fast restart"): a host and a network client of it in live play,
+  # the player's shadow body on, three restarts each. Two windows.
+  add_test(NAME iw2viewfastrestart_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_fastrestart.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
+  set_tests_properties(iw2viewfastrestart_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view fast restart: ok" TIMEOUT 600)
   # The server's session log (docs/logging.md); the log folder is a temp folder, never the real one.
   add_test(NAME iw2server_log COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2server_log.sh $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netclient> $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
@@ -1282,6 +1286,14 @@ target_link_libraries(test_playershadowbody PRIVATE iw2_game)
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME playershadowbody COMMAND test_playershadowbody)
   set_tests_properties(playershadowbody PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
+endif()
+
+# The client's caches over an in-place restart (tests/test_clientrestart.cpp, src/game/clientlevel.h); the source check reads iw2view's main.cpp.
+add_executable(test_clientrestart tests/test_clientrestart.cpp)
+target_link_libraries(test_clientrestart PRIVATE iw2_game)
+if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
+  add_test(NAME clientrestart COMMAND test_clientrestart ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+  set_tests_properties(clientrestart PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
 
 add_executable(test_mpflow tests/test_mpflow.cpp)

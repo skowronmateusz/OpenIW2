@@ -23,6 +23,7 @@
 #include "game/itempickup.h"
 #include "game/mpbots.h"
 #include "game/clienttime.h"
+#include "game/clientlevel.h"
 #include "game/playershadowbody.h"
 #include "game/linkview.h"
 #include "game/screenfade.h"
@@ -6557,12 +6558,13 @@ int main(int argc, char** argv) {
         // Entity models currently visible in the game world.
         // Client interpolation state: entity origin/angles before the latest server frame and the fraction of the
         // next frame already elapsed (cg.frameInterpolation).
-        std::map<int, std::pair<script::Vec3, script::Vec3>> lerpPrev;
+        game::ClientLevelCaches levelCaches; // the caches below and the shadow body: one reset (game::ClientLevelCaches::reset)
+        auto& lerpPrev = levelCaches.lerpPrev;
         // Anim state before the last server frame: the drawn pose is that state advanced by the interpolation fraction, so poses move
         // smoothly with the lerped origin instead of stepping at 20 Hz (the original advances anim time per client frame, 0x4afb70).
-        std::map<int, game::AnimState> prevAnim;
-        std::map<int, std::pair<float, float>> prevTurret; // turret pitch/yaw before the last server frame (drawn interpolated)
-        std::map<int, int> prevTexScroll; // vehicle tread accumulator (entityState +0x5c) before the last server frame
+        auto& prevAnim = levelCaches.prevAnim;
+        auto& prevTurret = levelCaches.prevTurret; // turret pitch/yaw before the last server frame (drawn interpolated)
+        auto& prevTexScroll = levelCaches.prevTexScroll; // vehicle tread accumulator (entityState +0x5c) before the last server frame
         float lerpFrac = 1.0f;
         // The client's per-frame clock (cg.time 0xf708dc, docs/spec/net.md section 10 "Frame clock"): everything drawn that moves
         // continuously reads it. It always pairs the world time with the fraction stored by the same frame's tick loop, so it gives
@@ -6694,6 +6696,7 @@ int main(int argc, char** argv) {
         auto gatherItems = [&](const Camera& viewCam) {
             std::vector<DrawItem> items;
             if (!world) return items;
+            levelCaches.bind(*world); // a level rebuilt since the caches were filled (a fast restart) takes none of their entries
             // View frustum (Gribb-Hartmann planes of the view-projection; 32:9 aspect so any window is covered) used to skip
             // the CPU skinning of animated entities that cannot be seen. The player's view model is never culled.
             const Mat4 cullVp = viewCam.viewProj(3.6f);
@@ -7427,13 +7430,14 @@ int main(int argc, char** argv) {
         struct ShadowBodyState {
             bool scriptLoaded = false;
             std::unique_ptr<game::PlayerAnimScript> script;
-            std::unique_ptr<game::PlayerShadowBody> body;
-            const game::World* animWorld = nullptr;
             std::map<std::string, std::string> mpAnimType; // weapon -> the multiplayer weapon file's playerAnimType
-            const game::World* squadWorld = nullptr;       // single player: the squad's uniform, looked up once per level
+            uint64_t squadInstance = 0;                    // single player: the level instance the squad's uniform was looked up for
             std::optional<game::PlayerBodyModels> squadModels;
+            // What belongs to a level instance goes (the pose state points into its animation data); the script and the weapon
+            // files' types are the game files' and stay.
+            void dropLevel() { squadInstance = 0, squadModels.reset(); } // the body itself goes with the level caches
         };
-        static ShadowBodyState shadowBody;
+        ShadowBodyState shadowBody;
         // The body's state for this frame (the stepped animation), false when it is off: on a turret, in a vehicle, linked, dead.
         auto updateShadowBody = [&](const ShadowBodyInput& in) -> bool {
             ShadowBodyState& b = shadowBody;
@@ -7446,10 +7450,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (!world || !b.script) return false;
-            if (!b.body || b.animWorld != world.get()) {
-                b.body = std::make_unique<game::PlayerShadowBody>(world->animLibrary(), *b.script);
-                b.animWorld = world.get();
-            }
+            game::PlayerShadowBody& body = levelCaches.shadowBody.get(*world, *b.script) /* keyed by the level instance, not the World's address */;
             game::PlayerShadowInput pi;
             if (world) {
                 pi.onTurret = world->playerOnTurret();
@@ -7482,12 +7483,13 @@ int main(int argc, char** argv) {
                 pi.weaponClass = pweapon.field("weaponClass");
             }
             pi.weaponState = pweapon.stateNumber(), pi.clip = pweapon.clip(), pi.adsFrac = pweapon.adsFrac(), pi.aiming = pweapon.viewAiming();
-            return b.body->update(pi);
+            return body.update(pi);
         };
         auto addShadowBody = [&](const ShadowBodyInput& in) {
             renderer.shadowOnlyItems.clear();
             if (!updateShadowBody(in)) return;
             ShadowBodyState& b = shadowBody;
+            game::PlayerShadowBody& animBody = levelCaches.shadowBody.get(*world, *b.script) /* keyed by the level instance, not the World's address */; // updateShadowBody built it for this level instance
             const std::string weapon = pweapon.equipped() ? pweapon.name() : std::string();
             // the models: the multiplayer character with the player's view hands
             std::string hands = pweapon.handModel();
@@ -7495,8 +7497,8 @@ int main(int argc, char** argv) {
                 if (const script::Value vmv = world->player()->obj->get("$viewmodel"); vmv.isString()) hands = game::viewHandsModel(true, vmv.asString(), hands);
             game::PlayerBodyModels models = game::playerBodyForHands(hands);
             if (!world->multiplayer()) { // single player: the friendly squad's uniform (an allied actor's body model)
-                if (b.squadWorld != world.get()) {
-                    b.squadWorld = world.get(), b.squadModels.reset();
+                if (b.squadInstance != world->instanceId()) {
+                    b.squadInstance = world->instanceId(), b.squadModels.reset();
                     for (const auto& e : world->entities()) {
                         if (!e->isActor || e->obj->removed || e->obj->get("team").toString() != "allies") continue;
                         game::PlayerBodyModels sm;
@@ -7510,7 +7512,7 @@ int main(int argc, char** argv) {
             Uploader up(dev, false);
             DrawItem base;
             base.transform = entityTransform(in.ground, {0, in.yaw, 0});
-            const assets::XPose pose = b.body->pose(body->parts);
+            const assets::XPose pose = animBody.pose(body->parts);
             DrawItem it = base;
             it.model = skinModel(scene, dev, up, -3, models.body, *body, pose);
             if (it.model) renderer.shadowOnlyItems.push_back(it);
@@ -7519,7 +7521,7 @@ int main(int argc, char** argv) {
             for (const std::string& m : {models.head, models.hat}) {
                 const Scene::CpuModel* am = m.empty() ? nullptr : sceneCpuModel(scene, dev, vfs, m);
                 if (!am) continue;
-                const assets::XPose animated = b.body->pose(am->parts);
+                const assets::XPose animated = animBody.pose(am->parts);
                 const assets::XPose ap = attachmentPose(bones, *am, "", &animated);
                 addBones(bones, *am, ap);
                 DrawItem ai = base;
@@ -7733,6 +7735,7 @@ int main(int argc, char** argv) {
         };
         // gatherItems with the archived frame swapped into the entities; the live interpolation state does not apply to it.
         auto gatherKillcamItems = [&](const Camera& c, float frac) {
+            levelCaches.bind(*world);
             if (!world->mpKillcamView(frac).active) return gatherItems(c); // network killcam: the server sent the archived frame
             world->mpKillcamApply(frac);
             std::map<int, std::pair<script::Vec3, script::Vec3>> savedLerp;
@@ -12056,6 +12059,34 @@ int main(int argc, char** argv) {
         // clock, which restarts with the next one: nothing may survive but what is kept across levels on purpose (the menu cvars, the
         // profile, the loaded assets). The World itself is freed by the caller. Returns the number of voices it stopped.
         netgame::AmbientConfigTracker netAmbient; // configstring 3 of the server (docs/spec/sound.md "Ambient on a network client")
+        // The client state that is bound to one level instance: its entities (by number), its animation data (the player's shadow
+        // body and the interpolation caches hold animation states that point into it) and what is drawn or kept of them (effects with
+        // their bolts, the view weapon, the killcam, the predicted weapon). It is the one reset of a level that ends or restarts: a
+        // level change and a disconnect (resetClientState), the host's in-place fast restart and a network client's server command
+        // B / n (the restart block of the frame loop) all run it, so nothing the old level's data was read from survives. The
+        // World may have been rebuilt in the same object (World::instanceId() differs), so no cache here may be keyed by its address.
+        auto resetLevelBoundState = [&]() {
+            shadowBody.dropLevel();
+            levelCaches.reset(); // the interpolation caches and the shadow body
+            endWorldFx();
+            havePrevBody = false;
+            haveTickBodyPrev = false;
+            pweapon = game::PlayerWeapon{};
+            weaponSelect.clear();
+            weaponWritten.clear();
+            prevSelect.clear();
+            viewImp.reset();
+            *viewFlash = ViewFlash{};
+            killcamRig = KillcamRig{};
+            hudKillcam.reset();
+            damageIcons = {};
+            lastDamageEvent = 0;
+            lastLandSeq = 0;
+            lastEventSeq = 0;
+            netPredictedWeapon.clear();
+            netPredictedTurret.clear();
+            netWeaponSnapshot = -1;
+        };
         auto resetClientState = [&](const char* why) {
             const int voices = mixer.active();
             // Sound: the stop-all (every voice: music, ambient, loops, the menu loop; the handles to them; the volume slots), then
@@ -12092,10 +12123,6 @@ int main(int argc, char** argv) {
             mantleHint = false;
             hudAimSpread = 255.0f;
             hudViewHeight = 60.0f;
-            damageIcons = {};
-            lastDamageEvent = 0;
-            lastLandSeq = 0;
-            lastEventSeq = 0;
             binocDamageEvent = 0;
             deadScreenMs = 0;
             slowStartNs = slowEndNs = 0;
@@ -12104,10 +12131,6 @@ int main(int argc, char** argv) {
             // map load: the last weapon cycle time 0xf796e4 among them (kept from the previous map, whose clock ran far ahead, it blocked
             // weapnext / weapprev until the new map's clock caught up), the selected offhand 0xf79700, the HUD fade touches and the
             // invalid-command hint (a touch time from the previous map would be "in the future" of the new map's clock).
-            pweapon = game::PlayerWeapon{};
-            weaponSelect.clear();
-            weaponWritten.clear();
-            prevSelect.clear();
             lastWeaponCycleMs = 0;
             cgOffhand.clear();
             drawnGunAim = {};
@@ -12119,13 +12142,9 @@ int main(int argc, char** argv) {
             viewShake.reset();
             aimBlend.reset();
             aimBlendWeapon.clear();
-            viewImp.reset();
             gunBobAngles = {0, 0, 0};
             rawGunBob = rawGunBobPrev = {0, 0, 0};
             breathWeapon = false;
-            *viewFlash = ViewFlash{};
-            killcamRig = KillcamRig{};
-            hudKillcam.reset();
             input.clearAds(); // the toggled aim ends with the level (0x40e821)
             input.setStance(0);
             menuEnv.setCvar("cl_paused", "0");
@@ -12133,24 +12152,16 @@ int main(int argc, char** argv) {
             // The network client's view of the server it left.
             netAmbient.reset(); // a level's track starts again from the configstring of the next level
             netPredictor.reset();
-            netPredictedWeapon.clear();
-            netPredictedTurret.clear();
-            netWeaponSnapshot = -1;
             netPredictorFor = {nullptr, -1};
             netClockOffset.reset();
             netKillcam = {};
             remoteView = netgame::RemoteView{};
-            // Effects and the interpolation caches of the old entities.
-            endWorldFx();
-            lerpPrev.clear();
-            prevAnim.clear();
-            prevTurret.clear();
-            prevTexScroll.clear();
+            // Effects, the interpolation caches, the view weapon and the shadow body of the old level.
+            resetLevelBoundState();
             gameClock = 0;
             lerpFrac = 0.0f;
             wasDead = false;
             bobAngles = {0, 0};
-            havePrevBody = false;
             camLinkLerp = false;
             std::cout << "[reset] client state (" << why << "): " << voices << " voice(s) stopped\n";
             return voices;
@@ -13551,6 +13562,7 @@ int main(int argc, char** argv) {
                 while (gameClock >= game::kServerFrameSeconds) {
                     serverFrameRan = true;
                     // The previous server frame's entity placement, for the client interpolation below.
+                    levelCaches.bind(*world);
                     lerpPrev.clear();
                     const bool remotePuppets = world->mpRemote(); // a network client's other players are placed per rendered frame
                     for (const auto& e : world->entities()) {
@@ -13800,19 +13812,7 @@ int main(int argc, char** argv) {
                     // The cgame's restart (0x4d0f40) closes the open script menus unless the restart keeps the players' state; the gametype's
                     // connect opens the team menu again.
                     if (netRestart && !netRestartPersist) menuCommand("popupclose", "");
-                    lerpPrev.clear();
-                    prevAnim.clear();
-                    prevTurret.clear();
-                    prevTexScroll.clear();
-                    pweapon = game::PlayerWeapon{};
-                    weaponSelect.clear();
-                    weaponWritten.clear();
-                    prevSelect.clear();
-                    lastDamageEvent = 0;
-                    damageIcons = {};
-                    lastLandSeq = 0;
-                    lastEventSeq = 0;
-                    viewImp.reset();
+                    resetLevelBoundState(); // the same reset as a level change: the old level's data is gone or about to be
                 }
                 seenRestarts = {worldGeneration, world->mpRestarts()};
                 // map_rotate runs once per exitLevel (per world generation and restart: a new World may reuse the old one's address,

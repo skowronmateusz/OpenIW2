@@ -1,4 +1,6 @@
 #include "game/world.h"
+
+#include <atomic>
 #include "game/axis.h"
 #include "game/actorfields.h"
 #include "game/actorslide.h"
@@ -113,6 +115,8 @@ World::World(const fs::Vfs& vfs, std::string mapName, bool multiplayer, std::sha
           if (!d) return std::nullopt;
           return std::string(d->begin(), d->end());
       }) {
+    static std::atomic<uint64_t> nextInstance{1};
+    instanceId_ = nextInstance.fetch_add(1);
     // Mission-progress dvars the exe registers at start (archived; docs/spec/savegame.md): mis_01..mis_10 int 0, mis_difficulty string of 50 '0'.
     for (int i = 1; i <= 10; ++i) cvars.emplace(std::string("mis_") + (i < 10 ? "0" : "") + std::to_string(i), "0");
     cvars.emplace("mis_difficulty", std::string(50, '0'));

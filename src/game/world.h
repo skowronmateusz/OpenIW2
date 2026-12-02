@@ -447,6 +447,10 @@ public:
     // MP built-ins the MP layer registered more than once (each should have one implementation); empty when sound.
     const std::vector<std::string>& mpDuplicateBuiltins() const { return mpDuplicateBuiltins_; }
     int mpRestarts() const { return mp_ ? mp_->restarts : 0; }
+    // The number of this level instance: every construction takes the next one from a process-wide counter, so the World that a
+    // fast restart builds in the same object (same address) has another number than the one before it. Whatever a client keeps
+    // that points into the level (the animation library, trees, entities) is keyed by this number, never by the address.
+    uint64_t instanceId() const { return instanceId_; }
     // The console command fast_restart (docs/spec/mp.md "Fast restart"): queues the in-place restart for the end of the
     // frame that runs next, as the script's map_restart does; a second request before it runs changes nothing. False when
     // this is not a running MP level. The caller decides whether the original would restart in place at all (the same
@@ -2264,6 +2268,7 @@ private:
     std::vector<uint8_t> bspData_;
     std::unique_ptr<assets::D3dBsp> bsp_;
     AnimLibrary animLib_;
+    uint64_t instanceId_ = 0; // see instanceId()
     script::VM vm_;
     std::vector<std::unique_ptr<Entity>> entities_;
     std::unordered_map<const script::Object*, Entity*> byObject_;
