@@ -2,6 +2,7 @@
 // mp_dm_spawn, damage through CodeCallback_PlayerDamage, death, score / deaths, respawn, score limit, disconnect.
 // Needs the game files (IW2_MAIN).
 
+#include "game/mpscoreboard.h"
 #include "game/world.h"
 
 #include <cmath>
@@ -42,6 +43,15 @@ bool onDmSpawn(World& w, Entity* p) {
             if (std::fabs(s[0] - o[0]) < 0.5f && std::fabs(s[1] - o[1]) < 0.5f && std::fabs(s[2] - o[2]) < 0.5f) return true;
         }
     return false;
+}
+
+// The status icon material of client `cl` in the scores command this server sends ("" none).
+std::string scoreIcon(World& w, int cl) {
+    const std::string cmd = w.mpScoresCommand();
+    const auto d = iw2::game::mpParseScores(cmd.substr(2), [](int) { return 0; });
+    for (const auto& r : d.rows)
+        if (r.client == cl) return r.statusIcon > 0 ? w.mpState().statusIcons[size_t(r.statusIcon - 1)] : std::string();
+    return "<no row>";
 }
 
 bool logHas(World& w, const std::string& prefix) {
@@ -179,13 +189,16 @@ int main() {
     CHECK(ifield(p1, "deaths") == 1);
     CHECK(ifield(p1, "score") == 0);
     CHECK(logHas(w, "K;0;" + std::to_string(p1->number) + ";"));
+    CHECK(scoreIcon(w, c1) == "hud_status_dead");
     run(w, 60); // the 2 s death delay, then the killcam of the killer (docs/spec/mp-hud.md "Killcam")
+    CHECK(scoreIcon(w, c1) == "hud_status_dead"); // dead and not respawned: the dogtag stays through the killcam
     CHECK(field(p1, "sessionstate") == "spectator");
     CHECK(p1->obj->get("spectatorclient") == Value(int32_t(p0->number)));
     w.mpSetButtons(c1, 0x8);
     run(w, 3);
     w.mpSetButtons(c1, 0);
     CHECK(field(p1, "sessionstate") == "playing");
+    CHECK(scoreIcon(w, c1).empty()); // respawned: no icon
     CHECK(ifield(p1, "health") == 100);
 
     // Suicide (a team change while playing): score -1 for the player.

@@ -38,6 +38,27 @@ connected client, also one whose entity is not in the snapshot (out of view, e.g
 row client numbers are the server's. Implemented: iw2view reads the name and team of a row from that list
 (`netgame::RemoteView::clientInfo`), and the title's gametype from the server info's `g_gametype`.
 
+## Status icon (the dogtag of a dead player)
+
+The engine has no "dead" field of its own for the list: the icon is the game script's `statusicon` of the client. The
+gametypes (dm, tdm, sd, ctf, hq) precache `hud_status_dead` as status icon 1 and `hud_status_connecting` as icon 2
+(`dm.gsc:79-80`, `tdm.gsc:79-80`, `sd.gsc:129-130`, `ctf.gsc:92-93`, `hq.gsc:123-124`), set `statusicon` to the dead icon
+in the death callback together with session state "dead" (`dm.gsc:317`, `sd.gsc:569`), and clear it when the player
+spawns (`dm.gsc:405`, `sd.gsc:723`) or becomes a spectator by team (`dm.gsc:461`). The icon therefore stays through
+the whole wait: the killcam and the respawn delay of dm and tdm, and in sd the rest of the round (a dead player stays
+dead until the round ends, the round start clears it by spawning). Spectators by team have none. Bots, the listen host
+and network clients are all the same here: it is a per-client script field, read by the score command (above) for
+every client slot in use, so the row of a dead player carries the index of the dead icon until it respawns.
+
+The row code (0x4da210) draws the 13 x 13 icon in the first column from the material of the icon index. The client has
+no script state: a network client learns the icon names only from the server's configstrings, where icon i (1..8) sits
+at index 22 + i (precacheStatusIcon order). TODO(spec): the client address that registers them.
+
+Implemented: `World::mpScoresCommand` (the index from the script field), `netgame::RemoteView::statusIconMaterial`
+(the configstring lookup, used by iw2view for a network game instead of the local world's table, which is empty there:
+the remote world runs no scripts, so a network client got no dogtag, in any gametype). Tests: `tests/test_mpdm.cpp`
+(dead, killcam, respawn clears), `tests/test_mpnetdmview.cpp` (a network client's scores command and its material).
+
 ## Visibility
 
 - `+scores` shows it, `-scores` hides it and stamps the release time; after the release it fades out over 100 ms.

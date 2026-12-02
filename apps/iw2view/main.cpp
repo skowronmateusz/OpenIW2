@@ -8937,7 +8937,7 @@ int main(int argc, char** argv) {
                 const assets::Font* f = pickFont(s);
                 return float(ui::textHeightPx(f ? f->pixelHeight : 48, s));
             };
-            in.statusIconMaterial = [&](int i) { return i >= 1 && size_t(i) <= mps.statusIcons.size() ? mps.statusIcons[size_t(i) - 1] : std::string(); };
+            in.statusIconMaterial = [&](int i) { if (netClient) return netgame::RemoteView::statusIconMaterial(netClient->configstrings, i); return i >= 1 && size_t(i) <= mps.statusIcons.size() ? mps.statusIcons[size_t(i) - 1] : std::string(); };
             // Network game: the server info's g_gametype (configstring 0), as the load screen reads it.
             const std::string gt = netClient ? net::infoValueForKey(netClient->configstrings[0], "g_gametype") : menuEnv.getCvar("g_gametype");
             std::string gtName = gt;

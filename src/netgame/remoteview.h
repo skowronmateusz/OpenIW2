@@ -55,6 +55,10 @@ public:
     // states, which list every connected client whether or not its entity is in the snapshot (scoreboard).
     // False when the snapshot has no state for it.
     static bool clientInfo(const net::ClientSnapshot& snap, int client, std::string& name, int& team);
+    // The material of scoreboard status icon `index` (1..8, the score command's last field) from the server's configstrings
+    // (precacheStatusIcon: icon i is configstring 22 + i); empty for 0, out of range or an unset string. A network client
+    // has no script world, so the icon names come only from the configstrings (docs/spec/mp-scoreboard.md).
+    static std::string statusIconMaterial(const std::map<int, std::string>& configstrings, int index);
     // The other players between two snapshots (frac 0..1), for World::mpSetRemotePlayers.
     // Past the newest snapshot (docs/spec/net.md section 10 "Past the newest snapshot"): the players move on along
     // their velocity for `ms`.

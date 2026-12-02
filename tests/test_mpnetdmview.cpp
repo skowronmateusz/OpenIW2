@@ -15,6 +15,7 @@
 #include "fs/vfs.h"
 #include "game/clientinput.h"
 #include "game/mphud.h"
+#include "game/mpscoreboard.h"
 #include "game/world.h"
 #include "net/gameclient.h"
 #include "net/server.h"
@@ -82,6 +83,7 @@ struct Game {
         for (int i = 0; i < 200 && clients.back()->state() != net::ClientState::Active; ++i) frame();
         return clients.back()->state() == net::ClientState::Active ? clients.back()->clientNum : -1;
     }
+    std::string lastScores; // the newest scores command ("b ...") that client 0 received
     void frame() {
         for (size_t i = 0; i < clients.size(); ++i) {
             clients[i]->poll(now, 1);
@@ -91,7 +93,8 @@ struct Game {
                 c.serverTime = int(now);
                 clients[i]->sendCommand(c, now);
             }
-            (void)clients[i]->takeServerCommands();
+            for (auto& sc : clients[i]->takeServerCommands())
+                if (i == 0 && sc.rfind("b ", 0) == 0) lastScores = sc;
         }
         server.poll(now, 0);
         host.frame();
@@ -222,6 +225,26 @@ void run(fs::Vfs& vfs) {
         }
         CHECK(kill);
         victims.push_back(bt);
+        // The scoreboard: the dead, not yet respawned victim carries the dead status icon in the scores command the
+        // server answers to the network client, and the client resolves its material from the configstrings alone
+        // (docs/spec/mp-scoreboard.md "Status icon"); the client's own remote world has no script state.
+        CHECK(field(g.host.mpClientEntity(bt), "sessionstate") == "dead");
+        if (field(g.host.mpClientEntity(bt), "sessionstate") == "dead") {
+            for (int i = 0; i < 20; ++i) g.frame(), show(); // past the server's 800 ms limit between client commands
+            g.lastScores.clear();
+            g.clients[0]->addReliableCommand("score");
+            for (int i = 0; i < 40 && g.lastScores.empty(); ++i) g.frame(), show();
+            CHECK(!g.lastScores.empty());
+            const game::MpScoreData d = game::mpParseScores(g.lastScores.substr(2), [](int) { return 0; });
+            bool found = false;
+            for (const auto& r : d.rows)
+                if (r.client == bt) {
+                    found = true;
+                    CHECK(r.statusIcon > 0);
+                    CHECK(netgame::RemoteView::statusIconMaterial(g.clients[0]->configstrings, r.statusIcon) == "hud_status_dead");
+                }
+            CHECK(found);
+        }
         if (const net::ClientSnapshot* snap = g.clients[0]->latest()) {
             CHECK(csTeam(*snap, a) == 0);
             CHECK(csTeam(*snap, bt) == 0);

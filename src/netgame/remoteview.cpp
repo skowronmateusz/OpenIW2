@@ -70,6 +70,12 @@ bool RemoteView::clientInfo(const net::ClientSnapshot& snap, int client, std::st
     return true;
 }
 
+std::string RemoteView::statusIconMaterial(const std::map<int, std::string>& configstrings, int index) {
+    if (index < 1 || index > 8) return {};
+    const auto it = configstrings.find(kStatusIconConfigstrings + index - 1);
+    return it == configstrings.end() ? std::string() : it->second;
+}
+
 std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnapshot& a, const net::ClientSnapshot& b,
                                                            float frac, int self, const std::map<int, std::string>& cfgs) {
     // The last frames of a killcam: the newer snapshot is live already, the drawn time is still in the replay.
