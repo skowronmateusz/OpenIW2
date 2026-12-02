@@ -110,6 +110,14 @@ struct Thread {
 class VM {
 public:
     using SourceLoader = std::function<std::optional<std::string>(const std::string& path)>;
+    // The most nested script calls of one thread (docs/spec/gsc-vm.md "Call depth").
+    static constexpr size_t kMaxCallFrames = 1024;
+    // The most times one thread runs in one list run (docs/spec/gsc-vm.md "Endless list run").
+    static constexpr size_t kMaxRunsPerList = 10000;
+    // The most live threads (docs/spec/gsc-vm.md "Thread count").
+    static constexpr size_t kMaxThreads = 65536;
+    // The most values on one thread's stack (docs/spec/gsc-vm.md "Call depth").
+    static constexpr size_t kMaxStack = 1 << 16;
 
     explicit VM(SourceLoader loader);
 

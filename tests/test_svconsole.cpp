@@ -136,6 +136,17 @@ void testConsole() {
     CHECK(con.cvar("sv_mapRotation") == "map mp_a map mp_b");
     CHECK(con.cvar("rcon_password") == "secret");
     CHECK(has(con.capture("exec nothere.cfg"), "couldn't exec nothere.cfg"));
+    {
+        // A file that execs itself twice stops at the byte bound of one outermost exec (docs/spec/dedicated.md "Nested exec");
+        // found by fuzzing (tests/fuzz/fuzz_console.cpp), it ran 2^16 times. A later exec starts a new budget.
+        host.files["twice.cfg"] = "set twice_count 1\nexec twice\nexec twice\n" + std::string(4000, ' ');
+        const std::string out = con.capture("exec twice");
+        size_t runs = 0;
+        for (size_t p = out.find("execing twice.cfg"); p != std::string::npos; p = out.find("execing twice.cfg", p + 1)) ++runs;
+        CHECK(runs > 16 && runs < 400);
+        CHECK(has(out, "couldn't exec twice.cfg"));
+        CHECK(has(con.capture("exec more"), "execing more.cfg"));
+    }
 
     con.execute("map mp_dawnville");
     CHECK(host.loads.size() == 1 && host.loads[0] == "mp_dawnville/dm");

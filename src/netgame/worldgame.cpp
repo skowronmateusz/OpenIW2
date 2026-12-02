@@ -756,7 +756,7 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         if (w_->mpClientTurretUse(it->second, turretBits, turretLock)) game::holdTurretStance(m.ps, turretBits, m.viewYaw);
     } else {
         for (const game::KnockbackHit& hit : w_->mpTakeKnockbacks(it->second)) game::applyKnockback(m.ps, hit, w_->cvarFloat("g_knockback", 1000.0f));
-        setMantleAnims(w_->mpMantleAnims());
+        setMantleAnims(w_->mpMantleAnimsShared());
         runUsercmd(w_->collision(), m.ps, cmd, prevTime, &wm, e->number, frozen);
     }
     // The prone yaw cap turned the view (docs/spec/mp-pmove.md "Prone body"): the change goes into delta_angles[1], so

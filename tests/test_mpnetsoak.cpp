@@ -346,7 +346,7 @@ void loadLevel(NetClient& c) {
     c.map = net::infoValueForKey(c.gc->configstrings[0], "mapname");
     c.gametype = net::infoValueForKey(c.gc->configstrings[0], "g_gametype");
     c.view = std::make_unique<game::World>(*c.vfs, c.map, true);
-    netgame::setMantleAnims(c.view->mpMantleAnims()); // the prediction climbs like the server (netgame::setMantleAnims, as the front end does)
+    netgame::setMantleAnims(c.view->mpMantleAnimsShared()); // the prediction climbs like the server (netgame::setMantleAnims, as the front end does)
     c.view->vm().setLoopGuardIterations(200000u);
     c.view->cvars["mapname"] = c.map;
     c.view->mpStartRemote();

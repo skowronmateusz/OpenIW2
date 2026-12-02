@@ -126,6 +126,11 @@ const MantleAnims* World::mpMantleAnims() {
     return bots_->mantle.loaded() ? &bots_->mantle : nullptr;
 }
 
+std::shared_ptr<const MantleAnims> World::mpMantleAnimsShared() {
+    const MantleAnims* m = mpMantleAnims();
+    return m ? std::shared_ptr<const MantleAnims>(bots_, m) : nullptr;  // keeps the bot system (which owns them) alive
+}
+
 // The map's navigation graph: from the cache when its key matches this map's BSP data and the generator version,
 // else generated from the collision world (seeded with the MP spawn points) and written to the cache.
 const NavGraph& World::mpNav() {

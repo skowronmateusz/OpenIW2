@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -53,7 +54,12 @@ template <class F> void forEachUsercmdPiece(int msec, F&& run) {
 // The player_mantle_* animations both sides move with (the server's world, the client's front end): without them
 // playerMove never starts a mantle, so a network player could not climb (docs/spec/mp-pmove.md). Process-wide; a listen
 // host's server and client share the same data. nullptr: no mantling.
-void setMantleAnims(const game::MantleAnims* anims);
+void setMantleAnims(std::shared_ptr<const game::MantleAnims> anims);
+// Animations the caller keeps alive for as long as any network move may run (the front end's own copy).
+inline void setMantleAnims(const game::MantleAnims* anims) {
+    setMantleAnims(std::shared_ptr<const game::MantleAnims>(anims, [](const game::MantleAnims*) {}));
+}
+inline void setMantleAnims(std::nullptr_t) { setMantleAnims(std::shared_ptr<const game::MantleAnims>()); }
 void runUsercmd(const game::CollisionWorld& world, game::PlayerState& ps, const net::UserCmd& cmd, int prevTime,
                 const WeaponMove* weapon = nullptr, int passEntity = -1, bool controlsFrozen = false);
 

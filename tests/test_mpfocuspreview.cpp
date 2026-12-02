@@ -71,7 +71,7 @@ int checkMenu(ui::MenuLibrary& lib, ui::MenuStack& st, const std::string& file, 
                 std::cerr << menu << " " << it->name << ": " << n << " still visible\n";
                 ++failures;
             }
-        distinct.insert(*shown.begin());
+        if (!shown.empty()) distinct.insert(*shown.begin());
         ++checked;
     }
     std::cerr << menu << (mouse ? " (pointer)" : " (keys)") << ": " << checked << " buttons, " << distinct.size() << " previews\n";

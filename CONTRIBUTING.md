@@ -21,6 +21,18 @@ request that breaks them cannot be merged.
 
 - Build and test: see the [README](README.md#build-from-source). Tests that need game data use `-DIW2_TEST_MAIN=...`
   or the `IW2_MAIN` environment variable.
+- Sanitizers: a build with `-DIW2_SANITIZE=address,undefined` (Clang) instruments everything, tests included, and every
+  sanitizer report goes to `build-asan/san-logs/`; the test `sanitizer_logs_empty` fails when one was written (also from a
+  server or game process a test started). Test timeouts are scaled by `IW2_TIMEOUT_SCALE` (4 in that build).
+
+  ```bash
+  cmake -S . -B build-asan -G Ninja -DIW2_SANITIZE=address,undefined -DIW2_TEST_MAIN=/path/to/main
+  cmake --build build-asan
+  ctest --test-dir build-asan -E '_e2e$|^mpnetsoak$|^mplanding$' -j8
+  ctest --test-dir build-asan -R '_e2e$|^mpnetsoak$|^mplanding$' -j1
+  ```
+- Fuzzing: libFuzzer targets for the network and file parsers, their regression inputs and `tools/fuzz.sh`:
+  [tests/fuzz/README.md](tests/fuzz/README.md).
 - Keep commits focused, with a one-line summary that says what changed and why.
 - Match the style of the surrounding code: C++20, the existing naming, comments that cite spec sections or addresses.
 

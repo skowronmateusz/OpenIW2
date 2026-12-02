@@ -64,6 +64,35 @@ An unqualified call looks in the current file, then in the files named by `#incl
 in the engine built-ins. `path\file::f` loads that file on demand. `::f` resolves like an unqualified script
 function.
 
+## Call depth
+
+openiw2 limit, not taken from the original: a thread holds at most 1024 nested script calls (`VM::kMaxCallFrames`). A call
+past that is a runtime error of the thread ("script call depth exceeded"), like the other script errors: the thread ends,
+the others run on. Without it a function that calls itself without end grew the thread's frames until memory ran out.
+A thread's value stack holds at most 65536 values (`VM::kMaxStack`, "script stack overflow"); the compiled code never
+comes near it, only a damaged saved state could. TODO(spec): the original's own script stack limit and its error.
+
+## Thread count
+
+openiw2 limit, not taken from the original: at most 65536 threads live at once (`VM::kMaxThreads`); a `thread` call past
+that is a runtime error of the calling thread ("too many script threads"). A thread that starts a copy of itself every
+frame otherwise doubled the count each frame until memory ran out. TODO(spec): the original runs out of script variables
+instead (its own fatal error).
+
+## Integer arithmetic
+
+Script integers are 32-bit and wrap on overflow (`+`, `-`, `*`, negation), as the original's x86 arithmetic does; a shift
+uses the low five bits of its count, and `x % -1` is 0. TODO(spec): confirm the wrap in the original's operator code.
+
+## Endless list run
+
+openiw2 guard, not taken from the original: a list run (`VM::drainReady`, see "Notify queueing" below) resumes one thread at
+most 10000 times (`VM::kMaxRunsPerList`); the next time the thread is killed with the error of the endless-loop guard
+("potential infinite loop in script - killing thread."). By the list rules a thread that only waits for the frame end in a
+loop (`for (;;) waittillframeend;`), or two threads that wake each other with notifies and nothing else, keep the list
+from ever emptying: the loop guard does not see them, since each resume suspends. The original's frame would not end
+either. TODO(spec): whether the original has a guard of its own there.
+
 ## Implementation
 
 `src/script/vm.cpp`: the compiler turns the syntax tree into stack bytecode per function; the interpreter runs

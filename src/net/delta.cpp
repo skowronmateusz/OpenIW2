@@ -105,7 +105,7 @@ void writeDeltaUsercmd(Msg& msg, uint32_t key, const UserCmd& from, const UserCm
 void readDeltaUsercmd(Msg& msg, uint32_t key, const UserCmd& from, UserCmd& to) {
     to = from;
     if (msg.readBit() == 0) to.serverTime = msg.readLong();
-    else to.serverTime = from.serverTime + msg.readByte();
+    else to.serverTime = static_cast<int32_t>(static_cast<uint32_t>(from.serverTime) + static_cast<uint32_t>(msg.readByte()));  // wraps
     if (readKeyed(msg, key, 1) == 0) return;
     to.buttons &= ~1;
     const bool major = readKeyed(msg, key, 1) != 0;
@@ -146,8 +146,10 @@ void writeFloatShortcut(Msg& msg, float f, int bias, int lowBits) {
         return;
     }
     msg.writeBit1();
-    int i = static_cast<int>(std::lround(f));
-    if (static_cast<float>(i) == f && i + bias >= 0 && i + bias < 2 * bias) {
+    // Only a value in the short form's range is rounded (a larger one, or NaN, does not fit an int).
+    const bool small = f >= static_cast<float>(-bias) && f < static_cast<float>(bias);
+    const int i = small ? static_cast<int>(std::lround(f)) : 0;
+    if (small && static_cast<float>(i) == f && i + bias < 2 * bias) {
         msg.writeBit0();
         msg.writeBits(i + bias, lowBits);
         msg.writeByte((i + bias) >> lowBits);

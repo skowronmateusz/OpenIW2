@@ -158,6 +158,7 @@ void VM::loadState(StateReader& r, const ObjectTable& t) {
     level_ = t.object(r.i32());
     game_ = t.object(r.i32());
     anim_ = t.object(r.i32());
+    if (!level_ || !game_ || !anim_) throw std::runtime_error("savegame: missing level, game or anim object");
     threads_.clear();
     ready_.clear();
     const uint32_t n = r.u32();
@@ -178,6 +179,7 @@ void VM::loadState(StateReader& r, const ObjectTable& t) {
             fr.stackBase = size_t(r.u64());
             fr.refBase = size_t(r.u64());
             if (fr.function < 0 || fr.pc > functions_[size_t(fr.function)].code.size() ||
+                fr.locals.size() < size_t(functions_[size_t(fr.function)].localCount) ||
                 (sized && savedSize != functions_[size_t(fr.function)].code.size()))
                 throw std::runtime_error("savegame: thread frame does not match the script code");
             th->frames.push_back(std::move(fr));
@@ -214,6 +216,26 @@ void VM::loadState(StateReader& r, const ObjectTable& t) {
             th->endons.push_back(std::move(e));
         }
         th->pendingUnwind = r.i32();
+        // A damaged file must not leave a thread the interpreter cannot run: indexes into the thread's own frames, stack
+        // and refs are checked here (found by fuzzing, tests/fuzz/fuzz_savegame.cpp).
+        auto bad = [] { throw std::runtime_error("savegame: thread state is inconsistent"); };
+        if (uint8_t(th->state) > uint8_t(ThreadState::Done) || (th->state != ThreadState::Done && th->frames.empty())) bad();
+        size_t maxLocals = 0, stackBase = 0, refBase = 0;
+        for (const Frame& fr : th->frames) {
+            if ((th->state != ThreadState::Done && fr.pc >= functions_[size_t(fr.function)].code.size()) || fr.stackBase < stackBase || fr.stackBase > th->stack.size() || fr.refBase < refBase || fr.refBase > th->refs.size()) bad();
+            stackBase = fr.stackBase, refBase = fr.refBase;
+            maxLocals = std::max(maxLocals, fr.locals.size());
+        }
+        for (size_t j = 0; j < th->refs.size(); ++j) {
+            const Ref& rf = th->refs[j];
+            if (uint8_t(rf.kind) > uint8_t(Ref::Index) || rf.slot < 0 || (rf.kind == Ref::Local && size_t(rf.slot) >= maxLocals) ||
+                (rf.kind == Ref::Field && !rf.object) ||
+                rf.parent < -1 || rf.parent >= int(j))
+                bad();
+        }
+        for (const Thread::EndOn& e : th->endons)
+            if (e.frame >= th->frames.size()) bad();
+        if (th->pendingUnwind < -1 || th->pendingUnwind >= int(th->frames.size()) || th->waitVarCount < 0 || th->waitVarCount > 255) bad();
         threads_.push_back(std::move(th));
     }
     const uint32_t nr = r.u32();

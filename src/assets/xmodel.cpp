@@ -70,6 +70,7 @@ XModel parseXModel(std::span<const uint8_t> data) {
     for (uint32_t c = 0; c < collCount; ++c) {
         XCollSurf cs;
         const uint32_t triCount = r.get<uint32_t>();
+        if (triCount > r.remaining() / 48) r.fail("collision triangles past the end");  // checked before allocating
         cs.tris.resize(triCount);
         for (XCollTri& t : cs.tris)
             for (auto* plane : {&t.plane, &t.edge0, &t.edge1})
@@ -119,7 +120,7 @@ XModelParts parseXModelParts(std::span<const uint8_t> data) {
         if (b.parent < 0 || b.parent >= i) r.fail("bad parent");
         b.localOffset = r.vec3();
         const int16_t qx = r.get<int16_t>(), qy = r.get<int16_t>(), qz = r.get<int16_t>();
-        const int ww = 0x3fff0001 - int(qx) * qx - int(qy) * qy - int(qz) * qz;
+        const int64_t ww = 0x3fff0001 - int64_t(qx) * qx - int64_t(qy) * qy - int64_t(qz) * qz;  // can pass the int range
         const float qw = ww > 0 ? std::floor(std::sqrt(float(ww)) + 0.5f) : 0.0f;
         constexpr float s = 1.0f / 32767.0f;
         b.localRotation = {qx * s, qy * s, qz * s, qw * s};

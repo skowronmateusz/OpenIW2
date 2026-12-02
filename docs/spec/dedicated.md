@@ -35,6 +35,11 @@ missing one prints `couldn't exec <name>` (0x806006a). When the start runs in sa
 `safemode_mp_server.cfg` (0x8062090); openiw2 has no safe mode. The game cvars (for example the deathmatch score
 limit 50) are therefore those of a 1.3 server.
 
+Nested exec (openiw2 bound): a file may exec others, at most 16 deep, and one outermost `exec` runs at most 1 MiB of file
+text in all; a file past either bound prints `couldn't exec <name>` and is not run. Without the byte bound a file that
+execs itself twice ran 2^16 times. TODO(spec): the original queues a file's text in its command buffer instead, whose
+size bounds the same case.
+
 The server console has no key-binding commands (the table at 0x808cca0 and the executable's strings hold no
 `bind`, `unbind` or `unbindall`). An unknown command prints nothing: the command executor (0x80608a6) tries the
 registered commands, then a dvar of that name (0x8063054), then, while a game runs, the game's console commands

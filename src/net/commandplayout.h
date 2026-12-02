@@ -27,7 +27,10 @@ public:
     // A command packet arrived at nowMs; newestTime is the time of its newest command.
     void packet(int64_t nowMs, int newestTime) {
         if (baseMs_ < 0) baseMs_ = nowMs;
-        window.add(nowMs, newestTime - rel(nowMs));
+        // A client's command time is any 32-bit value: the offset is kept within +-2^28 ms (about three days), so the
+        // window's differences of offsets never overflow; real offsets are a few seconds at most.
+        constexpr int64_t kLimit = int64_t(1) << 28;
+        window.add(nowMs, static_cast<int>(std::clamp<int64_t>(int64_t(newestTime) - rel(nowMs), -kLimit, kLimit)));
     }
     // The commands wait (push) instead of running on arrival: the path is bursty (as of the last frame), or the hold
     // of a path that was has not run down yet.

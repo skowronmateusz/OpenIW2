@@ -257,7 +257,8 @@ void Server::poll(int64_t nowMs, int waitMs) {
         for (const auto& l : logWatch_.update(nowMs)) log::event("conn", l);
     // Frames that did not advance the time leave the server's time behind the real time.
     const int64_t drift = (nowMs - startMs_) - game_.serverTime();
-    if (drift - timeDriftBase_ > kTimeJumpMs) timeJump = true;
+    // The first poll only sets the base (INT64_MAX before it; the difference would overflow).
+    if (timeDriftBase_ != INT64_MAX && drift - timeDriftBase_ > kTimeJumpMs) timeJump = true;
     if (timeJump || drift < timeDriftBase_) timeDriftBase_ = drift;
     // After such a jump the clients' clocks are reset back (docs/spec/net.md section 10 "Client time"): each client
     // may run one older command within the window (parseMove).
@@ -552,9 +553,10 @@ void Server::parseMove(int slot, Msg& msg, bool delta, int64_t nowMs) {
         if (cmd.serverTime > cmds.back().serverTime) continue;
         if (cmd.serverTime <= c.lastUsercmdTime) {
             static const bool netTrace = std::getenv("IW2_NET_TRACE") != nullptr;
-            if (netTrace && cmd.serverTime < c.lastUsercmdTime - 60 && cmd.serverTime == cmds.back().serverTime)
+            if (netTrace && cmd.serverTime < int64_t(c.lastUsercmdTime) - 60 && cmd.serverTime == cmds.back().serverTime)
                 log::tracef("net", "NETTRACE stale slot=%d cmd=%d last=%d\n", slot, cmd.serverTime, c.lastUsercmdTime);
-            if (!c.clockResetAllowed || c.lastUsercmdTime - cmd.serverTime <= kClockResetMs) continue;
+            // (64-bit: a client's command times are any 32-bit values.)
+            if (!c.clockResetAllowed || int64_t(c.lastUsercmdTime) - cmd.serverTime <= kClockResetMs) continue;
             c.clockResetAllowed = false;
         }
         c.lastUsercmdTime = cmd.serverTime;

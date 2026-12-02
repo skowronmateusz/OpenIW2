@@ -696,6 +696,110 @@ undefsize() { u = undefined; x = u.size; }
         if (errs.size() != 2) for (const auto& e : errs) std::cerr << e << "\n";
     }
 
+    // A function that calls itself without end is a runtime error of its thread at VM::kMaxCallFrames nested calls
+    // (docs/spec/gsc-vm.md "Call depth"); found by fuzzing (tests/fuzz/fuzz_gsc.cpp), it grew until memory ran out.
+    // Recursion below the limit still works, and the other threads run on.
+    {
+        Harness h;
+        h.files["test/recurse.gsc"] = R"(
+main()
+{
+    level thread other();
+    println("deep " + down(1000));
+    forever();
+    println("not reached");
+}
+down(n)
+{
+    if (n == 0)
+        return 0;
+    return 1 + down(n - 1);
+}
+forever()
+{
+    forever();
+}
+other()
+{
+    wait 0.05;
+    println("other ran");
+}
+)";
+        h.vm.start("test/recurse.gsc", "main");
+        h.vm.runFrame(50);
+        CHECK(h.joined() == "deep 1000|script runtime error: test/recurse.gsc:17 (forever): script call depth exceeded|other ran|");
+        CHECK(h.vm.errors().size() == 1 && h.vm.errors()[0].find("script call depth exceeded") != std::string::npos);
+    }
+
+    // A thread that only waits for the frame end in a loop, and two threads that wake each other, are killed when one of them
+    // ran VM::kMaxRunsPerList times in one list run (docs/spec/gsc-vm.md "Endless list run"); found by fuzzing
+    // (tests/fuzz/fuzz_gsc.cpp), runFrame never returned. A thread with a few frame-end waits runs normally.
+    {
+        Harness h;
+        h.files["test/frameend.gsc"] = R"(
+main()
+{
+    level thread spin();
+    level thread pong();
+    level thread ping();
+    level thread few();
+}
+spin()
+{
+    for (;;)
+        waittillframeend;
+}
+ping()
+{
+    for (;;)
+    {
+        level notify("ping");
+        level waittill("pong");
+    }
+}
+pong()
+{
+    for (;;)
+    {
+        level waittill("ping");
+        level notify("pong");
+    }
+}
+few()
+{
+    for (i = 0; i < 3; i++)
+        waittillframeend;
+    println("few done");
+}
+)";
+        h.vm.start("test/frameend.gsc", "main");
+        h.vm.runFrame(50);
+        size_t loops = 0;
+        for (const auto& e : h.vm.errors()) loops += e.find("potential infinite loop") != std::string::npos;
+        CHECK(loops == 2);  // spin, and one of ping / pong (the other then waits for good)
+        CHECK(h.joined().find("few done|") != std::string::npos);
+    }
+
+    // 32-bit script integers wrap (docs/spec/gsc-vm.md "Integer arithmetic"); found by fuzzing (tests/fuzz/fuzz_gsc.cpp).
+    // An array grown element by element in a local stays one array (the copy-on-write does not copy it per store).
+    {
+        Harness h;
+        h.files["test/wrap.gsc"] = R"(
+main()
+{
+    big = 2147483647;
+    println((big + 1) + " " + (big * 2) + " " + (0 - big - 1 - 1) + " " + (1 << 33) + " " + (-8 >> 33) + " " + ((0 - big - 1) % -1));
+    arr = [];
+    for (i = 0; i < 20000; i++)
+        arr[arr.size] = i;
+    println(arr.size + " " + arr[19999]);
+}
+)";
+        h.vm.start("test/wrap.gsc", "main");
+        CHECK(h.joined() == "-2147483648 -2 2147483647 2 -4 0|20000 19999|");
+        if (h.joined() != "-2147483648 -2 2147483647 2 -4 0|20000 19999|") std::cerr << h.joined() << "\n";
+    }
+
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "test_vm: all checks passed\n";
     return 0;

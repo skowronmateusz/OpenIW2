@@ -33,6 +33,7 @@ public:
 private:
     std::filesystem::path path_;
     std::vector<ZipEntry> entries_;
+    uint64_t size_ = 0;  // file size
     mutable std::ifstream file_;
 };
 

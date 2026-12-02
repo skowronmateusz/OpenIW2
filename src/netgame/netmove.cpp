@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 
 #include "game/clientinput.h"
 #include "net/netfields.h"
@@ -52,9 +54,16 @@ int usercmdMsec(int prevTime, int time) {
 float usercmdStep(int prevTime, int time) { return static_cast<float>(usercmdMsec(prevTime, time)) * 0.001f; }
 
 namespace {
-const game::MantleAnims* g_mantle = nullptr;
+// Shared with the world that loaded the animations: a listen host's server thread replaces its world (map restart) while
+// the client thread predicts with them, so the client keeps them alive for its move (found by the ASan build: a freed
+// world's animations were read).
+std::mutex g_mantleMutex;
+std::shared_ptr<const game::MantleAnims> g_mantle;
 }
-void setMantleAnims(const game::MantleAnims* anims) { g_mantle = anims; }
+void setMantleAnims(std::shared_ptr<const game::MantleAnims> anims) {
+    std::lock_guard<std::mutex> lock(g_mantleMutex);
+    g_mantle = std::move(anims);
+}
 
 void runUsercmd(const game::CollisionWorld& world, game::PlayerState& ps, const net::UserCmd& cmd, int prevTime,
                 const WeaponMove* weapon, int passEntity, bool controlsFrozen) {
@@ -67,7 +76,12 @@ void runUsercmd(const game::CollisionWorld& world, game::PlayerState& ps, const 
     // A network game is multiplayer: the MP dvar defaults (docs/spec/mp-pmove.md), on the server and in the prediction alike.
     game::MoveParams mp = game::multiplayerMoveParams();
     mp.passEntity = passEntity;
-    mp.mantle = g_mantle;
+    std::shared_ptr<const game::MantleAnims> mantle;
+    {
+        std::lock_guard<std::mutex> lock(g_mantleMutex);
+        mantle = g_mantle;
+    }
+    mp.mantle = mantle.get();
     game::PlayerInput in = inputFromUsercmd(cmd);
     in.dead = ps.pmType == 6 || ps.pmType == 7; // MP dead types: no command moves, the dead view height
     if (controlsFrozen) { // pm_flags 0x8000 (docs/spec/controls.md "freezecontrols"): no move bytes, no jump, aim or lean; velocity and stance are held in playerMove

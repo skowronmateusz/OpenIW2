@@ -11,6 +11,12 @@
 #include <unordered_set>
 
 namespace iw2::script {
+
+namespace {
+// Script integers are 32-bit and wrap on overflow, as the original's x86 arithmetic does; shift counts use their low five
+// bits, as the x86 shift does (found by fuzzing: the C++ operators are undefined there).
+int32_t wrapInt(int64_t v) { return int32_t(uint32_t(uint64_t(v))); }
+} // namespace
 namespace {
 
 std::string lower(std::string s) {
@@ -659,6 +665,9 @@ int VM::resolve(const std::string& fromFile, const std::string& name, bool* isBu
 }
 
 Thread& VM::newThread() {
+    // openiw2 limit (docs/spec/gsc-vm.md "Thread count"): a script that starts threads without end is an error of the
+    // starting thread, not a process out of memory.
+    if (threads_.size() >= kMaxThreads) throw std::runtime_error("too many script threads");
     auto t = std::make_unique<Thread>();
     t->id = nextThreadId_++;
     threads_.push_back(std::move(t));
@@ -666,8 +675,12 @@ Thread& VM::newThread() {
 }
 
 void VM::enterFunction(Thread& t, int function, std::vector<Value> args, Value self) {
+    if (function < 0 || size_t(function) >= functions_.size()) throw std::runtime_error("bad function reference");  // (a damaged save)
     const CompiledFunction& f = functions_[size_t(function)];
     if (f.code.empty()) throw std::runtime_error("function " + f.name + " has no body");
+    // openiw2 limit (docs/spec/gsc-vm.md "Call depth"): a script that calls itself without end is a runtime error of its
+    // thread instead of growing without bound. TODO(spec): the original's script stack limit.
+    if (t.frames.size() >= kMaxCallFrames) throw std::runtime_error("script call depth exceeded");
     Frame fr;
     fr.function = function;
     fr.locals.resize(size_t(std::max(f.localCount, int(args.size()))));
@@ -781,8 +794,16 @@ void VM::writeRef(Thread& t, int refIndex, Value v) {
             parent.asObject()->set(lower(r.key.toString()), std::move(v));
             return;
         }
+        const auto key = toKey(r.key);
+        // An array in a local is taken out of it for the store (it is written back below): the local's own reference
+        // would otherwise make the copy-on-write copy the whole array on every element store (found by fuzzing: a loop
+        // appending 20000 items took minutes).
+        if (parent.isArray() && t.refs[size_t(r.parent)].kind == Ref::Local) {
+            Value& slot = t.frames.back().locals[size_t(t.refs[size_t(r.parent)].slot)];
+            if (slot.isArray() && std::get<ArrayPtr>(slot.v) == std::get<ArrayPtr>(parent.v)) slot = Value();
+        }
         ArrayPtr arr = writableArray(parent);
-        arr->set(toKey(r.key), std::move(v));
+        arr->set(key, std::move(v));
         writeRef(t, r.parent, std::move(parent));
         return;
     }
@@ -798,20 +819,20 @@ Value VM::binary(Op op, const Value& a, const Value& b) {
             const Vec3 x = a.asVector(), y = b.asVector();
             return Value(Vec3{x[0] + y[0], x[1] + y[1], x[2] + y[2]});
         }
-        if (bothInt()) return Value(a.asInt() + b.asInt());
+        if (bothInt()) return Value(wrapInt(int64_t(a.asInt()) + b.asInt()));
         return Value(a.asFloat() + b.asFloat());
     case Op::Sub:
         if (a.isVector() && b.isVector()) {
             const Vec3 x = a.asVector(), y = b.asVector();
             return Value(Vec3{x[0] - y[0], x[1] - y[1], x[2] - y[2]});
         }
-        if (bothInt()) return Value(a.asInt() - b.asInt());
+        if (bothInt()) return Value(wrapInt(int64_t(a.asInt()) - b.asInt()));
         return Value(a.asFloat() - b.asFloat());
     case Op::Mul:
         if (a.isVector() && b.isNumber()) { auto x = a.asVector(); float s = b.asFloat(); return Value(Vec3{x[0] * s, x[1] * s, x[2] * s}); }
         if (b.isVector() && a.isNumber()) { auto x = b.asVector(); float s = a.asFloat(); return Value(Vec3{x[0] * s, x[1] * s, x[2] * s}); }
         if (a.isVector() && b.isVector()) { auto x = a.asVector(), y = b.asVector(); return Value(Vec3{x[0] * y[0], x[1] * y[1], x[2] * y[2]}); }
-        if (bothInt()) return Value(a.asInt() * b.asInt());
+        if (bothInt()) return Value(wrapInt(int64_t(a.asInt()) * b.asInt()));
         return Value(a.asFloat() * b.asFloat());
     case Op::Div: {
         if (a.isVector() && b.isNumber()) { auto x = a.asVector(); float s = b.asFloat(); return Value(Vec3{x[0] / s, x[1] / s, x[2] / s}); }
@@ -822,13 +843,13 @@ Value VM::binary(Op op, const Value& a, const Value& b) {
     case Op::Mod: {
         const int32_t d = b.asInt();
         if (d == 0) throw std::runtime_error("divide by zero");
-        return Value(a.asInt() % d);
+        return Value(d == -1 ? 0 : a.asInt() % d);  // (INT_MIN % -1 overflows; the result is 0)
     }
     case Op::BitAnd: return Value(a.asInt() & b.asInt());
     case Op::BitOr: return Value(a.asInt() | b.asInt());
     case Op::BitXor: return Value(a.asInt() ^ b.asInt());
-    case Op::Shl: return Value(a.asInt() << b.asInt());
-    case Op::Shr: return Value(a.asInt() >> b.asInt());
+    case Op::Shl: return Value(wrapInt(int64_t(uint32_t(a.asInt()) << (b.asInt() & 31))));
+    case Op::Shr: return Value(a.asInt() >> (b.asInt() & 31));
     case Op::Eq: return Value(a == b);
     case Op::Ne: return Value(!(a == b));
     case Op::Lt: return Value(a.asFloat() < b.asFloat());
@@ -840,6 +861,7 @@ Value VM::binary(Op op, const Value& a, const Value& b) {
 }
 
 void VM::step(Thread& t, bool& suspended) {
+    if (t.frames.empty()) throw std::runtime_error("thread has no frame");  // (only a damaged save gets here)
     Frame& fr = t.frames.back();
     const CompiledFunction& f = functions_[size_t(fr.function)];
     const Instr& in = f.code[fr.pc++];
@@ -849,7 +871,11 @@ void VM::step(Thread& t, bool& suspended) {
         t.stack.pop_back();
         return v;
     };
-    auto push = [&](Value v) { t.stack.push_back(std::move(v)); };
+    // openiw2 limit (docs/spec/gsc-vm.md "Call depth"): a thread's value stack holds at most kMaxStack values.
+    auto push = [&](Value v) {
+        if (t.stack.size() >= kMaxStack) throw std::runtime_error("script stack overflow");
+        t.stack.push_back(std::move(v));
+    };
 
     switch (in.op) {
     case Op::Nop: break;
@@ -986,7 +1012,7 @@ void VM::step(Thread& t, bool& suspended) {
     case Op::Neg: {
         const Value a = pop();
         if (a.isVector()) { auto x = a.asVector(); push(Value(Vec3{-x[0], -x[1], -x[2]})); }
-        else if (a.isInt()) push(Value(-a.asInt()));
+        else if (a.isInt()) push(Value(wrapInt(-int64_t(a.asInt()))));
         else push(Value(-a.asFloat()));
         break;
     }
@@ -1328,21 +1354,31 @@ void VM::drainReady() {
         if (th->state == ThreadState::Waiting && th->wakeTimeMs <= nowMs_) due.push_back(th.get());
     std::sort(due.begin(), due.end(), [](const Thread* a, const Thread* b) { return a->waitSeq > b->waitSeq; });
     size_t next = 0;
+    // openiw2 guard (docs/spec/gsc-vm.md "Endless list run"): a thread resumed kMaxRunsPerList times in one list run (it
+    // only ever waits for the frame end, or two threads wake each other) is killed like a script in an endless loop.
+    std::unordered_map<const Thread*, size_t> runs;
+    auto runCounted = [&](Thread& th) {
+        if (++runs[&th] > kMaxRunsPerList) {
+            fail(th, "potential infinite loop in script - killing thread.");
+            return;
+        }
+        run(th);
+    };
     for (;;) {
         while (next < due.size() && due[next]->state != ThreadState::Waiting) ++next;
         while (!ready_.empty() && (ready_.front()->state != ThreadState::Ready || ready_.front()->running)) ready_.pop_front();
         if (!ready_.empty() && (next == due.size() || ready_.front()->waitSeq > due[next]->waitSeq)) {
             Thread* th = ready_.front();
             ready_.pop_front();
-            run(*th);
+            runCounted(*th);
         } else if (next < due.size()) {
-            run(*due[next++]);
+            runCounted(*due[next++]);
         } else {
             Thread* tail = nullptr;
             for (auto& th : threads_)
                 if (th->state == ThreadState::WaitingFrameEnd && !th->running && (!tail || th->waitSeq < tail->waitSeq)) tail = th.get();
             if (!tail) break;
-            run(*tail);
+            runCounted(*tail);
         }
     }
     draining_ = false;

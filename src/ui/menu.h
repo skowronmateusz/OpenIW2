@@ -129,6 +129,20 @@ private:
     FadeAssets fade_;
     std::vector<std::unique_ptr<Menu>> menus_;
     std::vector<std::string> errors_, warnings_, hideTrace_;
+    std::vector<std::string> loading_;  // files being loaded, outermost first (loadMenu loops, loadFile)
+
+public:
+    // What the preprocessor may still produce in one outermost load (docs/spec/ui.md "Menu list loops").
+    struct Budget {
+        size_t tokens = 4 << 20;
+        size_t includeBytes = 32 << 20;  // text read by #include
+        int includes = 2048;             // #include directives run
+        bool reported = false;
+    };
+
+private:
+    Budget budget_;
+    int parseDepth_ = 0;  // parseSource calls in progress
 };
 
 // Decodes an event script from raw tokens (commands separated by ';').

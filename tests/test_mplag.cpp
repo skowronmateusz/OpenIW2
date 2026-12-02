@@ -345,7 +345,7 @@ void respondMenu(NetClient& c, const std::string& response) {
 void loadLevel(NetClient& c) {
     const std::string map = net::infoValueForKey(c.gc->configstrings[0], "mapname");
     c.view = std::make_unique<game::World>(*c.vfs, map, true);
-    netgame::setMantleAnims(c.view->mpMantleAnims()); // the prediction climbs like the server (netgame::setMantleAnims, as the front end does)
+    netgame::setMantleAnims(c.view->mpMantleAnimsShared()); // the prediction climbs like the server (netgame::setMantleAnims, as the front end does)
     c.view->vm().setLoopGuardIterations(200000u);
     c.view->cvars["mapname"] = map;
     c.view->mpStartRemote();
@@ -950,7 +950,9 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
         bool dropped = false;
         for (auto& c : run.clients) dropped |= c->gc->state() == net::ClientState::Disconnected;
         if (dropped) {
-            std::cerr << "relay " << relay.sent << " queued " << relay.queue.size() << " port " << server.port << "; a client dropped: " << run.clients[0]->gc->error << " / " << run.clients[1]->gc->error << "\n";
+            std::cerr << "relay " << relay.sent << " queued " << relay.queue.size() << " port " << server.port << "; a client dropped:";
+            for (const auto& c : run.clients) std::cerr << " [" << c->gc->error << "]";  // the second client may not have joined yet
+            std::cerr << "\n";
             ok = false;
             break;
         }

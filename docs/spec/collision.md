@@ -92,6 +92,10 @@ Constants (`DAT_…`): 0.125 (`591f80`), 0.7 (`591f30`), 16 (`591e84`), 1e-4 (`5
 `src/game/collision.cpp` follows the functions above for world model 0. Differences: arithmetic is single
 precision (the original uses x87 extended precision in places, the split score in double); one set of visit stamps
 instead of per-thread copies. The entity box model, hit boxes and sight traces are described below.
+Loading checks (openiw2, not the original's): every index the trace follows is checked against its lump, and a node's
+child node must come after it in the node lump, and an AABB tree node's children after it in theirs (the shipped maps
+store both trees parent first); a map that breaks this is
+refused with an error rather than traced into a loop or out of the lumps.
 
 OpenIW2 (`src/game/collision.cpp`, `src/game/hitboxes.cpp`, `src/game/entityclips.cpp`, `World::locationalTrace`):
 living actors and the player are entity clips with their spawn boxes and contents, actors with hit boxes; bullets

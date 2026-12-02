@@ -45,14 +45,14 @@ private:
 constexpr float kQuatScale = 1.0f / 32767.0f;
 
 // w is rebuilt from the stored components (same rule as xmodelparts).
-int16_t rebuildW(int sumSquares) {
-    const int r = 0x3fff0001 - sumSquares;
+int16_t rebuildW(int64_t sumSquares) {
+    const int64_t r = 0x3fff0001 - sumSquares;  // the three squares can sum past the int range
     return r > 0 ? int16_t(std::floor(std::sqrt(float(r)) + 0.5f)) : int16_t(0);
 }
 
 Quat readFullQuat(Reader& r, bool flip) {
     const int16_t x = r.get<int16_t>(), y = r.get<int16_t>(), z = r.get<int16_t>();
-    const int16_t w = rebuildW(int(x) * x + int(y) * y + int(z) * z);
+    const int16_t w = rebuildW(int64_t(x) * x + int64_t(y) * y + int64_t(z) * z);
     const float s = flip ? -kQuatScale : kQuatScale;
     return {x * s, y * s, z * s, w * s};
 }
@@ -106,7 +106,8 @@ void locate(const Track& t, float frame, int keyCount, size_t& i0, size_t& i1, f
     const size_t n = t.keys.size();
     if (n <= 1) { i0 = i1 = 0; lerp = 0; return; }
     if (t.frames.empty()) {
-        const float f = std::clamp(frame, 0.0f, float(std::min<int>(int(n), keyCount) - 1));
+        // (a malformed file can have fewer key frames than keys, even none: the keys then bound the index)
+        const float f = std::clamp(frame, 0.0f, float(std::min<int>(int(n), std::max(keyCount, 1)) - 1));
         i0 = size_t(f);
         i1 = std::min(i0 + 1, n - 1);
         lerp = f - float(i0);

@@ -29,8 +29,10 @@ void writePsField(Msg& msg, const uint8_t* from, const uint8_t* to, const NetFie
     if (f.bits == kFieldFloat) {
         float fl;
         std::memcpy(&fl, &v, 4);
-        int i = static_cast<int>(fl);
-        if (static_cast<float>(i) == fl && i + 4096 >= 0 && i + 4096 <= 0x1fff) {
+        // Only a value in the short form's range is converted (a larger one, or NaN, does not fit an int).
+        const bool small = fl >= -4096.0f && fl <= 0x1fff - 4096;
+        const int i = small ? static_cast<int>(fl) : 0;
+        if (small && static_cast<float>(i) == fl) {
             msg.writeBit0();
             msg.writeBits(i + 4096, 5);
             msg.writeByte((i + 4096) >> 5);

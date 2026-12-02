@@ -289,7 +289,7 @@ void GameClient::handlePacket(uint8_t* data, int len, int64_t nowMs) {
     if (!chan_->process(msg)) return;
     messageAcknowledge_ = chan_->incomingSequence();
     const int start = msg.readcount();
-    if (len - start < 4) return;
+    if (msg.cursize() - start < 4) return;  // the message's own length: a reassembled one is not the packet's
     int32_t firstLong = 0;
     std::memcpy(&firstLong, data + start, 4);
     if (firstLong > reliableAcknowledged_ && firstLong <= reliableSequence_) reliableAcknowledged_ = firstLong;

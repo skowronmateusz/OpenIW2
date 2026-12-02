@@ -46,6 +46,7 @@ public:
     std::string str() { const uint32_t n = u32(); need(n); std::string s(reinterpret_cast<const char*>(p_), n); p_ += n; return s; }
     void raw(void* out, size_t n) { need(n); std::memcpy(out, p_, n); p_ += n; }
     bool atEnd() const { return p_ == end_; }
+    size_t remaining() const { return size_t(end_ - p_); }
     std::optional<bool> legacyDeveloper; // a save without per-file modes: the mode its build compiled every file in (see World::loadState)
     uint32_t version = ~0u; // format version of the stream (set by the reader of a versioned file; ~0 = current)
 
@@ -94,7 +95,10 @@ void collectLive(const std::vector<Value>& roots, std::unordered_map<uint64_t, O
 
 template <class Create>
 void ObjectTable::read(StateReader& r, const std::unordered_map<uint64_t, ObjectPtr>& live, Create create) {
+    // Counts are checked against what is left before anything is allocated: an object takes at least 17 bytes (kind, id,
+    // removed, field count), an array 4 (item count).
     const uint32_t nObj = r.u32();
+    if (nObj > r.remaining() / 17) throw std::runtime_error("savegame: bad object count");
     objects_.clear();
     objects_.reserve(nObj);
     for (uint32_t i = 0; i < nObj; ++i) {
@@ -107,6 +111,7 @@ void ObjectTable::read(StateReader& r, const std::unordered_map<uint64_t, Object
         objects_.push_back(o);
     }
     const uint32_t nArr = r.u32();
+    if (nArr > r.remaining() / 4) throw std::runtime_error("savegame: bad array count");
     arrays_.clear();
     for (uint32_t i = 0; i < nArr; ++i) arrays_.push_back(std::make_shared<Array>());
     readContents(r);

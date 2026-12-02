@@ -131,6 +131,8 @@ private:
     int64_t lastRconMs_ = 0;
     bool haveRcon_ = false;
     int execDepth_ = 0;
+    size_t execBytes_ = 0;                       // file text run by the current outermost exec
+    static constexpr size_t kExecBudget = 1 << 20;
     std::map<std::string, std::string, CaseLess> latched_;
 };
 

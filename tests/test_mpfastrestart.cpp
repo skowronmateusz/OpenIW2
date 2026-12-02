@@ -77,7 +77,7 @@ struct ClientSide {
         const std::string map = net::infoValueForKey(gc.configstrings[0], "mapname");
         caches.reset();
         view = std::make_unique<game::World>(vfs, map, true);
-        netgame::setMantleAnims(view->mpMantleAnims());
+        netgame::setMantleAnims(view->mpMantleAnimsShared());
         view->cvars["mapname"] = map;
         view->mpStartRemote();
         std::vector<std::string> menus;

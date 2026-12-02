@@ -382,9 +382,11 @@ CollisionWorld::CollisionWorld(const assets::D3dBsp& bsp) : d_(std::make_unique<
         checkMaterial(t.material);
         d.aabbTrees.push_back(t);
     }
-    for (const AabbTree& t : d.aabbTrees) {
+    for (size_t i = 0; i < d.aabbTrees.size(); ++i) {
+        const AabbTree& t = d.aabbTrees[i];
         const size_t end = size_t(t.firstChild) + (t.childCount ? t.childCount : 1);
         if (t.firstChild < 0 || end > (t.childCount ? d.aabbTrees.size() : d.partitions.size())) fail("bad AABB tree link");
+        if (t.childCount && size_t(t.firstChild) <= i) fail("bad AABB tree link");  // children follow their parent (no loops)
     }
 
     // FUN_00411910: leaf lump 36 bytes, +8 firstCollAabb, +12 collAabbCount, +16 firstLeafBrush, +20 leafBrushCount.
@@ -467,9 +469,12 @@ CollisionWorld::CollisionWorld(const assets::D3dBsp& bsp) : d_(std::make_unique<
         d.models.push_back(m);
     }
     if (d.nodes.empty() || d.leafs.empty()) fail("map has no nodes or leafs");
-    for (const Node& n : d.nodes)
-        for (int16_t c : n.children)
-            if (c >= int(d.nodes.size()) || (c < 0 && -1 - c >= int(d.leafs.size()))) fail("bad node child");
+    // A child node comes after its parent (docs/spec/collision.md "OpenIW2 implementation"): a node list with a loop is
+    // refused instead of sending a trace round it without end.
+    for (size_t i = 0; i < d.nodes.size(); ++i)
+        for (int16_t c : d.nodes[i].children)
+            if (c >= int(d.nodes.size()) || (c >= 0 && size_t(c) <= i) || (c < 0 && -1 - c >= int(d.leafs.size())))
+                fail("bad node child");
 
     d.edgeStamps.assign(d.edges.size(), 0);
     d.vertStamps.assign(d.verts.size(), 0);

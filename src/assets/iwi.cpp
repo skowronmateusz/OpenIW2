@@ -11,6 +11,7 @@ namespace iw2::assets {
 namespace {
 
 constexpr size_t kHeaderSize = 28;
+constexpr int kMaxSide = 4096;
 
 int bytesPerPixel(IwiFormat f) {
     switch (f) {
@@ -331,6 +332,8 @@ IwiImage parseIwi(std::span<const uint8_t> data) {
     h.height = s16(8);
     h.depth = s16(10);
     if (h.width <= 0 || h.height <= 0) throw std::runtime_error("iwi: bad dimensions");
+    // openiw2 bound (docs/spec/iwi.md "Size bound"): larger images are refused before their pixels are allocated.
+    if (h.width > kMaxSide || h.height > kMaxSide) throw std::runtime_error("iwi: image too large");
     if (h.depth > 1) throw std::runtime_error("iwi: volume textures are not supported");
 
     img.faceCount = (h.flags & IwiFlags::Cube) ? 6 : 1;

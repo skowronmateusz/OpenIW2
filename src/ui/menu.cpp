@@ -29,7 +29,9 @@ bool isPunct(char c) { return c == '{' || c == '}' || c == ';' || c == ','; }
 
 class Preprocessor {
 public:
-    Preprocessor(const fs::Vfs& vfs, std::vector<std::string>& errors) : vfs_(vfs), errors_(errors) {}
+    // budget: tokens and #includes left for the whole load (shared by the files a menu list loads inside each other).
+    Preprocessor(const fs::Vfs& vfs, std::vector<std::string>& errors, MenuLibrary::Budget& budget)
+        : vfs_(vfs), errors_(errors), budget_(budget) {}
 
     void run(const std::string& src, const std::string& file, std::vector<Token>& out, int depth = 0) {
         if (depth > 16) {
@@ -105,6 +107,13 @@ private:
     }
 
     void emit(const Token& t, std::vector<Token>& out, int depth) {
+        // openiw2 bound (docs/spec/ui.md "Menu list loops"): macros that expand to each other several times over could
+        // multiply without end within the 32 levels; a file stops at kMaxTokens tokens.
+        if (budget_.tokens == 0) {
+            if (!budget_.reported) errors_.push_back("menu source expands to too many tokens");
+            budget_.reported = true;
+            return;
+        }
         if (!t.quoted && depth < 32) {
             if (auto it = macros_.find(t.text); it != macros_.end()) {
                 for (Token m : it->second) {
@@ -115,13 +124,14 @@ private:
             }
         }
         out.push_back(t);
+        --budget_.tokens;
     }
 
     void directive(const std::string& text, const std::string& file, std::vector<Token>& out, int depth) {
         // Lex the directive line on its own (comments removed, strings kept).
         std::vector<Token> toks;
         {
-            Preprocessor sub(vfs_, errors_);
+            Preprocessor sub(vfs_, errors_, budget_);
             std::vector<Token> raw;
             sub.lexOnly(text, raw);
             toks = std::move(raw);
@@ -148,6 +158,12 @@ private:
                 errors_.push_back(file + ": cannot include " + path);
                 return;
             }
+            if (data->size() > budget_.includeBytes || budget_.includes-- <= 0) {  // a file that includes itself twice would otherwise run 2^16 times
+                errors_.push_back(file + ": too much #include text");
+                budget_.includeBytes = 0, budget_.includes = 0;
+                return;
+            }
+            budget_.includeBytes -= data->size();
             run(std::string(data->begin(), data->end()), path, out, depth + 1);
         }
     }
@@ -165,6 +181,7 @@ private:
     Macros macros_;
     std::vector<bool> conds_;
     static inline int lineId_ = 0;
+    MenuLibrary::Budget& budget_;
 };
 
 class Parser {
@@ -470,7 +487,14 @@ Script parseScript(const std::vector<std::string>& tokens) {
 
 void MenuLibrary::parseSource(const std::string& source, const std::string& file) {
     std::vector<Token> toks;
-    Preprocessor(vfs_, errors_).run(source, file, toks);
+    // One budget for an outermost call and every file its loadMenu entries load inside it.
+    struct Depth {
+        int& d;
+        explicit Depth(int& x) : d(x) { ++d; }
+        ~Depth() { --d; }
+    } depth(parseDepth_);
+    if (parseDepth_ == 1) budget_ = Budget{};
+    Preprocessor(vfs_, errors_, budget_).run(source, file, toks);
     Parser p(std::move(toks), file, errors_, fade_);
     p.parseFile();
     warnings_.insert(warnings_.end(), p.warnings.begin(), p.warnings.end());
@@ -490,6 +514,13 @@ void MenuLibrary::parseSource(const std::string& source, const std::string& file
 }
 
 bool MenuLibrary::loadFile(const std::string& path) {
+    // openiw2 guard (docs/spec/ui.md "Menu list loops"): a file that names itself, directly or through other files, in loadMenu
+    // is not loaded again inside its own load; without it the load never ended.
+    const std::string key = fs::Vfs::normalize(path);
+    if (std::find(loading_.begin(), loading_.end(), key) != loading_.end() || loading_.size() >= 16) {
+        errors_.push_back(path + ": loadMenu loop");
+        return false;
+    }
     const auto data = vfs_.read(path);
     if (!data) {
         // A loadMenu entry whose file is missing is a warning, not an error: the original prints "WARNING: menu file not
@@ -498,7 +529,9 @@ bool MenuLibrary::loadFile(const std::string& path) {
         warnings_.push_back("menu file not found: " + path);
         return false;
     }
+    loading_.push_back(key);
     parseSource(std::string(data->begin(), data->end()), path);
+    loading_.pop_back();
     return true;
 }
 

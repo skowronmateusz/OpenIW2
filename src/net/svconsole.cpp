@@ -341,10 +341,14 @@ void ServerConsole::command(const std::vector<std::string>& a, const std::string
         std::string name = a[1];
         if (name.find('.') == std::string::npos) name += ".cfg";
         std::string text;
-        if (execDepth_ > 16 || !host_.readFile(name, text)) {
+        // Nested execs (docs/spec/dedicated.md "Nested exec"): at most 16 deep and kExecBudget bytes of file text per
+        // outermost exec; past that, the file is not run.
+        if (execDepth_ == 0) execBytes_ = 0;
+        if (execDepth_ > 16 || execBytes_ > kExecBudget || !host_.readFile(name, text)) {
             out("couldn't exec " + name + "\n");
             return;
         }
+        execBytes_ += text.size();
         out("execing " + name + "\n");
         ++execDepth_;
         execute(text);

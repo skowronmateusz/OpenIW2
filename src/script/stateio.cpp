@@ -90,7 +90,11 @@ Value ObjectTable::readValue(StateReader& r) const {
     case TString: return Value(r.str());
     case TIString: return Value(LocalizedString{r.str()});
     case TVec: return Value(r.vec3());
-    case TObject: return Value(object(r.i32()));
+    case TObject: {
+        ObjectPtr o = object(r.i32());
+        if (!o) throw std::runtime_error("savegame: object value without an object");  // the writer never stores one
+        return Value(std::move(o));
+    }
     case TArray: {
         const int32_t i = r.i32();
         if (i < 0 || size_t(i) >= arrays_.size()) throw std::runtime_error("savegame: bad array index");

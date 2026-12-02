@@ -143,6 +143,40 @@ int main() {
                 }
         CHECK(found);
     }
+    {
+        // A menu list that names itself (directly, and through a second file) loads once and stops with a menu error
+        // (docs/spec/ui.md "Menu list loops"); found by fuzzing (tests/fuzz/fuzz_menu.cpp), it never returned before.
+        const auto loopDir = std::filesystem::temp_directory_path() / ("iw2_test_menuloop_" + std::to_string(::getpid()));
+        std::filesystem::remove_all(loopDir);
+        write(loopDir / "ui/self.txt", "{\n loadMenu { \"ui/self.txt\" }\n loadMenu { \"ui/b.menu\" }\n}\n");
+        write(loopDir / "ui/b.menu", "{\n loadMenu { \"ui/self.txt\" }\n menuDef { name \"loopmenu\" }\n}\n");
+        iw2::fs::Vfs loopVfs;
+        loopVfs.mountDirectory(loopDir);
+        iw2::ui::MenuLibrary loopLib(loopVfs);
+        CHECK(loopLib.loadList("ui/self.txt"));
+        CHECK(loopLib.find("loopmenu") != nullptr);
+        CHECK(loopLib.errors().size() == 2);
+        for (const auto& e : loopLib.errors()) CHECK(e.find("loadMenu loop") != std::string::npos);
+
+        // Macros that multiply each other, and a file that includes itself twice, end with a menu error (the same section).
+        std::string bomb = "#define A0 x x\n";
+        for (int i = 1; i < 30; ++i) bomb += "#define A" + std::to_string(i) + " A" + std::to_string(i - 1) + " A" + std::to_string(i - 1) + "\n";
+        bomb += "{ menuDef { name bomb } }\nA29\n";
+        iw2::ui::MenuLibrary bombLib(loopVfs);
+        bombLib.parseSource(bomb, "ui/bomb.menu");
+        CHECK(bombLib.find("bomb") != nullptr);
+        CHECK(bombLib.errors().size() == 1 && bombLib.errors()[0].find("tokens") != std::string::npos);
+        write(loopDir / "ui/twice.h", "#include \"ui/twice.h\"\n#include \"ui/twice.h\"\n");
+        iw2::fs::Vfs loopVfs2;
+        loopVfs2.mountDirectory(loopDir);
+        iw2::ui::MenuLibrary twiceLib(loopVfs2);
+        twiceLib.parseSource("#include \"ui/twice.h\"\n{ menuDef { name twice } }\n", "ui/twice.menu");
+        CHECK(twiceLib.find("twice") != nullptr);
+        bool tooMany = false;
+        for (const auto& e : twiceLib.errors()) tooMany = tooMany || e.find("too much #include text") != std::string::npos;
+        CHECK(tooMany);  // 4096 includes, well before 2^16
+        std::filesystem::remove_all(loopDir);
+    }
     if (failures) std::cerr << failures << " failure(s)\n";
     return failures ? 1 : 0;
 }

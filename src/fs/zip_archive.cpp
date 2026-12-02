@@ -32,6 +32,7 @@ ZipArchive::ZipArchive(std::filesystem::path path) : path_(std::move(path)), fil
     if (!file_) fail(path_, "cannot open");
     file_.seekg(0, std::ios::end);
     const uint64_t fileSize = uint64_t(file_.tellg());
+    size_ = fileSize;
 
     // The end-of-central-directory record is 22 bytes plus an optional comment of up to 64 KiB.
     const uint64_t tailSize = std::min<uint64_t>(fileSize, 22 + 0xFFFF);
@@ -81,6 +82,11 @@ std::vector<uint8_t> ZipArchive::read(const ZipEntry& entry) const {
     if (le32(local) != kLocalHeaderSig) fail(path_, "bad local header for " + entry.name);
     const uint64_t dataOffset = uint64_t(entry.localHeaderOffset) + 30 + le16(local + 26) + le16(local + 28);
 
+    // Sizes a corrupt archive states are checked before anything is allocated: the data lies inside the file, and deflate
+    // never expands more than 1032 to 1.
+    if (dataOffset + entry.compressedSize > size_) fail(path_, "entry data out of range for " + entry.name);
+    if (entry.method == 8 && entry.uncompressedSize > uint64_t(entry.compressedSize) * 1032 + 64)
+        fail(path_, "impossible size for " + entry.name);
     std::vector<uint8_t> packed(entry.compressedSize);
     if (!packed.empty()) readAt(file_, dataOffset, packed.data(), packed.size(), path_);
 

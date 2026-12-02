@@ -59,6 +59,14 @@ and is skipped (MP 0x546238 / 0x5463be); its menus do not exist and `open <name>
 `options_view` / `options_defaults` (`ui_mp/options.menu:723`, `:810`) therefore do nothing, and the credits button is
 commented out (`:768`).
 
+Menu list loops (openiw2 guard, not taken from the original): a file that names itself in `loadMenu`, directly or through
+other files it names, is not loaded again inside its own load, and the chain is at most 16 files deep; such an entry is a
+menu error ("loadMenu loop"). The shipped lists have no loop; the guard keeps a broken or modified list from loading
+without end. TODO(spec): what the original does with such a list. The same holds for the preprocessor: one outermost
+load (a file and every file its `loadMenu` entries load inside it) yields at most 2^22 tokens after macro expansion and
+runs at most 2048 `#include`s reading at most 32 MiB of text in all (each is a menu error past that), so that macros or
+includes that multiply each other end. The shipped menus have 265 `#include` lines in about 1 MB of text.
+
 Draw order (inferred): elements are sorted by `sort`. Elements with `foreground` false are drawn first, then the
 engine's own HUD (crosshair, ammo counter), then elements with `foreground` true, so the intro screen's black
 backdrop hides the crosshair and ammo counter.

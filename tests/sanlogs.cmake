@@ -1,0 +1,16 @@
+# Sanitizer build (CMakeLists.txt IW2_SANITIZE): with CLEAR, empties the report folder; else fails when any test or a
+# process it started wrote a sanitizer report there.
+if(CLEAR)
+  file(REMOVE_RECURSE "${DIR}")
+  file(MAKE_DIRECTORY "${DIR}")
+  return()
+endif()
+file(GLOB _reports "${DIR}/*")
+if(_reports)
+  foreach(r IN LISTS _reports)
+    file(READ "${r}" _text LIMIT 4000)
+    message("== ${r}\n${_text}")
+  endforeach()
+  message(FATAL_ERROR "sanitizer reports in ${DIR}")
+endif()
+message("sanitizer reports: none")

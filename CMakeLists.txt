@@ -26,6 +26,32 @@ if(IW2_WERROR)
   add_compile_options(-Werror)
 endif()
 
+# Sanitizer build (CONTRIBUTING.md "Sanitizers and fuzzing"): -DIW2_SANITIZE=address,undefined instruments every target of
+# this project, tests included. Clang only. UBSan findings abort, so ctest reports them as failures.
+# libFuzzer targets (tests/fuzz/README.md): -DIW2_FUZZ=ON needs a Clang that ships libFuzzer (Homebrew llvm on macOS); every
+# library gets the fuzzer's coverage instrumentation and, unless IW2_SANITIZE says otherwise, ASan and UBSan.
+option(IW2_FUZZ "Build the fuzz targets in tests/fuzz with libFuzzer" OFF)
+if(IW2_FUZZ)
+  set(_iw2_sanitize_default address,undefined)
+else()
+  set(_iw2_sanitize_default "")
+endif()
+set(IW2_SANITIZE "${_iw2_sanitize_default}" CACHE STRING "Comma-separated Clang sanitizers for all targets, e.g. address,undefined")
+if(IW2_FUZZ)
+  add_compile_options(-fsanitize=fuzzer-no-link)
+  add_link_options(-fsanitize=fuzzer-no-link)
+endif()
+if(IW2_SANITIZE)
+  add_compile_options(-fsanitize=${IW2_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=${IW2_SANITIZE})
+endif()
+# Timeouts of slow tests are scaled under the sanitizers (instrumented code runs several times slower).
+if(IW2_SANITIZE)
+  set(IW2_TIMEOUT_SCALE 4 CACHE STRING "Multiplier for test timeouts")
+else()
+  set(IW2_TIMEOUT_SCALE 1 CACHE STRING "Multiplier for test timeouts")
+endif()
+
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -1522,4 +1548,39 @@ target_link_libraries(test_mplean PRIVATE iw2_netgame)
 if(IW2_TEST_MAIN)
   add_test(NAME mplean_e2e COMMAND test_mplean)
   set_tests_properties(mplean_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 600)
+endif()
+
+# Fuzz targets and their regression replays (tests/fuzz/README.md; IW2_FUZZ above).
+include(tests/fuzz/fuzz.cmake)
+
+# Sanitizer builds run slower: every test's timeout (ctest's default 1500 s when unset) is scaled by IW2_TIMEOUT_SCALE.
+# Every sanitizer report, also one from a server or game process a test script starts, goes to build/san-logs; the test
+# sanitizer_logs_empty (run last) fails when any report was written.
+get_property(_iw2_tests DIRECTORY PROPERTY TESTS)
+# The fuzz smoke runs (label fuzz) keep libFuzzer's own crash report and handling.
+list(FILTER _iw2_tests EXCLUDE REGEX "^fuzzsmoke_")
+if(IW2_SANITIZE AND _iw2_tests)
+  set(_san_logs ${CMAKE_BINARY_DIR}/san-logs)
+  foreach(t IN LISTS _iw2_tests)
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT
+      "ASAN_OPTIONS=log_path=${_san_logs}/report:halt_on_error=1"
+      "UBSAN_OPTIONS=log_path=${_san_logs}/report:print_stacktrace=1:halt_on_error=1")
+  endforeach()
+  # The folder is emptied before the first test of a ctest run and checked after the last (a fixture, so ctest -R adds both).
+  set_tests_properties(${_iw2_tests} PROPERTIES FIXTURES_REQUIRED sanlogs)
+  add_test(NAME sanitizer_logs_clear COMMAND ${CMAKE_COMMAND} -DDIR=${_san_logs} -DCLEAR=1 -P ${CMAKE_SOURCE_DIR}/tests/sanlogs.cmake)
+  add_test(NAME sanitizer_logs_empty COMMAND ${CMAKE_COMMAND} -DDIR=${_san_logs} -P ${CMAKE_SOURCE_DIR}/tests/sanlogs.cmake)
+  set_tests_properties(sanitizer_logs_clear PROPERTIES FIXTURES_SETUP sanlogs)
+  set_tests_properties(sanitizer_logs_empty PROPERTIES FIXTURES_CLEANUP sanlogs)
+endif()
+if(NOT IW2_TIMEOUT_SCALE EQUAL 1)
+  foreach(t IN LISTS _iw2_tests)
+    # (the fuzz smoke runs keep their own timeout: their length is IW2_FUZZ_SMOKE_SECONDS)
+    get_test_property(${t} TIMEOUT _to)
+    if(NOT _to)
+      set(_to 1500)
+    endif()
+    math(EXPR _to "${_to} * ${IW2_TIMEOUT_SCALE}")
+    set_tests_properties(${t} PROPERTIES TIMEOUT ${_to})
+  endforeach()
 endif()

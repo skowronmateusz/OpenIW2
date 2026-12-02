@@ -192,3 +192,9 @@ copied; `src/assets/iwi.cpp` builds equivalent lookups at start-up from the pref
 ## Not yet specified
 
 - Volume textures (depth > 1): none are shipped as `.iwi`.
+
+## Size bound
+
+openiw2 bound, not taken from the original: an image wider or higher than 4096 pixels is refused ("iwi: image too
+large") before its pixels are allocated; the largest shipped image is 2048 pixels on a side. Without it a corrupt header
+made the wavelet decoder allocate gigabytes. TODO(spec): the original's own limit.
