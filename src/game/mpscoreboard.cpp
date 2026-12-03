@@ -365,4 +365,24 @@ bool mpScoreboardScrollKey(int key, bool down, bool shown, bool moreBelow, int r
     return false;
 }
 
+std::string mpObjectiveText(const std::string& raw, const std::function<const std::string*(const std::string&)>& find) {
+    std::vector<std::string> parts(1);
+    for (const char ch : raw) {
+        if (ch == '\x15' || ch == ' ') {
+            if (!parts.back().empty()) parts.emplace_back();
+        } else {
+            parts.back() += ch;
+        }
+    }
+    if (parts.back().empty() && parts.size() > 1) parts.pop_back();
+    const std::string* t = find ? find(parts[0]) : nullptr;
+    if (!t) return raw;
+    std::string txt = *t;
+    for (size_t k = 1; k < parts.size(); ++k) {
+        const std::string mark = "&&" + std::to_string(k);
+        if (const size_t at = txt.find(mark); at != std::string::npos) txt.replace(at, mark.size(), parts[k]);
+    }
+    return txt;
+}
+
 } // namespace iw2::game

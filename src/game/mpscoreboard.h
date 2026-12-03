@@ -124,6 +124,11 @@ MpScoreboardOutput mpScoreboardLayout(const MpScoreboardInput& in);
 // run. `step` is cg_scoreboardScrollStep.
 bool mpScoreboardScrollKey(int key, bool down, bool shown, bool moreBelow, int rows, int step, int& scroll);
 
+// The scoreboard's objective text from cg_objectiveText as setClientCvar sends it (docs/spec/net.md section 10): a
+// localized key, then each argument behind 0x15 (or a space), the key's text with &&1, &&2.. filled. `find` looks a key
+// up; an unknown key leaves the value as it is.
+std::string mpObjectiveText(const std::string& raw, const std::function<const std::string*(const std::string&)>& find);
+
 // Column table 0x59e628: kind, width fraction of the list width, header key, right aligned.
 enum class SbColumn { StatusIcon, Voice, Name, Score, Deaths, Ping };
 struct SbColumnDef {

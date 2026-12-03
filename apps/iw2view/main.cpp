@@ -9154,19 +9154,7 @@ int main(int argc, char** argv) {
             in.mapName = browserText(gt, menuEnv.getCvar("mapname")).map;
             in.hostName = menuEnv.getCvar("sv_hostname");
             in.objectiveText = world->mpLocalCvar("cg_objectiveText") ? *world->mpLocalCvar("cg_objectiveText") : std::string();
-            {   // setClientCvar joins a localized string and its arguments with spaces ("KEY 100"): the key's text with &&1.. filled.
-                std::istringstream oin(in.objectiveText);
-                std::string key, arg;
-                oin >> key;
-                if (const std::string* t = loc.find(key)) {
-                    std::string txt = *t;
-                    for (int k = 1; oin >> arg; ++k) {
-                        const std::string mark = "&&" + std::to_string(k);
-                        if (const size_t at = txt.find(mark); at != std::string::npos) txt.replace(at, mark.size(), arg);
-                    }
-                    in.objectiveText = txt;
-                }
-            }
+            in.objectiveText = game::mpObjectiveText(in.objectiveText, [&](const std::string& k) { return loc.find(k); });
             auto cv = [&](const char* n, const char* def) { const std::string v = menuEnv.getCvar(n); return v.empty() ? std::string(def) : v; };
             in.teamNameAxis = cv("g_TeamName_Axis", "GAME_AXIS");
             in.teamNameAllies = cv("g_TeamName_Allies", "GAME_ALLIES");

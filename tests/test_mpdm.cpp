@@ -67,6 +67,15 @@ void printErrors(World& w) {
 } // namespace
 
 int main() {
+    // cg_objectiveText as setClientCvar sends it: the key, then each argument behind 0x15 (docs/spec/net.md section 10).
+    {
+        const std::string text = "Goal: &&1 points";
+        auto find = [&](const std::string& k) -> const std::string* { return k == "MP_GAIN" ? &text : nullptr; };
+        CHECK(iw2::game::mpObjectiveText("MP_GAIN\x15" "100", find) == "Goal: 100 points");
+        CHECK(iw2::game::mpObjectiveText("MP_GAIN 100", find) == "Goal: 100 points");
+        CHECK(iw2::game::mpObjectiveText("MP_GAIN", find) == text);
+        CHECK(iw2::game::mpObjectiveText("plain words", find) == "plain words");
+    }
     const char* main = std::getenv("IW2_MAIN");
     if (!main) {
         std::cout << "IW2_MAIN not set, skipped\n";
