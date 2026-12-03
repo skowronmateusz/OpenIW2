@@ -608,6 +608,9 @@ public:
     void mpSetAllowedWeaponClasses(const std::vector<std::string>& classes);
     std::vector<std::string> mpAllowedWeapons(const std::string& menu); // the menu's weapons whose cvar is not 0
     void mpBotSetCombat(int client, bool enabled);       // test / debug: false = never shoots
+    // Test / debug: sends the first bot to the map's turret `turret` (an index into mpBotTurrets) in stance 0 stand, 1 crouch,
+    // 2 prone; it walks on from the place to use it from and gets on. Returns the bot's client, -1 when none.
+    int mpDebugBotMount(int turret, int stance, bool combat = false);
     void mpBotSetHeldEscape(bool enabled);               // test / debug: false = a held step is not made along another way (the lift remains)
     std::string mpBotDescribe(int client) const;
     // Bot counters (shots, hits, grenades, ... docs/spec/mp-bots.md "Combat behaviour"); nullptr for a non-bot.

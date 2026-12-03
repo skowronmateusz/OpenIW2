@@ -308,4 +308,29 @@ void World::mpBotTurretDamaged(MpBot& b, const Vec3& from) {
     if (std::fabs(wrap180(yaw - cl.turretUse.clampBase[1])) > cl.turretUse.clampRange[1] + 5.0f) b.turretFlanked = true;
 }
 
+
+int World::mpDebugBotMount(int turret, int stance, bool combat) {
+    if (!bots_ || bots_->bots.empty()) return -1;
+    mpBotBuildTurrets();
+    if (turret < 0 || size_t(turret) >= bots_->turrets.size()) return -1;
+    MpBot& b = bots_->bots.front();
+    Entity* e = mpClientEntity(b.client);
+    if (!e) return -1;
+    const BotTurret& t = bots_->turrets[size_t(turret)];
+    b.combat = combat;
+    e->obj->set("origin", Value(t.usePos));
+    b.ps.origin = t.usePos;
+    b.ps.stance = stance == 2 ? Stance::Prone : stance == 1 ? Stance::Crouch : Stance::Stand;
+    b.detour = {};
+    b.detour.kind = BotDetour::Turret;
+    b.detour.entity = t.entity;
+    b.detour.turret = turret;
+    b.detour.pos = t.usePos;
+    b.detour.radius = 12.0f;
+    b.detour.use = true;
+    b.detour.sinceMs = timeMs_;
+    b.detour.untilMs = timeMs_ + 20000;
+    return b.client;
+}
+
 } // namespace iw2::game

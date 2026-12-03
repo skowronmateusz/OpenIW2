@@ -7004,6 +7004,28 @@ int main(int argc, char** argv) {
                             if (wi.model) items.push_back(wi);
                         }
                     recordDrawnTags(e->number, bones, {ov[0], ov[1], ov[2]}, {av[0], av[1], av[2]});
+                    // IW2_GUNNER_DUMP: a drawn client on a turret, its drawn wrists against the gun's tag_weapon (docs/debug-flags.md).
+                    if (static const bool gunnerDump = std::getenv("IW2_GUNNER_DUMP") != nullptr; gunnerDump && e->isPlayer)
+                        if (const int gc = world->mpClientOfNumber(e->number); gc >= 0)
+                            if (game::Entity* gt = world->mpTurretOf(gc)) {
+                                game::Vec3 grip{};
+                                const Mat4 gm = entityTransform({ov[0], ov[1], ov[2]}, {av[0], av[1], av[2]});
+                                auto wrist = [&](const char* n) {
+                                    const auto b = bones.find(n);
+                                    if (b == bones.end()) return game::Vec3{0, 0, 0};
+                                    const auto& v = b->second.first;
+                                    return game::Vec3{gm[0] * v[0] + gm[4] * v[1] + gm[8] * v[2] + gm[12], gm[1] * v[0] + gm[5] * v[1] + gm[9] * v[2] + gm[13],
+                                                      gm[2] * v[0] + gm[6] * v[1] + gm[10] * v[2] + gm[14]};
+                                };
+                                if (world->entityTagPosition(gt->number, "tag_weapon", grip)) {
+                                    const game::Vec3 l = wrist("j_wrist_le"), r = wrist("j_wrist_ri"), h = wrist("j_head");
+                                    std::printf("gunnerdraw client %d origin %.1f %.1f %.1f yaw %.1f grip %.1f %.1f %.1f wristL %.1f wristR %.1f headZ %.1f turretYaw %.1f pitch %.1f legs %d\n", gc,
+                                                double(ov[0]), double(ov[1]), double(ov[2]), double(av[1]), double(grip[0]), double(grip[1]), double(grip[2]),
+                                                double(std::hypot(l[0] - grip[0], l[1] - grip[1], l[2] - grip[2])), double(std::hypot(r[0] - grip[0], r[1] - grip[1], r[2] - grip[2])),
+                                                double(h[2] - ov[2]), double(gt->turret ? gt->turret->yaw : 0.0f), double(gt->turret ? gt->turret->pitch : 0.0f),
+                                                world->mpTurretPoseNode(gc));
+                                }
+                            }
                     continue;
                 }
                 if (e->turret) {
@@ -14317,6 +14339,14 @@ int main(int argc, char** argv) {
                         if (std::sscanf(k.c_str() + 9, "%d:%d:%d", &v, &a, &n) == 3) world->mpDebugDamage(v, a, n, "MOD_RIFLE_BULLET");
                     } else if (k == "togglemenu" && world && world->multiplayer()) { // the ESC binding of default_mp.cfg
                         mpToggleMenu();
+                    } else if (k.rfind("botgun:", 0) == 0 && world && world->multiplayer()) { // botgun:<turret>:<stance>: the first bot gets on that gun
+                        int ti = 0, st = 0, fight = 0;
+                        std::sscanf(k.c_str() + 7, "%d:%d:%d", &ti, &st, &fight);
+                        const int bc = world->mpDebugBotMount(ti, st, fight != 0);
+                        const auto& bts = world->mpBotTurrets();
+                        if (bc >= 0 && size_t(ti) < bts.size())
+                            std::cout << "botgun: client " << bc << " to turret " << ti << " at " << bts[size_t(ti)].origin[0] << " " << bts[size_t(ti)].origin[1] << " "
+                                      << bts[size_t(ti)].origin[2] << " use " << bts[size_t(ti)].usePos[0] << " " << bts[size_t(ti)].usePos[1] << " " << bts[size_t(ti)].usePos[2] << "\n";
                     } else if (k.rfind("shot:", 0) == 0) { // shot:<file.png>: writes the next presented frame
                         pendingShotPng = k.substr(5);
                     } else if (k.rfind("turn:", 0) == 0) { // turn:<deg> turns the view yaw by deg (scripted walks in live play)
