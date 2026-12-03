@@ -287,4 +287,43 @@ bool addOpenIw2Options(MenuLibrary& lib, bool multiplayer) {
     return true;
 }
 
+bool addMultiplayerSwitchWarning(MenuLibrary& lib) {
+    Menu* pop = lib.find("multi_popmenu");
+    if (!pop) return false;
+    Item *question = nullptr, *yes = nullptr, *no = nullptr;
+    for (const auto& it : pop->items) {
+        const std::string n = lowerCopy(it->name);
+        if (n == "iw2_mp_progress_warning") return true; // already added
+        if (n == "confirm") question = it.get();
+        else if (n == "yes" && it->dvarTest.empty()) yes = it.get();
+        else if (n == "no" && it->dvarTest.empty()) no = it.get();
+    }
+    if (!question || !yes || !no) return false;
+    // The warning line: the question's item, one smaller line under it, centred the same way.
+    auto line = std::make_unique<Item>(*question);
+    line->name = "iw2_mp_progress_warning";
+    line->text = "@MENU_ALL_CURRENT_PROGRESS_WILL_BE_LOST";
+    line->textScale = 0.3f;
+    line->rect.y += 10.0f;
+    line->textAlignY = 19.0f;
+    line->action.clear();
+    line->dvarTest = "sv_running";
+    line->showDvar = {"1"};
+    // The buttons: the shipped ones while no game runs, copies one line (20) lower while one does.
+    std::vector<std::unique_ptr<Item>> added;
+    added.push_back(std::move(line));
+    for (Item* b : {yes, no}) {
+        auto moved = std::make_unique<Item>(*b);
+        moved->name = b->name + "_ingame";
+        moved->rect.y += 20.0f;
+        moved->dvarTest = "sv_running";
+        moved->showDvar = {"1"};
+        b->dvarTest = "sv_running";
+        b->hideDvar = {"1"};
+        added.push_back(std::move(moved));
+    }
+    for (auto& it : added) pop->items.push_back(std::move(it));
+    return true;
+}
+
 } // namespace iw2::ui

@@ -3116,6 +3116,7 @@ struct Renderer {
     // Stage 5 ray queries: the scene (static world, then the moving objects), and whether this frame uses it.
     metal::SceneRT sceneRT;
     uint64_t sceneRTFor = 0;
+    bool rtStaleLogged = false; // "items of a released level kept" was reported (prepareSceneRT)
     std::vector<DrawItem> rtExtraItems; // this frame's items outside the view that only the ray tracing sees (gathered with the rest)
     // r_enhPlayerShadow: the player's shadow-only body (docs/render-enhanced.md "Player shadow"): the sun cascades and the ray
     // tracing (its own instance mask) see it, nothing else draws it
@@ -3298,10 +3299,15 @@ struct Renderer {
         }
         // the moving objects: models in the world (not the view model or effect sprites), their opaque surfaces
         sceneRT.beginItems();
+        // Without a level (the menus' empty scene) the kept lists must be empty: items left from a released level point into its
+        // freed models (forgetSceneItems drops them). Reported once and never read.
+        const bool staleLists = scene.batches.empty() && (!rtExtraItems.empty() || !shadowOnlyItems.empty());
+        if (staleLists && !rtStaleLogged) rtStaleLogged = true, std::cout << "ray tracing: items of a released level kept\n";
         if (active)
             for (const std::vector<DrawItem>* list : {&items, static_cast<const std::vector<DrawItem>*>(&rtExtraItems),
                                                       static_cast<const std::vector<DrawItem>*>(&shadowOnlyItems)})
             for (const DrawItem& it : *list) {
+                if (staleLists && list != &items) break;
                 if (!it.model || it.effects || it.depthMax < 1.0f || !it.model->vertices || !it.model->indices) continue;
                 std::vector<std::pair<uint32_t, uint32_t>> ranges;
                 for (const Batch& b : it.model->batches)
@@ -3332,6 +3338,16 @@ struct Renderer {
         sceneRT.buildFrame(dev, cmd, active);
         static bool logged = false;
         if (active && !logged) logged = true, std::cout << sceneRT.describe() << "\n";
+    }
+    // The level's scene is about to be released: the item lists the renderer keeps between frames point into its models
+    // (rtExtraItems, shadowOnlyItems), so they go first and the ray tracing's static scene is rebuilt for the next one.
+    void forgetSceneItems() {
+        rtExtraItems.clear();
+        shadowOnlyItems.clear();
+        sceneRT.clearStatic(); // its acceleration structures and the per-model caches (keyed by the models' addresses)
+        sceneRTFor = 0;
+        giLastFrame = ~0ull; // no GI history across levels
+        envFor = nullptr;    // keyed by the sky texture's address, which the next level's sky may reuse
     }
     void bindSceneRT(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
         if (metalCaps.rayTracing && enh.enabled) sceneRT.bind(dev, cmd, pass);
@@ -6696,6 +6712,9 @@ int main(int argc, char** argv) {
         };
         auto gatherItems = [&](const Camera& viewCam) {
             std::vector<DrawItem> items;
+            // stage 5: the ray-tracing-only list is this frame's too; without a level it must be empty, not the last level's
+            // items (their models are freed with the level's scene: prepareSceneRT read them after leaving a level)
+            renderer.rtExtraItems.clear();
             if (!world) return items;
             levelCaches.bind(*world); // a level rebuilt since the caches were filled (a fast restart) takes none of their entries
             // View frustum (Gribb-Hartmann planes of the view-projection; 32:9 aspect so any window is covered) used to skip
@@ -7117,7 +7136,6 @@ int main(int argc, char** argv) {
             }
             up.flush();
             // stage 5: the items only the ray tracing sees go to their own list, so nothing else draws them
-            renderer.rtExtraItems.clear();
             for (DrawItem& it : items)
                 if (it.rtOnly) renderer.rtExtraItems.push_back(it);
             items.erase(std::remove_if(items.begin(), items.end(), [](const DrawItem& it) { return it.rtOnly; }), items.end());
@@ -8303,7 +8321,17 @@ int main(int argc, char** argv) {
                 return;
             }
             if (name == "quit") execText("quit");
-            else if (name == "startmultiplayer") pendingFrontEnd = true;   // SP ui/main.menu (multi_popmenu): see mpFrontEnd
+            else if (name == "startmultiplayer") { // SP ui/main.menu (multi_popmenu): see mpFrontEnd
+                // openiw2 behavior (docs/spec/mp-ui.md "From the single-player menu"): a running single-player game ends
+                // first; the popup warned of it
+                // (ui::addMultiplayerSwitchWarning). The disconnect runs before the menu set changes, in the same frame.
+                if (ui::spGameEndsOnMultiplayer(world != nullptr, world && world->multiplayer(), netClient != nullptr)) {
+                    std::cout << "multiplayer: the single player game ends\n";
+                    log::Event("ui") << "switch to multiplayer: the single player game ends";
+                    pendingDisconnect = true;
+                }
+                pendingFrontEnd = true;
+            }
             else if (name == "startsingleplayer") pendingFrontEnd = false; // MP ui_mp/single_player.menu
             // loadArenas (MP exe 0x5352ce): arenas, gametype from g_gametype, the map filter, row 0 of FEEDER_ALLMAPS. The
             // extension panel opens with it (createserver's onOpen runs loadArenas).
@@ -8649,6 +8677,7 @@ int main(int argc, char** argv) {
                 scriptMenus.loadList("ui/ingame.txt");
             }
             ui::addOpenIw2Options(scriptMenus, mpFrontEnd); // the OpenIW2 options page (no cheats row in the multiplayer menus)
+            if (!mpFrontEnd) ui::addMultiplayerSwitchWarning(scriptMenus); // multi_popmenu: the game in progress ends
             for (const auto& e : scriptMenus.errors()) std::cerr << "menu: " << e << "\n";
             for (const auto& e : scriptMenus.warnings()) if (e.rfind("menu file not found: ", 0) == 0) std::cerr << "WARNING: " << e << "\n";
             menuEnv.setCvar("ui_multiplayer", mpFrontEnd ? "1" : "0");
@@ -8695,6 +8724,7 @@ int main(int argc, char** argv) {
             for (const auto& e : scriptMenus.errors()) std::cerr << "menu: " << e << "\n";
             for (const auto& e : scriptMenus.warnings()) if (e.rfind("menu file not found: ", 0) == 0) std::cerr << "WARNING: " << e << "\n";
             ui::addOpenIw2Options(scriptMenus, mpFrontEnd || netClient || (world && world->multiplayer())); // the OpenIW2 options page
+            if (!(mpFrontEnd || netClient || (world && world->multiplayer()))) ui::addMultiplayerSwitchWarning(scriptMenus);
         }
         // A level started from the command line ends its load the same way (0x449a2c): "pregame" unless ui_autoContinue (not for --shot).
         // Not in MP: the MP game has no pause and opens its own script menus.
@@ -14086,6 +14116,7 @@ int main(int argc, char** argv) {
                 if (world && world->multiplayer()) ui::carryWorldCvars(world->cvars, uiCvars); // one dvar store (docs/spec/mp-ui.md)
                 endWorldFx(); // before the world goes: a bolted effect must not read it
                 world.reset();
+                renderer.forgetSceneItems();
                 releaseScene(dev, scene);
                 scene = emptyScene(dev);
                 currentMap.clear();
@@ -14154,6 +14185,7 @@ int main(int argc, char** argv) {
                 if (world && world->multiplayer()) ui::carryWorldCvars(world->cvars, uiCvars); // one dvar store (docs/spec/mp-ui.md)
                 endWorldFx(); // before the world goes: a bolted effect must not read it
                 world.reset();
+                renderer.forgetSceneItems();
                 releaseScene(dev, scene);
                 scene = emptyScene(dev);
                 // The map load shuts cgame down and stops every sound like a disconnect does (0x4b2490, 0x44f940); the SP load starts
@@ -14190,7 +14222,8 @@ int main(int argc, char** argv) {
                     std::cout << (pendingLevel->second ? "mission failed, restarting " : loadedSave ? "loading save " + loadedSave->name + ": " : "changing level to ") << currentMap
                               << (pendingPersistent ? " (persistent)" : "") << "\n";
                     const script::ObjectPtr carried = std::exchange(heldGame, script::ObjectPtr());
-                    releaseScene(dev, scene);
+                    renderer.forgetSceneItems();
+                releaseScene(dev, scene);
                     // The level's sound aliases are loaded before its script runs (set_ambient checks them in main()).
                     aliases.clear();
                     if (currentMap.rfind("mp/", 0) == 0) aliases.loadLevel(vfs, currentMap.substr(3), "all_mp"); // MP: the bare map name, mode tag all_mp

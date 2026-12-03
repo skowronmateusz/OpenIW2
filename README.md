@@ -85,7 +85,8 @@ quality, sound card, the console, and the multiplayer connection speed.
 
 ### Multiplayer
 
-**Multiplayer** in the main menu switches to the multiplayer menus.
+**Multiplayer** in the main menu switches to the multiplayer menus. During a single-player game the confirmation also warns that
+the current progress will be lost: **Yes** ends the game and switches, **No** keeps playing.
 
 - **Start new server**: choose gametype (Deathmatch, Team Deathmatch, Search and Destroy, Capture the Flag,
   Headquarters) and map. The **Bots & weapons** page (an OpenIW2 addition) sets up to 31 bots, their skill, and which

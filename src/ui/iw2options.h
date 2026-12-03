@@ -44,6 +44,19 @@ std::string enhancedMenuSource();
 // --cvar). Calling it twice adds the page once.
 bool addOpenIw2Options(MenuLibrary& lib, bool multiplayer);
 
+// openiw2 behavior (docs/spec/mp-ui.md "From the single-player menu"): choosing Multiplayer in the single-player menus while a
+// single-player game runs ends that game. The shipped confirmation popup ("multi_popmenu") gets, in memory, a second line under its
+// question, the shipped string MENU_ALL_CURRENT_PROGRESS_WILL_BE_LOST, and its Yes / No buttons move down one line to make room; both
+// only while sv_running is 1 (copies of the buttons shown with the line, the shipped ones hidden). Yes still runs the uiScript
+// startMultiplayer, which ends the game first (spGameEndsOnMultiplayer). Returns false, and changes nothing, when the popup or its
+// question / Yes / No items are not found. Calling it twice changes the popup once.
+bool addMultiplayerSwitchWarning(MenuLibrary& lib);
+// The uiScript startMultiplayer with a level up: a single-player game (no network client, not a multiplayer world) ends before the
+// menus switch to the multiplayer set.
+constexpr bool spGameEndsOnMultiplayer(bool levelUp, bool multiplayerWorld, bool networkClient) {
+    return levelUp && !multiplayerWorld && !networkClient;
+}
+
 // The page as menu text (without the shipped menu files).
 std::string openIw2MenuSource(bool multiplayer);
 

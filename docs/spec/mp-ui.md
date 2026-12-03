@@ -18,6 +18,16 @@ Test: `tests/test_mpui.cpp` (ctest `mpui`, and `mpui_world` with the game files)
   and the MP `main` menu opens. `startSingleplayer` goes back to `ui/menus.txt` + `ui/ingame.txt` and `ui_multiplayer`
   0. The swap is done between frames, not inside the menu script that asked for it (the script's items belong to the
   old set).
+- Switching to multiplayer during a game (openiw2 decision; the one program cannot hold a single-player level under the
+  multiplayer menus, and leaving that level from them crashed the renderer, see docs/render-enhanced.md "Level changes"). TODO(spec):
+  whether the original SP program exits after starting the MP one is not traced. With a single-player level up (no network client,
+  not a multiplayer level), `startMultiplayer` first leaves the level the way the console `disconnect` does (the in-game Quit), in the
+  same frame, and then swaps the menu set. Before that, the shipped popup warns: while `sv_running` is 1 the popup gets, in
+  memory, a second line under its question with the shipped string `MENU_ALL_CURRENT_PROGRESS_WILL_BE_LOST` (localized in every
+  language of the game, no openiw2 text), and its Yes / No buttons sit one line (20 units) lower to make room (copies of the shipped
+  buttons shown with `sv_running` 1, the shipped ones hidden then). With no game running the popup is unchanged. No (or ESC)
+  closes the popup and the game goes on. Code: `ui::addMultiplayerSwitchWarning`, `ui::spGameEndsOnMultiplayer`
+  (src/ui/iw2options.h); test: tests/test_iw2options.cpp, tests/iw2view_sp2mp.sh (ctest `iw2viewsp2mp_e2e`).
 - While the multiplayer menu set is active, the console commands `map X` / `devmap X` start the listen server on X
   (iw2view's `mp/X` mode, docs/spec/mp.md). The original runs the same command text in its MP program.
 - `cl_ingame` reads 1 while a map runs (the MP main menu shows its in-game items by it, `ui_mp/main.menu:152`).

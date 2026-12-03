@@ -1216,6 +1216,9 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)
   # The client's state over an in-place restart (docs/spec/mp.md "Fast restart"): a host and a network client of it in live play,
   # the player's shadow body on, three restarts each. Two windows.
+  # Leaving a single-player level with the ray tracing on, and Multiplayer chosen during a game (tests/iw2view_sp2mp.sh).
+  add_test(NAME iw2viewsp2mp_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_sp2mp.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
+  set_tests_properties(iw2viewsp2mp_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view sp to mp: ok" TIMEOUT 300)
   add_test(NAME iw2viewfastrestart_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_fastrestart.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
   set_tests_properties(iw2viewfastrestart_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view fast restart: ok" TIMEOUT 600)
   # Voting on a server that runs inside the game (docs/spec/mp-vote.md): the host's votes and the commands they run. One window.

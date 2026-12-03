@@ -311,6 +311,73 @@ void checkSet(bool multiplayer) {
 
 } // namespace
 
+// The multiplayer switch warning (docs/spec/mp-ui.md "From the single-player menu") in one popup: which of its items are visible
+// with sv_running 0 and 1, and whether Yes still runs startMultiplayer in both.
+void checkMpSwitchPopup(MenuLibrary& lib) {
+    CHECK(addMultiplayerSwitchWarning(lib));
+    const size_t n = lib.find("multi_popmenu") ? lib.find("multi_popmenu")->items.size() : 0;
+    CHECK(addMultiplayerSwitchWarning(lib)); // twice: once
+    const Menu* pop = lib.find("multi_popmenu");
+    CHECK(pop && pop->items.size() == n);
+    if (!pop) return;
+    const Item* line = byName(*pop, "iw2_mp_progress_warning");
+    const Item *yes = byName(*pop, "yes"), *no = byName(*pop, "no"), *yesIn = byName(*pop, "yes_ingame"), *noIn = byName(*pop, "no_ingame");
+    CHECK(line && yes && no && yesIn && noIn);
+    if (!line || !yes || !no || !yesIn || !noIn) return;
+    CHECK(line->text == "@MENU_ALL_CURRENT_PROGRESS_WILL_BE_LOST" && line->action.empty());
+    CHECK(hasCommand(yesIn->action, "uiScript", "startMultiplayer") || hasCommand(yesIn->action, "uiscript", "startMultiplayer"));
+    CHECK(yesIn->action.size() == yes->action.size() && noIn->action.size() == no->action.size());
+    CHECK(yesIn->rect.y == yes->rect.y + 20.0f && noIn->rect.y == no->rect.y + 20.0f);
+    for (const char* running : {"0", "1"}) {
+        const bool up = std::string(running) == "1";
+        MenuEnv env;
+        env.getCvar = [running](const std::string& c) { return c == "sv_running" ? std::string(running) : std::string(); };
+        env.setCvar = [](const std::string&, const std::string&) {};
+        MenuStack st(lib, env);
+        st.open("multi_popmenu");
+        CHECK(st.itemVisible(*line) == up);
+        CHECK(st.itemVisible(*yesIn) == up && st.itemVisible(*noIn) == up);
+        CHECK(st.itemVisible(*yes) == !up && st.itemVisible(*no) == !up);
+    }
+}
+
+// A synthetic popup with the names the patch looks for (question "confirm", buttons "yes" / "no"); own layout and texts.
+const char* kMultiPopup = R"({
+menuDef
+{
+	name multi_popmenu
+	rect 100 100 300 200
+	itemDef
+	{
+		visible 1
+		decoration
+		textalign 1
+		rect 10 10 280 24
+		name confirm
+		text "@TEST_QUESTION"
+	}
+	itemDef
+	{
+		visible 1
+		type 1
+		rect 120 60 50 24
+		name yes
+		text "@TEST_YES"
+		action { uiScript startMultiplayer; }
+	}
+	itemDef
+	{
+		visible 1
+		type 1
+		rect 120 100 50 24
+		name no
+		text "@TEST_NO"
+		action { close multi_popmenu; }
+	}
+}
+}
+)";
+
 int main() {
     checkSet(false);
     checkSet(true);
@@ -411,6 +478,19 @@ int main() {
         }
         CHECK(lib.menus().size() == 3 && rows >= 8);
     }
+    {
+        iw2::fs::Vfs vfs;
+        MenuLibrary lib(vfs);
+        CHECK(!addMultiplayerSwitchWarning(lib)); // no popup: nothing changes
+        lib.parseSource(kMultiPopup, "ui/main.menu");
+        CHECK(lib.errors().empty());
+        checkMpSwitchPopup(lib);
+        // The uiScript: only a single-player level ends.
+        CHECK(spGameEndsOnMultiplayer(true, false, false));
+        CHECK(!spGameEndsOnMultiplayer(false, false, false));
+        CHECK(!spGameEndsOnMultiplayer(true, true, false));
+        CHECK(!spGameEndsOnMultiplayer(true, false, true));
+    }
     if (const char* main = std::getenv("IW2_MAIN")) {
         iw2::fs::Vfs game;
         game.mountDirectory(main);
@@ -420,6 +500,7 @@ int main() {
             CHECK(lib.errors().empty());
             CHECK(addOpenIw2Options(lib, mp));
             CHECK(lib.errors().empty());
+            if (!mp) checkMpSwitchPopup(lib); // the shipped single-player popup
             const Menu* opt = lib.find("options_menu");
             const Menu* page = lib.find("iw2_options");
             CHECK(opt && page);

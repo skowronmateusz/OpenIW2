@@ -661,6 +661,18 @@ The effect is subtle by construction: the baked light is the largest part of any
 is a few levels to about 50 of 255 on the nearby surfaces and a gentle darkening further out; across the rest of the frame it is
 under 2 levels. With TAA off there is no history to take radiance from, so the term is off.
 
+### Level changes
+
+The renderer keeps two item lists from one frame to the next: the objects only the ray tracing sees (outside the view) and the
+player's shadow body. Their items point at the models of the level's scene. When a level is left (the main menu after Quit or
+disconnect, a level change, Multiplayer chosen during a game), the lists are emptied before the scene is released, and so are the
+ray tracing's static acceleration structures, its per-model caches (keyed by the models' addresses, which the next level may
+reuse), the global illumination history and the environment cube's key (the sky texture's address). The lists were once kept: the
+first main-menu frame then read freed models in the ray tracing scene preparation and could crash. A frame without a level whose
+lists are not empty is reported once ("ray tracing: items of a released level kept") and their items are not read. The TAA,
+MetalFX and probe histories are keyed by the scene's serial and reset on their own. Test: `tests/iw2view_sp2mp.sh` (ctest
+`iw2viewsp2mp_e2e`).
+
 ### GPU errors
 
 What happened (macOS 27.2, M4 Pro, twice in elalamein, within seconds of the autosave at the bunker with the ladder hatch):
