@@ -4,7 +4,6 @@
 # 1. The host's own player with three bots on mp_toujane. Bots are not voting clients, so each of the host's votes
 #    passes at once and its command runs 3 s later on the host's server console:
 #      callvote bots 5                   the server gets two more bots;
-#      callvote weapons smg              the weapon list is set;
 #      callvote clientkick 0             the host's own player cannot be kicked: the command runs, the game goes on;
 #      callvote map mp_carentan          the next map loads;
 #      callvote typemap tdm mp_toujane   gametype and map change together;
@@ -28,13 +27,13 @@ HOST_PID=
 cleanup() { [ -n "$HOST_PID" ] && kill "$HOST_PID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; for f in "$TMP"/*.out; do echo "--- $f"; grep -v '^\[script\]' "$f" | tail -25; done; exit 1; }
-mkdir -p "$TMP/home1" "$TMP/home2" "$TMP/logs" "$NAV"
+mkdir -p "$TMP/home1" "$TMP/home1b" "$TMP/home2" "$TMP/logs" "$NAV"
 COMMON="--no-audio --no-intro --size 480x270"
 W3=wait,wait,wait
 W8=$W3,$W3,wait,wait
 
 # 1. the host alone
-KEYS=$W3,exec:callvote\ bots\ 5,$W3,exec:callvote\ weapons\ smg,$W3,exec:callvote\ clientkick\ 0,$W3
+KEYS=$W3,exec:callvote\ bots\ 5,$W3,exec:callvote\ clientkick\ 0,$W3
 KEYS=$KEYS,exec:callvote\ map\ mp_carentan,$W8,exec:callvote\ typemap\ tdm\ mp_toujane,$W8
 KEYS=$KEYS,exec:callvote\ g_gametype\ dm,$W8,exec:callvote\ map_rotate,$W8,exec:callvote\ map_restart,$W3,quit
 # shellcheck disable=SC2086
@@ -45,8 +44,6 @@ env IW2_MP_BOTS=3 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_
 ran() { grep -q "^vote command: $1\$" "$TMP/$2.out"; }
 ran 'iw2_bots 5' host || fail "the bot vote did not run its command"
 grep -q '^bots: 5$' "$TMP/host.out" || fail "the server did not get its five bots"
-ran 'iw2_weapons smg,grenades' host || fail "the weapon vote did not run its command"
-grep -q '^iw2_weapons: ' "$TMP/host.out" && fail "the weapon list was refused"
 ran 'clientkick "0"' host || fail "the kick vote did not run its command"
 ran 'map mp_carentan' host || fail "the map vote did not run its command"
 ran 'g_gametype tdm; map mp_toujane' host || fail "the gametype and map vote did not run its command"
@@ -59,6 +56,18 @@ LEVELS=$(grep -h -o 'level mp_[a-z]* [a-z]*' "$TMP"/logs/*.log | tr '\n' ';')
 [ "$LEVELS" = "level mp_toujane dm;level mp_carentan dm;level mp_toujane tdm;level mp_toujane dm;level mp_carentan tdm;" ] \
   || fail "the votes started other levels: $LEVELS"
 grep -q "fatal" "$TMP/host.out" && fail "a fatal error was logged"
+
+# 1b. the weapon vote on its own: the list is set and, as it forbids classes, the round restarts in place (a restart sends
+#     every player back to the team menu, so no further vote follows it in this run)
+KEYS=$W3,exec:callvote\ weapons\ smg,$W8,quit
+# shellcheck disable=SC2086
+env IW2_MP_BOTS=2 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_MENU_KEY_MS=2500 IW2_HOME="$TMP/home1b" \
+  IW2_MENU_KEYS="$KEYS" "$VIEW" "$MAIN" mp/mp_toujane $COMMON >"$TMP/weapons.out" 2>&1 \
+  || fail "the weapon vote run: iw2view exited with $?"
+ran 'iw2_weapons smg,grenades; fast_restart' weapons || fail "the weapon vote did not run its command"
+grep -q '^iw2_weapons: ' "$TMP/weapons.out" && fail "the weapon list was refused"
+grep -q '^fast restart 1 of mp/mp_toujane' "$TMP/weapons.out" || fail "the weapon vote that forbade classes did not restart the round"
+grep -q "fatal" "$TMP/weapons.out" && fail "a fatal error was logged in the weapon vote run"
 
 # 2. a listening host and a network client
 PORT=$((30000 + $$ % 20000))

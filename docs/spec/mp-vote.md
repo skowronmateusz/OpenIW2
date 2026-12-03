@@ -215,8 +215,8 @@ Refusals are literal prints to the caller. The display text is literal English (
 |---|---|---|---|
 | `bots <n>` | `<n>` is a whole number 0..30; it differs from the number of bots now; it fits: `<n>` <= `sv_maxclients` - players (clients that are not bots) | `iw2_bots <n>` | `bots: <n>` |
 | `botskill <n>` | a whole number 0..3 (docs/spec/mp-bots.md "Skill presets"); it differs from the current skill | `iw2_botskill <n>` | `bot skill: <n> (<preset name>)` |
-| `weapon <class> <on\|off>` | `<class>` is `rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun` or `grenades`; the second word is `on`, `1`, `allow` or `off`, `0`, `forbid`; the class is not already so; the list that results is a valid weapon list | `iw2_weapons <list>` | `allow <class>` / `forbid <class>` |
-| `weapons <preset>` | a preset name; the list differs from the list now and is valid | `iw2_weapons <list>` | `weapons: <preset text>` |
+| `weapon <class> <on\|off>` | `<class>` is `rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun` or `grenades`; the second word is `on`, `1`, `allow` or `off`, `0`, `forbid`; the class is not already so; the list that results is a valid weapon list | `iw2_weapons <list>`, plus `; fast_restart` when a class is forbidden that is allowed now (below) | `allow <class>` / `forbid <class>` |
+| `weapons <preset>` | a preset name; the list differs from the list now and is valid | `iw2_weapons <list>`, plus `; fast_restart` when a class is forbidden that is allowed now (below) | `weapons: <preset text>` |
 
 Presets: `all` (everything; "all weapons"), `nosnipers` (everything but `sniper`; "no snipers"), `rifles` (`rifle`, `bolt`,
 `grenades`; "rifles only"), `smg` (`smg`, `grenades`; "SMG only"), `nogrenades` (all six weapon classes, no grenades;
@@ -237,8 +237,21 @@ Commands (server console, dedicated and in-game server; also usable by the opera
 - `iw2_weapons <list>`: sets `iw2_weaponclasses`, the grenade dvars and each menu weapon's `scr_allow_*` dvar at once.
   The gametype scripts do the rest as for any change of these dvars: the weapon menus follow within 5 s
   (`_weapons.gsc:223-228`), a forbidden weapon is refused at the next weapon choice, grenades are given or not from the
-  next spawn (`_weapons.gsc:368-378`). A player who already holds or has chosen a weapon that is now forbidden keeps it
-  until he chooses again or the map restarts; bots choose at their next weapon menu. openiw2 adds no forced change.
+  next spawn (`_weapons.gsc:368-378`). On its own a player who already holds a weapon that is now forbidden would keep it
+  until he chose again (the gametypes give `pers["weapon"]` to every spawn, e.g. `tdm.gsc:540-542`).
+- Weapon votes that forbid something restart the round (openiw2). The command of a `weapon` or `weapons` vote is
+  `iw2_weapons <list>` alone when the new list keeps every class that is allowed now (the vote only allows more, or swaps
+  nothing out); when a class of the list now is missing from the new list, the vote's command is
+  `iw2_weapons <list>; fast_restart`, which the server console runs in that order. The restart is the in-place
+  `fast_restart` of docs/spec/mp.md "Fast restart", without persist: the clients stay connected, the level and every
+  player's `pers` are built again, so each player comes back without a team and weapon and is led through the team and
+  weapon menus of the gametype as after any restart (the connect path of a player without a team: serverinfo, team, then weapon menu). The menus then list the new set, a forbidden weapon
+  is answered with `restricted` and the menu opens again (`tdm.gsc:1109-1121`), and the client dvars the connect sets again (`ui_allow_*`, which the weapon menus read, `_weapons.gsc:957-964`) replace the ones the client had from before the restart, so nobody keeps or can pick a forbidden
+  weapon, and a player whose earlier choice is forbidden has no choice left to apply. A spectator cannot call a vote
+  (`GAME_NOSPECTATORCALLVOTE`), which is the same after any restart until the player has joined again. Bots are connected
+  again by the restart and answer the weapon menu at their next frame with an allowed weapon of their class preference, the
+  menu's first allowed weapon when their class has none (docs/spec/mp-bots.md "Weapon classes"), so a bot never holds a
+  forbidden weapon either. A vote that only allows more classes runs no restart: nobody loses anything.
 
 ### Menu entries
 

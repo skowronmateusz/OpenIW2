@@ -2,7 +2,7 @@
 // mp_toujane (dm). The client commands through the network game, the prints each client gets, the four configstrings and
 // their announcements, the voted bit of the player state, pass, fail and the vote time with the abstain weight, the
 // command a passed vote hands to the server console, the intermission rule, and the openiw2 vote commands (bot number,
-// bot skill, weapon list) on the world. Needs IW2_MAIN (and IW2_NAV_CACHE for the bots' graph).
+// bot skill, weapon list, and the restart a weapon vote that forbids a class causes) on the world. Needs IW2_MAIN (and IW2_NAV_CACHE for the bots' graph).
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -257,7 +257,7 @@ int main() {
         s.game.clientCommand(2, "vote yes");
         s.frames(64);
         const auto cmds = w.mpTakeConsoleCommands();
-        CHECK(cmds == std::vector<std::string>{"iw2_weapons rifle,bolt,smg,mg,shotgun,grenades"});
+        CHECK(cmds == std::vector<std::string>{"iw2_weapons rifle,bolt,smg,mg,shotgun,grenades; fast_restart"});
         CHECK(w.mpApplyWeaponList("rifle,bolt,smg,mg,shotgun,grenades").empty());
         CHECK(w.cvars["scr_allow_springfield"] == "0" && w.cvars["scr_allow_kar98ksniper"] == "0" && w.cvars["scr_allow_kar98k"] == "1");
         CHECK(w.cvars["iw2_weaponclasses"] == "rifle,bolt,smg,mg,shotgun" && w.cvars["scr_allow_fraggrenades"] == "1");
@@ -281,6 +281,78 @@ int main() {
         s.game.clientCommand(1, "callvote weapon sniper off"); // would leave "bolt": the Americans have none
         s.frames(1);
         CHECK(w.mpVoteConfig(0).empty() && !s.sent.empty());
+        CHECK(w.mpApplyWeaponList("all").empty() && w.mpWeaponClassesNow().size() == 7);
+    }
+    // A passed vote that forbids a class restarts the round, so the player who holds that class has to choose again; one that
+    // only allows more weapons changes only the list.
+    {
+        auto persWeapon = [&](int n) {
+            const script::Value pers = w.mpClientEntity(n)->obj->get("pers");
+            if (!pers.isArray()) return std::string("<none>");
+            for (const auto& [k, v] : std::get<script::ArrayPtr>(pers.v)->items)
+                if (k.isString && k.s == "weapon") return v.toString();
+            return std::string("<undefined>");
+        };
+        // The weapon the player holds at the start is thompson_mp (class smg); the others joined with their own.
+        CHECK(persWeapon(a) == "thompson_mp");
+        while (w.mpStepBotCount(2)) s.frames(1); // two bots that prefer a class that is forbidden below
+        for (size_t i = 0; i < w.mpState().clients.size(); ++i)
+            if (w.mpIsBot(int(i))) w.mpBotSetWeaponClass(int(i), "smg");
+        s.frames(100);
+        const int restarts = w.mpRestarts();
+        s.clear();
+        s.game.clientCommand(1, "callvote weapon smg off");
+        CHECK(w.mpVoteConfig(1) == "\x15" "forbid smg");
+        s.game.clientCommand(2, "vote yes");
+        s.frames(64);
+        const auto cmds = w.mpTakeConsoleCommands();
+        CHECK(cmds == std::vector<std::string>{"iw2_weapons rifle,bolt,sniper,mg,shotgun,grenades; fast_restart"});
+        // The host runs the two commands in order: the list, then the restart in place.
+        CHECK(w.mpApplyWeaponList("rifle,bolt,sniper,mg,shotgun,grenades").empty() && w.mpQueueFastRestart());
+        s.frames(8);
+        CHECK(w.mpRestarts() == restarts + 1);
+        CHECK(persWeapon(a) == "<undefined>" || persWeapon(a) == "<none>"); // the round began again: he chooses anew
+        CHECK(w.cvars["scr_allow_thompson"] == "0" && w.cvars["scr_allow_greasegun"] == "0");
+        // The menu's client dvars show the new set (the restart keeps each client's dvars, so the gametype must have set them again).
+        {
+            const auto& cv = w.mpState().clients[size_t(a)].cvars;
+            const auto get = [&](const char* k) { const auto it = cv.find(k); return it == cv.end() ? std::string("<none>") : it->second; };
+            CHECK(get("ui_allow_thompson") == "0" && get("ui_allow_kar98k") != "0" && get("ui_allow_kar98k") != "<none>");
+        }
+        // The weapon menu he gets refuses the forbidden weapon and takes an allowed one.
+        const std::string wm = w.mpState().clients[size_t(a)].openMenu;
+        w.mpMenuResponse(a, wm, "close");
+        s.frames(2);
+        w.mpMenuResponse(a, w.mpState().clients[size_t(a)].openMenu, "autoassign");
+        s.frames(2);
+        const std::string wmenu = w.mpState().clients[size_t(a)].openMenu;
+        CHECK(wmenu.rfind("weapon_", 0) == 0 && persWeapon(a) == "<undefined>"); // the weapon menu opens
+        for (const char* smg : {"greasegun_mp", "thompson_mp", "sten_mp", "PPS42_mp", "ppsh_mp", "mp40_mp"}) {
+            w.mpMenuResponse(a, wmenu, smg); // every submachine gun is refused: the menu stays open, nothing is chosen
+            s.frames(2);
+            CHECK(persWeapon(a) == "<undefined>" && w.mpState().clients[size_t(a)].openMenu == wmenu);
+        }
+        for (const char* rifle : {"m1garand_mp", "enfield_mp", "mosin_nagant_mp", "kar98k_mp"}) {
+            w.mpMenuResponse(a, wmenu, rifle); // the one that belongs to his nation is taken
+            s.frames(2);
+        }
+        CHECK(persWeapon(a) != "<undefined>" && persWeapon(a) != "thompson_mp");
+        // The bots choose again at their next weapon menu and take only allowed weapons.
+        s.frames(200);
+        int botsChosen = 0;
+        for (size_t i = 0; i < w.mpState().clients.size(); ++i) {
+            if (!w.mpIsBot(int(i))) continue;
+            const std::string bw = persWeapon(int(i));
+            CHECK(bw != "<undefined>" && bw != "greasegun_mp" && bw != "thompson_mp" && bw != "sten_mp" && bw != "PPS42_mp" && bw != "ppsh_mp" && bw != "mp40_mp");
+            ++botsChosen;
+        }
+        CHECK(botsChosen == w.mpBotCount() && botsChosen > 0);
+        // A vote that only allows more needs no restart.
+        s.clear();
+        s.game.clientCommand(1, "callvote weapons all");
+        s.game.clientCommand(2, "vote yes");
+        s.frames(64);
+        CHECK(w.mpTakeConsoleCommands() == std::vector<std::string>{"iw2_weapons rifle,bolt,sniper,smg,mg,shotgun,grenades"});
         CHECK(w.mpApplyWeaponList("all").empty() && w.mpWeaponClassesNow().size() == 7);
     }
 

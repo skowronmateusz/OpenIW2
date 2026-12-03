@@ -264,6 +264,20 @@ void MpVote::callVote(int client, const std::vector<std::string>& args, int leve
         const std::string err = env.weaponListError ? env.weaponListError(list) : std::string();
         if (!err.empty()) return say("\x15" + err);
         command = "iw2_weapons " + list;
+        // openiw2: a class that was allowed and no longer is ends the round at once, so nobody keeps a weapon that is now
+        // forbidden (docs/spec/mp-vote.md "More vote types"). A vote that only allows more needs no restart.
+        std::vector<std::string> kept;
+        for (size_t a = 0; a <= list.size();) {
+            size_t b = list.find(',', a);
+            if (b == std::string::npos) b = list.size();
+            kept.push_back(list.substr(a, b - a));
+            a = b + 1;
+        }
+        for (const std::string& c : env.weaponsNow)
+            if (std::find(kept.begin(), kept.end(), c) == kept.end()) {
+                command += "; fast_restart";
+                break;
+            }
     }
 
     command_ = command;

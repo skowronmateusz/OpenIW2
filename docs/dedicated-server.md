@@ -317,14 +317,15 @@ How a vote goes:
 | `tempBanUser <name>`, `tempBanClient <number>` | `tempBanClient <number>` | a kick here: OpenIW2 keeps no ban list. The game's Kick player menu uses this one |
 | `bots <0..30>` | `iw2_bots <N>` | OpenIW2 addition. Refused when the number does not fit beside the players (`sv_maxclients`) |
 | `botskill <0..3>` | `iw2_botskill <N>` | OpenIW2 addition |
-| `weapon <class> <on\|off>` | `iw2_weapons <list>` | OpenIW2 addition: allows or forbids one class (`rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun`, `grenades`) |
-| `weapons <preset>` | `iw2_weapons <list>` | OpenIW2 addition. Presets: `all`, `nosnipers`, `rifles` (rifle, bolt, grenades), `smg` (smg, grenades), `nogrenades` |
+| `weapon <class> <on\|off>` | `iw2_weapons <list>` | OpenIW2 addition: allows or forbids one class (`rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun`, `grenades`); forbidding restarts the round |
+| `weapons <preset>` | `iw2_weapons <list>` | OpenIW2 addition; restarts the round when it forbids a class. Presets: `all`, `nosnipers`, `rifles` (rifle, bolt, grenades), `smg` (smg, grenades), `nogrenades` |
 
 A weapon vote is refused when the list it would make is not a valid weapon list ([Weapon classes](#weapon-classes)): no
 weapon class left, or a nation without a weapon. A changed weapon list works like a changed `scr_allow_<weapon>`: the
 weapon menus follow within a few seconds and a forbidden weapon cannot be chosen any more; grenades are given or not
-from the next spawn. A player who already holds or has chosen a weapon that is now forbidden keeps it until he chooses
-another one or the map restarts.
+from the next spawn. A vote that forbids a class that was allowed restarts the round in place (as `fast_restart`), so
+nobody keeps a weapon that is now forbidden: every player comes back to the team and weapon menus, which list the new
+set, and the bots choose again. A vote that only allows more weapons does not restart.
 
 The first bots of a map need the map's navigation graph ([Bots](#bots)): when a bot vote adds bots to a map that was
 loaded without any and has no cached graph, the server stands still while it generates it.

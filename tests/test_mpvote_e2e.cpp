@@ -2,7 +2,7 @@
 // The clients call votes and vote with the client commands; every client must see the vote in configstrings 15..18 (the
 // HUD's data), its own voted bit in the player state and the server's prints; a passed vote's command must run on the
 // server about 3 s later. Covered: a refused call, the openiw2 bot vote (the server gets the bots), an openiw2 weapon
-// vote (the gametype tells the clients the weapon is off), a kick vote (the player is dropped with the kick reason) and
+// vote (the round restarts in place and the gametype tells the clients the weapon is off), a kick vote (the player is dropped with the kick reason) and
 // a map vote (both remaining clients get the new map and the voted bot number is kept on it).
 // Needs IW2_MAIN (and IW2_NAV_CACHE for the bots' graph).
 #include <algorithm>
@@ -255,6 +255,11 @@ int main() {
         return true;
     }));
     CHECK(alpha.cvars["ui_allow_kar98ksniper"] == "0" && alpha.cvars["ui_allow_thompson"] != "0");
+    // Forbidding a class restarted the round in place (docs/spec/mp-vote.md): the players and the bots stay and, led through
+    // the team and weapon menus again, are back in the game with a weapon the new list allows.
+    CHECK(run(30000, allOn({&alpha, &beta, &gamma}, "mp_toujane")));
+    CHECK(run(10000, [&] { return alpha.clientsSeen() == 7; }));
+    CHECK(alpha.client.state() == net::ClientState::Active && gamma.client.dropReason.empty());
 
     // ---- a kick vote: beta is dropped with the kick reason, the others stay ----
     clearPrints();

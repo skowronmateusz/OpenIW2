@@ -444,7 +444,9 @@ void World::mpFastRestart() {
         // The restart command goes out before the client connects again (0x808bffb..0x808c019, letter 0x42, 0x6e with persist).
         mp_->clientCommands.push_back({int(i), persist ? "n" : "B"});
         mpConnectSlot(int(i), clients[i].name, clients[i].pers);
-        mp_->clients[i].cvars = clients[i].cvars;
+        // What the client has from before stays unless the gametype's connect set the dvar again: its new value is the
+        // current one (the weapon menus' ui_allow_* after a weapon vote that forbade a class, docs/spec/mp-vote.md).
+        for (const auto& [name, value] : clients[i].cvars) mp_->clients[i].cvars.emplace(name, value);
         if (clients[i].state == MpClientState::Active) mpBegin(int(i)); // a client in the game enters it at once (0x808c071)
     }
     bots_ = bots; // after the reconnect: the bot frame drops bots whose slot is free

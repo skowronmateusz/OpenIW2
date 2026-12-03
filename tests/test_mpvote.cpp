@@ -352,8 +352,8 @@ int main() {
     {
         VoteEnv e = env(2);
         Called c = call(e, "callvote weapon sniper off");
-        CHECK(c.v.command() == "iw2_weapons rifle,bolt,smg,mg,shotgun,grenades" && c.v.config(1) == "\x15" "forbid sniper");
-        CHECK(call(e, "callvote weapon GRENADES forbid").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun");
+        CHECK(c.v.command() == "iw2_weapons rifle,bolt,smg,mg,shotgun,grenades; fast_restart" && c.v.config(1) == "\x15" "forbid sniper");
+        CHECK(call(e, "callvote weapon GRENADES forbid").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun; fast_restart");
         CHECK(!call(e, "callvote weapon sniper on").v.running());   // already allowed
         CHECK(!call(e, "callvote weapon pistol off").v.running() && !call(e, "callvote weapon sniper maybe").v.running());
         e.weaponsNow = {"rifle", "smg", "grenades"};
@@ -366,14 +366,25 @@ int main() {
         e.weaponsNow = voteWeaponClasses();
         CHECK(!call(e, "callvote weapons all").v.running());        // no change
         c = call(e, "callvote weapons nosnipers");
-        CHECK(c.v.command() == "iw2_weapons rifle,bolt,smg,mg,shotgun,grenades" && c.v.config(1) == "\x15weapons: no snipers");
-        CHECK(call(e, "callvote weapons rifles").v.command() == "iw2_weapons rifle,bolt,grenades");
-        CHECK(call(e, "callvote weapons NoGrenades").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun");
-        CHECK(call(e, "callvote weapons smg").v.command() == "iw2_weapons smg,grenades");
+        CHECK(c.v.command() == "iw2_weapons rifle,bolt,smg,mg,shotgun,grenades; fast_restart" && c.v.config(1) == "\x15weapons: no snipers");
+        CHECK(call(e, "callvote weapons rifles").v.command() == "iw2_weapons rifle,bolt,grenades; fast_restart");
+        CHECK(call(e, "callvote weapons NoGrenades").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun; fast_restart");
+        CHECK(call(e, "callvote weapons smg").v.command() == "iw2_weapons smg,grenades; fast_restart");
         CHECK(!call(e, "callvote weapons everything").v.running());
         CHECK(voteWeaponPresets().size() == 5);
         e.weaponsNow = {"rifle"};
         CHECK(call(e, "callvote weapons all").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun,grenades");
+        // A restart only when a class that is allowed now would be forbidden: allowing more, or the same classes, needs none.
+        CHECK(call(e, "callvote weapon sniper on").v.command() == "iw2_weapons rifle,sniper");
+        e.weaponsNow = {"rifle", "smg"};
+        CHECK(call(e, "callvote weapons rifles").v.command() == "iw2_weapons rifle,bolt,grenades; fast_restart"); // smg goes, others come
+        e.weaponsNow = {"mg"};
+        CHECK(call(e, "callvote weapon smg on").v.command() == "iw2_weapons smg,mg"); // "mg" is not matched inside "smg"
+        e.weaponsNow = {"smg", "grenades"};
+        CHECK(call(e, "callvote weapon mg on").v.command() == "iw2_weapons smg,mg,grenades");
+        CHECK(call(e, "callvote weapons nogrenades").v.command() == "iw2_weapons rifle,bolt,sniper,smg,mg,shotgun; fast_restart");
+        e.weaponsNow = {"smg"};
+        CHECK(call(e, "callvote weapons smg").v.command() == "iw2_weapons smg,grenades"); // grenades added only
     }
     if (failures) {
         std::cerr << failures << " failure(s)\n";
