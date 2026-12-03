@@ -1192,6 +1192,7 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
     $<TARGET_FILE:iw2netclient> $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
   set_tests_properties(iw2server_dedicated PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache"
     PASS_REGULAR_EXPRESSION "iw2server dedicated: ok" TIMEOUT 240)
+  if(TARGET iw2view)  # a build without SDL3 (the fuzz build) has no iw2view
   # A shot never reads or changes the profile next to the game folder (src/ui/userhome.h): it gets a temporary home; --home
   # and IW2_HOME pick one. Starts iw2view (a window) four times.
   add_test(NAME iw2viewhome_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_home.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
@@ -1220,6 +1221,7 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # Voting on a server that runs inside the game (docs/spec/mp-vote.md): the host's votes and the commands they run. One window.
   add_test(NAME iw2viewvote_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_vote.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
   set_tests_properties(iw2viewvote_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view vote: ok" TIMEOUT 600)
+  endif()
   # The server's session log (docs/logging.md); the log folder is a temp folder, never the real one.
   add_test(NAME iw2server_log COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2server_log.sh $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netclient> $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})

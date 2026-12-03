@@ -209,7 +209,11 @@ void SoundAliases::load(const fs::Vfs& vfs, const std::string& level, bool menuO
                 if (const auto it = curves.find(c); it != curves.end()) a.curve = it->second;
             }
             a.streamed = lower(get("type")) == "streamed"; // 0x428e70
-            a.startDelayMs = int(num(get("startdelay"), 0));
+            // openiw2 guard: a non-finite or huge start delay is clamped before the conversion to int (fuzzing).
+            {
+                const float d = num(get("startdelay"), 0);
+                a.startDelayMs = std::isfinite(d) ? int(std::clamp(d, -1.0e9f, 1.0e9f)) : 0;
+            }
             a.lfePct = std::clamp(num(get("lfe percentage"), 0), 0.0f, 1.0f);
             a.secondary = lower(get("secondaryaliasname"));
             a.subtitle = get("subtitle");
