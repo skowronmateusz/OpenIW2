@@ -8,12 +8,14 @@
 #include "game/pmove.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 static int failures = 0;
 #define CHECK(cond)                                                                 \
@@ -102,12 +104,14 @@ int main() {
     fs::Vfs vfs;
     vfs.mountDirectory(main);
     std::unique_ptr<assets::D3dBsp> bsp;
+    std::optional<std::vector<std::uint8_t>> bspBytes;  // D3dBsp keeps views into these bytes: they must outlive it
     for (const char* map : {"mp_toujane", "mp_carentan", "mp_burgundy", "mp_dawnville", "mp_brecourt", "mp_farmhouse",
                             "mp_leningrad", "mp_railyard", "mp_trainstation", "mp_decoy", "mp_downtown", "mp_matmata",
                             "mp_breakout", "mp_harbor", "mp_rhine"}) {
-        const auto bytes = vfs.read(std::string("maps/mp/") + map + ".d3dbsp");
-        if (!bytes) continue;
-        bsp = std::make_unique<assets::D3dBsp>(*bytes);
+        bsp.reset();
+        bspBytes = vfs.read(std::string("maps/mp/") + map + ".d3dbsp");
+        if (!bspBytes) continue;
+        bsp = std::make_unique<assets::D3dBsp>(*bspBytes);
         gBsp = bsp.get();
         const game::CollisionWorld cw(*bsp);
         if (const auto spot = findSpot(cw)) {
