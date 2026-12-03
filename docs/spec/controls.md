@@ -279,3 +279,21 @@ and PNG is lossless and natively viewable on macOS, which serves the command's p
 controls menu (the screenshot row of the interact page). The naming is implemented in `src/util/screenshot.{h,cpp}`
 and tested in test_screenshotname.
 
+
+## Cheat flags
+
+The console cheats god, demigod and notarget (VAs 0x4e9f90 / 0x4ea030 / 0x4ea0d0 in the patch 1.3 SP executable) share one
+gate (sv_cheats set and the player alive, else a print and no change) and each flips one bit of the player entity's flags word
+(entity +0x128: 1 god, 2 demigod, 4 notarget), then prints the new state. The flags are entity state, so a saved game carries
+them. G_Damage reads them on the target: god leaves before any health change (0x5282b3); demigod cuts a hit that would take
+health to 0 or below to health - 1 (0x5283d2..0x5283ec). Radius damage (0x5289d0) has no exception for the attacker, so the
+player's own frag hurts and kills him when neither bit is set; the dead view then turns to the grenade (the inflictor) because
+attacker and target are the same entity.
+
+OpenIW2 keeps the flags only on the player's script object (`$godmode`, `$demigod`, `$notarget`), which the save game restores,
+and the toggles read that state. An earlier build kept a second copy in the world that a restored game did not refill: after
+loading a game saved in demigod, the object kept demigod while the copy said off, so the F10 cycle (off -> god -> demigod ->
+off, an OpenIW2 binding over these commands) reported every flag off while demigod still kept the player alive at 1 health.
+
+Multiplayer is unchanged: the MP gametype scripts decide self and team damage (CodeCallback_PlayerDamage), with god honoured on
+the server as before.

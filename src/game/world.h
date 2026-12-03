@@ -1153,12 +1153,12 @@ public:
     // EV_GRENADE_SUICIDE (0xc8, 0x4e776b: health 0 and player_die unless god / demigod): World::playerGrenadeInHand.
     bool cheatGod();
     bool cheatDemigod();
-    bool godOn() const { return god_; }
-    bool demigodOn() const { return demigod_; }
+    bool godOn() const { return playerFlag("$godmode"); }
+    bool demigodOn() const { return playerFlag("$demigod"); }
     bool cheatNotarget();
-    bool playerGod() const { return god_; }
-    bool playerDemigod() const { return demigod_; }
-    bool playerNotarget() const { return notarget_; }
+    bool playerGod() const { return playerFlag("$godmode"); }
+    bool playerDemigod() const { return playerFlag("$demigod"); }
+    bool playerNotarget() const { return playerFlag("$notarget"); }
     bool playerNoclip() const { return noclip_; }
     bool playerUfo() const { return ufo_; }
     // ClientThink's pm_type for the player (0x4e7c05..0x4e7c5a): noclip 2, ufo 3, else by health and the link
@@ -1669,7 +1669,10 @@ private:
     std::array<Objective, 16> objectives_{};
     std::vector<ClientCommand> clientCommands_;
     bool noclip_ = false, ufo_ = false; // client+0x8628 / +0x862c
-    bool god_ = false, demigod_ = false, notarget_ = false; // entity flags +0x128 & 1 / 2 / 4
+    // The cheat flags are the player entity's flags (+0x128 & 1 / 2 / 4), kept only on its script object ($godmode / $demigod /
+    // $notarget), which a saved game restores; a separate copy went stale after a load (docs/spec/controls.md "Cheat flags").
+    bool playerFlag(const char* key) const;
+    bool cheatToggleFlag(const char* key, const char* on, const char* off);
     bool cheatToggle(bool& flag, const char* on, const char* off);
     std::vector<std::string> shockNames_;                 // precacheshellshock names (index - 1)
     std::vector<std::shared_ptr<const ShockRecord>> shockRecords_; // parallel to shockNames_

@@ -1592,23 +1592,20 @@ bool World::cheatToggle(bool& flag, const char* on, const char* off) {
     return true;
 }
 
-bool World::cheatGod() {
-    const bool t = cheatToggle(god_, "GAME_GODMODE_ON", "GAME_GODMODE_OFF");
-    if (t && player_) player_->obj->set("$godmode", Value(god_));
+bool World::playerFlag(const char* key) const { return player_ && player_->obj->get(key).truthy(); }
+
+// god / demigod / notarget (0x4e9f90 / 0x4ea030 / 0x4ea0d0) flip a bit of the player entity's flags (+0x128) and print the
+// state they leave: the toggle reads the flag itself, so a restored game or a script that set it cannot desynchronise it.
+bool World::cheatToggleFlag(const char* key, const char* on, const char* off) {
+    bool flag = playerFlag(key);
+    const bool t = cheatToggle(flag, on, off);
+    if (t && player_) player_->obj->set(key, Value(flag));
     return t;
 }
 
-bool World::cheatDemigod() {
-    const bool t = cheatToggle(demigod_, "GAME_DEMI_GODMODE_ON", "GAME_DEMI_GODMODE_OFF");
-    if (t && player_) player_->obj->set("$demigod", Value(demigod_));
-    return t;
-}
-
-bool World::cheatNotarget() {
-    const bool t = cheatToggle(notarget_, "GAME_NOTARGETON", "GAME_NOTARGETOFF");
-    if (t && player_) player_->obj->set("$notarget", Value(notarget_));
-    return t;
-}
+bool World::cheatGod() { return cheatToggleFlag("$godmode", "GAME_GODMODE_ON", "GAME_GODMODE_OFF"); }
+bool World::cheatDemigod() { return cheatToggleFlag("$demigod", "GAME_DEMI_GODMODE_ON", "GAME_DEMI_GODMODE_OFF"); }
+bool World::cheatNotarget() { return cheatToggleFlag("$notarget", "GAME_NOTARGETON", "GAME_NOTARGETOFF"); }
 
 int World::playerPmType() const {
     const Value h = player_ ? player_->obj->get("health") : Value();

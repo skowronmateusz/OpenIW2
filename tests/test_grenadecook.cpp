@@ -7,6 +7,7 @@
 #include "game/playerweapon.h"
 #include "game/world.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -133,6 +134,45 @@ int main() {
             CHECK(!actor->obj->get("health").isNumber() || actor->obj->get("health").asInt() < before); // hurt (or dead)
             const bool playerHurt = !w.player()->obj->get("health").isNumber() || w.player()->obj->get("health").asInt() < playerBefore;
             CHECK(playerHurt == !god);
+        }
+    }
+    // The player's own thrown frag (attacker and owner = the player, radius damage 0x5289d0 has no attacker exception): with the
+    // cheat flags off it hurts and kills him and the dead view turns to the grenade (LookAtKiller: the inflictor's origin);
+    // god spares him. The F10 cycle off -> god -> demigod -> off ends with every flag off, also when the flag came back with a
+    // restored game (the toggles read the player entity's own flags, docs/spec/controls.md "Cheat flags").
+    if (const char* mainDir = std::getenv("IW2_MAIN")) {
+        enum Mode { Off, God, Cycled, Restored };
+        for (const Mode mode : {Off, God, Cycled, Restored}) {
+            iw2::fs::Vfs vfs;
+            vfs.mountDirectory(mainDir);
+            iw2::game::World w(vfs, "toujane");
+            w.start();
+            for (int i = 0; i < 5; ++i) w.frame();
+            if (!w.player()) return 1;
+            w.cvars["sv_cheats"] = "1";
+            if (mode == God) CHECK(w.cheatGod());
+            if (mode == Cycled) CHECK(w.cheatGod() && w.cheatGod() && w.cheatDemigod() && w.cheatDemigod());
+            if (mode == Restored) {
+                w.player()->obj->set("$demigod", iw2::script::Value(true)); // as a saved game written in demigod restores it
+                CHECK(w.demigodOn() && w.playerDemigod());
+                CHECK(w.cheatDemigod() && !w.demigodOn()); // the cycle's demigod -> off step clears it
+            }
+            CHECK(w.godOn() == (mode == God) && !w.demigodOn());
+            w.player()->obj->set("health", iw2::script::Value(int32_t(40)));
+            const iw2::game::Vec3 po = w.player()->obj->get("origin").asVector();
+            iw2::game::Entity& g = w.debugSpawnGrenade("fraggrenade", {po[0] + 24.0f, po[1], po[2] + 8.0f}, {0, 0, 0}, 50);
+            (void)g;
+            for (int i = 0; i < 10; ++i) w.frame();
+            const iw2::script::Value h = w.player()->obj->get("health");
+            const int health = h.isNumber() ? h.asInt() : 0;
+            if (mode == God) {
+                CHECK(health == 40);
+                CHECK(!w.playerDeadYaw());
+            } else {
+                CHECK(health <= 0);
+                CHECK(w.playerDeadYaw().has_value());
+                if (w.playerDeadYaw()) CHECK(std::fabs(*w.playerDeadYaw()) < 1.0f || std::fabs(*w.playerDeadYaw() - 360.0f) < 1.0f); // +x: toward the grenade
+            }
         }
     }
     if (failures) return 1;
