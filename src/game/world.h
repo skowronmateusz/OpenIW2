@@ -2295,6 +2295,14 @@ private:
     int mpPlayCommand(Entity& e, const PaItem& item, bool restart);
     int mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart);
     void mpTurretPose(Entity& e, Entity& turret, int top);
+    bool turretTagWeapon(Entity& t, std::array<float, 3>& pos, float& yaw);
+public:
+    // Where a client on a turret is put (server: on the ground; else the drawn place) and faces, from its posed turret
+    // animation node `top` (docs/spec/mp-players.md "The gunner's place"); false when nothing is posed.
+    bool mpTurretPlace(Entity& e, Entity& turret, int top, bool server, float viewHeight, Vec3& origin, Vec3& angles);
+    // The posed turret node of a client (its legs' turret animation while it is on a turret), 0 when none.
+    int mpTurretPoseNode(int client) const;
+private:
     // The death event: chooses the body's death animation; its duration in ms, -1 when none (lnxded 0x80d96ee).
     int mpDeathAnim(Entity& e);
     // The move-type node of a climb or mantle move type for the recorded view state `v` of a client (0 for any other).

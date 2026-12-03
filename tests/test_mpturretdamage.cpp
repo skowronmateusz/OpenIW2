@@ -158,9 +158,10 @@ void remoteKill(iw2::fs::Vfs& vfs, const std::string& classes) {
     }
     if (!killed) std::cout << classes << ": remote no kill, target health " << p2->obj->get("health").toString() << "\n";
     CHECK(killed);
-    // Held behind the gun while on it.
+    // Held at the gun while on it, where the turret pose puts him (docs/spec/mp-players.md "The gunner's place"): behind it.
     const V3 po = p1->obj->get("origin").asVector();
-    CHECK(std::fabs(po[0] - (o[0] - fwd[0] * 34.0f)) < 1.0f && std::fabs(po[1] - (o[1] - fwd[1] * 34.0f)) < 1.0f);
+    const float along = (po[0] - o[0]) * fwd[0] + (po[1] - o[1]) * fwd[1];
+    CHECK(along < -8.0f && std::hypot(po[0] - o[0], po[1] - o[1]) < 60.0f);
     // Off again: use press, the turret is free.
     w.mpSetButtons(c1, 0);
     w.frame();

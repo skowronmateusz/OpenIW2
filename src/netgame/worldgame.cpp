@@ -844,7 +844,9 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
     }
     // A prone body lies along its body yaw, not the view (the leg direction of MP exe 0x515c30), so its hit boxes stay
     // where the body check put them. TODO(spec): the separate leg and torso yaws of the player animation.
-    e->obj->set("angles", Value(script::Vec3{0.0f, m.ps.stance == game::Stance::Prone ? m.ps.proneYaw : m.viewYaw, 0.0f}));
+    // A gunner faces as his turret pose does (the turret think, docs/spec/mp-players.md "The gunner's place").
+    if (!w_->mpClientOnTurret(it->second))
+        e->obj->set("angles", Value(script::Vec3{0.0f, m.ps.stance == game::Stance::Prone ? m.ps.proneYaw : m.viewYaw, 0.0f}));
     e->velocity = {m.ps.velocity[0], m.ps.velocity[1], m.ps.velocity[2]};
     w_->mpSetButtons(it->second, static_cast<uint32_t>(held.buttons));
     w_->mpSetView(it->second, script::Vec3{m.viewPitch, m.viewYaw, 0.0f}, m.ps.viewHeight);

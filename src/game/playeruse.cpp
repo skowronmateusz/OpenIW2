@@ -541,7 +541,19 @@ void World::thinkPlayerTurret() {
     t.obj->set("$turretangles", Value(Vec3{ts.pitch, ts.yaw, 0}));
     const Vec3 f = viewForward({base[0] + ts.pitch, base[1] + ts.yaw, 0});
     const Vec3 to = t.obj->get("origin").asVector(), po = player_->obj->get("origin").asVector();
-    player_->obj->set("origin", Value(Vec3{to[0] - f[0] * 34.0f, to[1] - f[1] * 34.0f, po[2]}));
+    // Multiplayer (MP 0x51c860 -> 0x51bdf0, docs/spec/mp-players.md "The gunner's place"): the client stands where its posed
+    // turret animation puts it and faces as it does; until its legs play the turret animation it stays where it got on.
+    // openiw2: a client without a body animation (no multiplayer tree loaded) is held 34 units behind the gun as in single player.
+    const int mpc = mp_ ? mpClientOf(*player_) : -1;
+    Vec3 placed{}, placedAngles{};
+    if (mpc >= 0 && player_->anim) {
+        if (const int node = mpTurretPoseNode(mpc); node > 0 && mpTurretPlace(*player_, t, node, true, playerCmd_.viewHeight, placed, placedAngles)) {
+            player_->obj->set("origin", Value(placed));
+            player_->obj->set("angles", Value(placedAngles));
+        }
+    } else {
+        player_->obj->set("origin", Value(Vec3{to[0] - f[0] * 34.0f, to[1] - f[1] * 34.0f, po[2]}));
+    }
     playerViewLocked_ = 1; // 0x51b2df
     ts.fireTimerMs -= 50;
     if (ts.fireTimerMs < 1) {

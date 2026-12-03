@@ -362,7 +362,7 @@ void World::mpBotFrame(MpBot& b) {
     // (Re)spawned or moved by script: restart the movement state at the entity.
     const Vec3 origin = v3(e->obj->get("origin"));
     const int spawns = mp_->clients[size_t(b.client)].spawnCount;
-    // On a turret the turret code holds the bot behind the gun, and puts it back where it got on when it gets off
+    // On a turret the turret code holds the bot at the gun (its turret pose), and puts it back where it got on when it gets off
     // (docs/spec/turrets.md "Multiplayer"): that place is the bot's, without a restart of its movement.
     const bool onTurret = mpClientOnTurret(b.client);
     if (b.psValid && b.spawnCount == spawns && (onTurret || b.onTurret)) {
@@ -1371,7 +1371,7 @@ void World::mpBotFrame(MpBot& b) {
         otherPlayerMoveEventSound(*e, ev);
     }
     e->obj->set("origin", Value(Vec3{b.ps.origin[0], b.ps.origin[1], b.ps.origin[2]}));
-    e->obj->set("angles", Value(Vec3{0, b.yaw, 0}));
+    if (!mpClientOnTurret(b.client)) e->obj->set("angles", Value(Vec3{0, b.yaw, 0})); // a gunner faces as his turret pose does
     e->velocity = {b.ps.velocity[0], b.ps.velocity[1], b.ps.velocity[2]};
     // The bot's box where the move put it, with the top of its stance (docs/spec/mp-pmove.md "Players against each
     // other"), at once: the bots moved after it in this frame collide with it there, not where it stood at the frame start

@@ -1493,7 +1493,8 @@ int World::spawnAllActors() {
 void World::setPlayerOrigin(const Vec3& origin, const Vec3& angles) {
     if (!player_) return;
     player_->obj->set("origin", Value(origin));
-    player_->obj->set("angles", Value(angles));
+    // A multiplayer gunner faces as his turret pose does (docs/spec/mp-players.md "The gunner's place"): the turret think set them.
+    if (!(mp_ && playerOnTurret())) player_->obj->set("angles", Value(angles));
     // A listen host's own move is linked at once too: the network clients' commands of the frame trace against it.
     if (mp_ && !mpRemote_ && mp_->localClient >= 0) mpLinkClient(mp_->localClient);
 }

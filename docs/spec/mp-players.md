@@ -261,15 +261,43 @@ stance (see "Ladder and mantle move types"), and with the condition `mounted` th
   (MP 0x4fb258..0x4fb273, in the routine that builds the model from the client info, 0x4fb250).
 - The pose: after the animation update a client with eFlags 0x300 is posed from its turret (MP 0x4dc789..0x4dc797 ->
   0x4dbe60): only while its legs play an animation flagged as a turret animation (animation entry +0x50 bit 4,
-  0x4dbec1; `TODO(spec)`: where the flag is set, taken to be the `turretanim` modifier), with the turret entity of otherEntityNum present (otherEntityNum 64..1022) and its model
+  0x4dbec1). The flag is set by the script parser on the `turretanim` modifier (0x4f812c..0x4f8155: bit 4 ORed into +0x50 of the
+  command's animation entry, entries of 0x68 bytes; the modifier is an error unless the part is `both`, 0x4f8158..0x4f8169),
+  so it belongs to the animation and holds for any command that plays it, with the turret entity of otherEntityNum present (otherEntityNum 64..1022) and its model
   having `tag_weapon` (0x4ccd00; a warning otherwise). Inputs as in the single-player gunner pose step
   (docs/spec/turrets.md "Gunner pose step"): the yaw of `tag_weapon` with the turret's bone controls, the turret
   weapon's `animHorRotateInc` (+0x564), and h = the client's height in the turret's frame minus the tag's. The probe
   over the node's height children and their yaw grandchildren and the final weights are the same (0x4dc030..0x4dc4f0;
   children in the tree builder's order), the blend times reach the goals within one frame (constant over the frame
   time, 0x4dc22e..0x4dc265), and when the probe stops at the first or after the last child that child alone gets
-  weight 1 (0x4dc502..0x4dc55f); the actor's pitch bound has no counterpart. `TODO(spec)`: what 0x4dc567..0x4dc6bb does
-  with the node's delta (the drawn place of the client); openiw2 draws the client where the server put it.
+  weight 1 (0x4dc502..0x4dc55f); the actor's pitch bound has no counterpart. Then the drawn place (0x4dc567..0x4dc6bb,
+  "The gunner's place").
+### The gunner's place
+
+The server runs the same probe in the turret think of a client user (MP 0x51c860 -> 0x51bdf0, every server frame after
+viewLockMode is set back to 1 at 0x51c700; same guards: the legs animation's turret flag 0x51be31, tag_weapon 0x50f470) on
+its own copy of the body's animation, and then moves the client (0x51c53c..0x51c6eb):
+- The pose in the turret's frame: the turret node's delta at its weights (0x48cda0) turned about the vertical by the tag
+  yaw (0x429190), plus tag_weapon's x and y; the height is the client's own height in the turret's frame (the up axis of
+  the turret's angles dotted with client origin minus turret origin, 0x51bf1c..0x51bf3f), so the pose does not lift or
+  lower him. The yaw is the delta's yaw (0x429520) plus the tag yaw. The result is taken through the turret's origin and
+  angles (0x42a740 / 0x428390) into the world.
+- The player state's origin (ps+0x14) becomes that place, then a point trace (0x461910, mask 0x2810011, skipping the
+  client) from the place raised by the current view height (ps+0xf8) down to 60 units below the place sets its height to
+  where the trace stops (when it stops); entity currentOrigin follows the player state, currentAngles become the pose's
+  angles (0x42a790), and the entity is linked again (0x460be0). So the server's body, its hit boxes and the view stand
+  where the animation has the hands on the gun's grips, on the ground below.
+- Until the legs play the turret animation (the first frames on the gun) nothing moves the client: he stays where he got on.
+The client's drawing does the same with the entity it draws (0x4dc567..0x4dc6bb): the drawn origin (lerpOrigin, cent +0x1ec)
+and angles (lerpAngles, +0x1f8) become the pose's, and a point trace (0x4de690, mask 0x2810011, skipping the client) from
+the place at the turret's height down to the place keeps the body from being drawn through the world below the gun.
+openiw2: `World::mpTurretPlace` (server and drawn variant), called by the turret think of a multiplayer client
+(`World::thinkPlayerTurret`, the origin and the angles) and after the pose in `World::mpPlayersFrame` (the angles on the host,
+which the bots' and network clients' moves set from the view; the origin and angles of a network client's puppet). A client
+without a body animation (no multiplayer tree, headless tools) is held 34 units behind the gun as in single player.
+Test `tests/test_mpgunner.cpp` (a bot on a sandbag MG42 and on a .30 cal of mp_carentan: hands at the grips, behind the gun,
+on the ground, hit at the head; the watcher's puppet at the server's place).
+
 The stance of a gunner is the turret's: the movement takes it from the eFlags turret bits (docs/spec/pmove.md "Stance requests", case 3),
 so a client that lay down before it got on, or asks for prone on it, is drawn and hit standing behind a standing gun, at the gun, not
 lying on the ground below it (the body's controls of "Lean and torso controls" are off on a turret).

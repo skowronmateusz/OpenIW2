@@ -190,7 +190,7 @@ bool World::mpBotTurretDetour(MpBot& b, Entity& self, const Vec3& eye, bool enga
 }
 
 // One frame of a bot on a turret: the view (kept inside the arcs) follows the enemy in sight or sweeps the arcs, attack
-// fires in bursts, use gets off (botTurretLeave). The turret code holds the bot behind the gun; its own movement and
+// fires in bursts, use gets off (botTurretLeave). The turret code holds the bot at the gun (its turret pose); its own movement and
 // hand weapon rest.
 void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& eye) {
     const int64_t now = timeMs_;
@@ -294,8 +294,7 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
         if (idx >= 0 && size_t(idx) < b.turretIgnoreUntilMs.size()) b.turretIgnoreUntilMs[size_t(idx)] = now + 60000;
         if (leave == BotTurretLeave::Flanked || leave == BotTurretLeave::Hurt) b.strafeFlipMs = 0;
     }
-    self.obj->set("angles", Value(Vec3{0, b.yaw, 0}));
-    self.velocity = {0, 0, 0};
+    self.velocity = {0, 0, 0}; // the body faces as the turret pose has it (World::thinkPlayerTurret)
     cl.animInput.valid = true;
     cl.animInput.move.xySpeed = 0;
     cl.animInput.move.forwardMove = cl.animInput.move.rightMove = 0;

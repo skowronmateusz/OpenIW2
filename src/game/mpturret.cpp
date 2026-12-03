@@ -137,7 +137,7 @@ bool World::mpClientTurret(size_t client, bool usePressed) {
             taken = true;
         }
     }
-    thinkPlayerTurret(); // aim, hold the client behind the gun, fire; releases a dead client or one getting off
+    thinkPlayerTurret(); // aim, hold the client at the gun (his turret pose), fire; releases a dead client or one getting off
     return taken;
 }
 

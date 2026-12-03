@@ -429,8 +429,8 @@ and a followed state on the turret).
 
 openiw2: the local player uses the turret code of the SP game; a non-local client (network client) uses the same use,
 think and release with its own state (`MpClient::turretUse`) swapped in once per server frame (src/game/mpturret.cpp): a
-use press (+activate or +usereload) on a usable turret mounts it, the server then holds the client 34 units behind the
-gun, aims the turret from the client's usercmd angles, fires with attack every fireTime, and releases it on a second
+use press (+activate or +usereload) on a usable turret mounts it, the server then holds the client where his posed turret
+animation puts him (docs/spec/mp-players.md "The gunner's place"; 34 units behind the gun only without a body animation), aims the turret from the client's usercmd angles, fires with attack every fireTime, and releases it on a second
 press, on death and on disconnect. While the client is on a turret, its usercmds move nothing and fire no hand weapon.
 The turret is the inflictor of its bullets (`World::fireBullet`, `World::damageWeapon`). Test `tests/test_mpturretdamage.cpp`.
 The per-client pass runs the turret think only for a client that is the turret's owner and has the turret bits; any other

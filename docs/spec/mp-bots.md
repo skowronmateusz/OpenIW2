@@ -551,7 +551,7 @@ and has the rounds without pressing use; a bot whose main weapon has no round wa
   overlooks it. A bot without a round goes up to 1200 units for a gun (it has endless ammunition).
 - **Getting on.** The bot walks to the place, looks at the gun, and presses use for one frame when the use search of
   its client offers the turret (behind the gun, on the ground, no grenade in the hand).
-- **On the gun** the turret code holds the bot behind the gun; the bot's own movement, hand weapon and detours rest
+- **On the gun** the turret code holds the bot where its turret pose puts it (docs/spec/mp-players.md "The gunner's place"), facing as the pose does; the bot's own movement, hand weapon and detours rest
   and the stuck watches are off. Its view, kept inside the turret's arcs (the view clamp of the use), is steered as in
   "Aim" at the enemy in sight, with half the hand's error; an enemy known in the last 3 s is looked at where it was;
   with nobody known the view sweeps slowly over three quarters of the arcs. The bot holds attack while the steered view

@@ -1576,6 +1576,14 @@ foreach(t IN LISTS IW2_ALL_TESTS)
   set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "IW2_LOG=0" "IW2_LOG_DIR=${CMAKE_BINARY_DIR}/test-logs")
 endforeach()
 
+# A bot on a map machine gun stands at the gun (tests/test_mpgunner.cpp, docs/spec/mp-players.md "The gunner's place").
+add_executable(test_mpgunner tests/test_mpgunner.cpp)
+target_link_libraries(test_mpgunner PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpgunner_e2e COMMAND test_mpgunner)
+  set_tests_properties(mpgunner_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 600)
+endif()
+
 # A leaning player is seen and hit where his body leans (tests/test_mplean.cpp, docs/spec/mp-players.md "Lean and torso controls").
 add_executable(test_mplean tests/test_mplean.cpp)
 target_link_libraries(test_mplean PRIVATE iw2_netgame)

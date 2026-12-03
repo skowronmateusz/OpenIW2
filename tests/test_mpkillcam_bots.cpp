@@ -52,7 +52,7 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
     }
     Entity* p = w.mpClientEntity(me);
     std::string prev = field(p, "sessionstate");
-    int64_t killMs = -1, lastFrameMs = -1;
+    int64_t killMs = -1, deathMs = -1, lastFrameMs = -1;
     int killer = -1, deaths = 0, killFrames = 0, lastMod = -1, killMod = -1;
     bool turretKill = false;
     std::string lastWeapon;
@@ -63,7 +63,10 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
             if (ob.victim == me) lastMod = ob.mod, lastWeapon = ob.weapon;
         const std::string s = field(p, "sessionstate");
         if (prev == "playing" && s == "dead") {
-            killMs = w.timeMs() - 50;
+            // The frame archived last is the one the killing bullet was fired and applied in (the archive takes the frame
+            // at its end, World::mpKillcamEndFrame); the frame before it shows the victim still alive.
+            deathMs = w.timeMs();
+            killMs = deathMs - 50;
             victimEye = p->obj->get("origin").asVector();
             killer = p->lastAttacker ? p->lastAttacker->number : -1;
             killMod = lastMod;
@@ -80,12 +83,14 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
             CHECK(!v.weapon.empty() && v.client >= 0 && v.maxHealth > 0);
             // A bullet kill (MOD_PISTOL_BULLET, MOD_RIFLE_BULLET, MOD_HEAD_SHOT): a grenade has no shot to replay. Nor has
             // a kill with a mounted machine gun (bots use them): the turret fired, not the killer's hand weapon.
-            if (v.frameTimeMs == killMs && (killMod == 1 || killMod == 2 || killMod == 8) && !turretKill) {
+            if (v.frameTimeMs == deathMs && (killMod == 1 || killMod == 2 || killMod == 8) && !turretKill) {
                 // The killing shot is in the replayed frames: a recent fire age and its fire sound archived with the frame.
+                // Checked at the death frame, which holds the killing shot itself: a single aimed shot (a bolt rifle, the
+                // first round of a burst) has no earlier shot in the frames before it.
                 CHECK(v.fireAgeMs >= 0 && v.fireAgeMs < 1000);
                 bool sound = false;
                 for (const auto& f : w.mpArchive()->frames)
-                    if (f.timeMs > killMs - 1000 && f.timeMs <= killMs)
+                    if (f.timeMs > deathMs - 1000 && f.timeMs <= deathMs)
                         for (const auto& ev : f.events) sound |= ev.kind == iw2::game::ArchivedEvent::Sound && ev.owner == killer;
                 CHECK(sound);
                 // HUD elements: an archived one of the killer is shown, the victim's own archived one is not, the

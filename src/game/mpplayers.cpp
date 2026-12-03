@@ -5,6 +5,7 @@
 #include "game/mpplayers.h"
 #include "game/world.h"
 #include "game/axis.h"
+#include "game/poseslide.h"
 #include "util/log.h"
 
 #include <cctype>
@@ -157,6 +158,12 @@ bool paEventAllowed(const PaItem& item, const MpPlayerAnim& st, int64_t now, boo
     return forced || !((legs && now + 49 < st.legsHeldUntilMs) || (torsoPart && now + 49 < st.torsoHeldUntilMs));
 }
 
+int World::mpTurretPoseNode(int client) const {
+    if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return 0;
+    const MpPlayerAnim& st = mp_->clients[size_t(client)].anim;
+    return st.legsTurretAnim ? st.legsNode : 0;
+}
+
 Entity* World::mpTurretOf(int client) {
     if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return nullptr;
     if (!mpRemote_) {
@@ -171,6 +178,57 @@ Entity* World::mpTurretOf(int client) {
     return nullptr;
 }
 
+// tag_weapon of a turret's model with its bone controls (MP 0x4ccd00 / 0x50f470): its place in the turret model's space and its
+// yaw (atan2 of its forward axis). False without the tag (0x4dbf1c: no pose).
+bool World::turretTagWeapon(Entity& t, std::array<float, 3>& pos, float& yaw) {
+    const auto models = entityModels(t);
+    if (models.empty()) return false;
+    const HitBoxModel& m = models.front();
+    for (size_t i = 0; i < m.parts->bones.size(); ++i) {
+        std::string n = m.parts->bones[i].name;
+        for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        if (n != "tag_weapon") continue;
+        const std::array<float, 3> fwd = assets::rotate(m.rotation[i], {1.0f, 0.0f, 0.0f});
+        yaw = (fwd[0] == 0.0f && fwd[1] == 0.0f) ? 0.0f : std::atan2(fwd[1], fwd[0]) * 180.0f / 3.14159274f;
+        pos = m.position[i];
+        return true;
+    }
+    return false;
+}
+
+// The place of a client on a turret (docs/spec/mp-players.md "On a turret", "The gunner's place"): the delta of the turret
+// animation node at its weights, turned by the tag yaw, plus tag_weapon's x and y; the client's own height in the turret's
+// frame; the yaw is the delta's plus the tag's; all in the turret's frame. The server (MP 0x51c53c..0x51c6e6) then sets the
+// client on the ground: a point trace from its eye height down to 60 below; the client's drawing (MP 0x4dc567..0x4dc6bb)
+// instead keeps the body from going below the turret's height through the world. False when nothing is posed.
+bool World::mpTurretPlace(Entity& e, Entity& t, int top, bool server, float viewHeight, Vec3& origin, Vec3& angles) {
+    if (!e.anim || !t.turret || top <= 0 || size_t(top) >= e.anim->tree().nodes().size()) return false;
+    std::array<float, 3> tagPos{};
+    float tagYaw = 0.0f;
+    if (!turretTagWeapon(t, tagPos, tagYaw)) return false;
+    const Value tov = t.obj->get("origin"), tav = t.obj->get("angles"), eov = e.obj->get("origin");
+    if (!tov.isVector() || !eov.isVector()) return false;
+    const Vec3 tOrigin = tov.asVector();
+    const Axis tAxis = anglesAxis(tav.isVector() ? tav.asVector() : Vec3{0, 0, 0});
+    float qz = 0.0f, qw = 1.0f;
+    std::array<float, 3> trans{0, 0, 0};
+    e.anim->nodeDelta(top, qz, qw, trans); // 0x4dc576 / 0x51c54b
+    const float r = tagYaw * 0.0174532924f, c = std::cos(r), s = std::sin(r); // 0x429190
+    const Vec3 local{c * trans[0] - s * trans[1] + tagPos[0], s * trans[0] + c * trans[1] + tagPos[1],
+                     axisLocal(tOrigin, tAxis, eov.asVector())[2]};
+    Vec3 pos = axisApply(tOrigin, tAxis, local);
+    angles = axisAngles(axisMul(yawAxis(pose::deltaYaw(qz, qw) + tagYaw), tAxis));
+    if (collision_) {
+        const uint32_t mask = 0x2810011u;
+        const Vec3 start = server ? Vec3{pos[0], pos[1], pos[2] + viewHeight} : Vec3{pos[0], pos[1], tOrigin[2]};
+        const Vec3 end = server ? Vec3{pos[0], pos[1], pos[2] - 60.0f} : pos;
+        const TraceResult tr = collision_->trace(start, end, {0, 0, 0}, {0, 0, 0}, mask, e.number);
+        if (tr.fraction < 1.0f) pos[2] = start[2] + (end[2] - start[2]) * tr.fraction;
+    }
+    origin = pos;
+    return true;
+}
+
 // The pose of a client on a turret (MP 0x4dbe60, docs/spec/mp-players.md "On a turret"): the probe of the single-player
 // gunner pose step over the height children of the turret animation node and their turret-yaw grandchildren, without
 // the actor's pitch bound.
@@ -179,24 +237,14 @@ void World::mpTurretPose(Entity& e, Entity& t, int top) {
     AnimState& an = *e.anim;
     const auto& nodes = an.tree().nodes();
     if (size_t(top) >= nodes.size() || nodes[size_t(top)].children.empty()) return;
-    // tag_weapon of the turret model with its bone controls (0x4ccd00): no tag, no pose (0x4dbf1c).
-    const auto models = entityModels(t);
-    if (models.empty()) return;
-    const HitBoxModel& m = models.front();
-    int tag = -1;
-    for (size_t i = 0; i < m.parts->bones.size() && tag < 0; ++i) {
-        std::string n = m.parts->bones[i].name;
-        for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-        if (n == "tag_weapon") tag = int(i);
-    }
-    if (tag < 0) return;
-    const std::array<float, 3> fwd = assets::rotate(m.rotation[size_t(tag)], {1.0f, 0.0f, 0.0f});
-    const float tagYaw = (fwd[0] == 0.0f && fwd[1] == 0.0f) ? 0.0f : std::atan2(fwd[1], fwd[0]) * 180.0f / 3.14159274f;
+    std::array<float, 3> tagPos{};
+    float tagYaw = 0.0f;
+    if (!turretTagWeapon(t, tagPos, tagYaw)) return;
     const float rotInc = weaponFloat(t.turret->weapon, "animHorRotateInc"); // turret weapon +0x564
     const Value tov = t.obj->get("origin"), tav = t.obj->get("angles"), eov = e.obj->get("origin");
     if (!tov.isVector() || !eov.isVector()) return;
     const Axis tAxis = anglesAxis(tav.isVector() ? tav.asVector() : Vec3{0, 0, 0});
-    const float h = axisLocal(tov.asVector(), tAxis, eov.asVector())[2] - m.position[size_t(tag)][2];
+    const float h = axisLocal(tov.asVector(), tAxis, eov.asVector())[2] - tagPos[2];
     auto setNode = [&](int n, float goal, float blendTime) {
         AnimState::SetArgs a;
         a.weight = goal;
@@ -382,10 +430,19 @@ void World::mpPlayersFrame() {
             }
         }
         // A turret animation (a command with `turretanim`) on the legs of a client on a turret: its pose from the turret
-        // (MP 0x4dc789..0x4dc797 -> 0x4dbe60, which needs the legs animation's turret flag 4, 0x4dbec1; TODO(spec): taken
-        // to be the `turretanim` modifier).
+        // (MP 0x4dc789..0x4dc797 -> 0x4dbe60, which needs the legs animation's turret flag 4, 0x4dbec1, that the parser sets
+        // for the `turretanim` modifier, 0x4f812c..0x4f8155).
         if (ctx.mounted && st.legsTurretAnim)
-            if (Entity* t = mpTurretOf(int(ci))) mpTurretPose(*e, *t, st.legsNode);
+            if (Entity* t = mpTurretOf(int(ci))) {
+                mpTurretPose(*e, *t, st.legsNode);
+                // The posed body faces as its pose does (MP 0x4dc6e6, the server 0x51c6e6). A network client also draws it at
+                // the pose's place (0x4dc616); the server's place is the turret think's (World::thinkPlayerTurret).
+                Vec3 o{}, a{};
+                if (mpTurretPlace(*e, *t, st.legsNode, false, 0.0f, o, a)) {
+                    if (mpRemote_) e->obj->set("origin", Value(o));
+                    e->obj->set("angles", Value(a));
+                }
+            }
         // The animation rate from the movement (docs/spec/mp-players.md "Animation rate from the movement", MP 0x4f9d80):
         // the legs' and the torso's animation play at the body's speed over the animation's move speed, sampled once per
         // world frame.
