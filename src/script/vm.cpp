@@ -768,7 +768,11 @@ void VM::run(Thread& t) {
 }
 
 Value VM::readRef(Thread& t, int refIndex) {
+    // A restored thread (savegame) may resume at an instruction whose reference was never built.
+    if (refIndex < 0 || size_t(refIndex) >= t.refs.size()) throw std::runtime_error("bad reference");
     Ref& r = t.refs[size_t(refIndex)];
+    if (r.kind == Ref::Local && (t.frames.empty() || r.slot < 0 || size_t(r.slot) >= t.frames.back().locals.size()))
+        throw std::runtime_error("bad local reference");
     switch (r.kind) {
     case Ref::Local: return t.frames.back().locals[size_t(r.slot)];
     case Ref::Field: return r.object->get(r.field);
@@ -784,7 +788,10 @@ Value VM::readRef(Thread& t, int refIndex) {
 }
 
 void VM::writeRef(Thread& t, int refIndex, Value v) {
+    if (refIndex < 0 || size_t(refIndex) >= t.refs.size()) throw std::runtime_error("bad reference");
     Ref& r = t.refs[size_t(refIndex)];
+    if (r.kind == Ref::Local && (t.frames.empty() || r.slot < 0 || size_t(r.slot) >= t.frames.back().locals.size()))
+        throw std::runtime_error("bad local reference");
     switch (r.kind) {
     case Ref::Local: t.frames.back().locals[size_t(r.slot)] = std::move(v); return;
     case Ref::Field: r.object->set(r.field, std::move(v)); return;
