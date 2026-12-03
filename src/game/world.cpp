@@ -1589,7 +1589,7 @@ bool World::cheatToggle(bool& flag, const char* on, const char* off) {
         return false;
     }
     flag = !flag;
-    print(flag ? on : off);
+    if (const char* msg = flag ? on : off) print(msg);
     return true;
 }
 
@@ -1606,6 +1606,27 @@ bool World::cheatToggleFlag(const char* key, const char* on, const char* off) {
 
 bool World::cheatGod() { return cheatToggleFlag("$godmode", "GAME_GODMODE_ON", "GAME_GODMODE_OFF"); }
 bool World::cheatDemigod() { return cheatToggleFlag("$demigod", "GAME_DEMI_GODMODE_ON", "GAME_DEMI_GODMODE_OFF"); }
+
+// openiw2: the god cycle key (F10 by default, command iw2_godmode) steps god on -> demigod on -> off. It runs the cheat gate
+// of the god command (sv_cheats, alive) and prints one message per step: GAME_GODMODE_ON, GAME_DEMI_GODMODE_ON, then
+// GAME_GODMODE_OFF when the player can die again.
+bool World::cheatGodCycle() {
+    bool probe = false;
+    if (!cheatToggle(probe, nullptr, nullptr) || !player_) return false; // the gate prints its own refusal
+    const auto print = [this](const char* key) { clientCommands_.push_back({"print", key}); };
+    if (playerFlag("$godmode")) {
+        player_->obj->set("$godmode", Value(false));
+        player_->obj->set("$demigod", Value(true));
+        print("GAME_DEMI_GODMODE_ON");
+    } else if (playerFlag("$demigod")) {
+        player_->obj->set("$demigod", Value(false));
+        print("GAME_GODMODE_OFF");
+    } else {
+        player_->obj->set("$godmode", Value(true));
+        print("GAME_GODMODE_ON");
+    }
+    return true;
+}
 bool World::cheatNotarget() { return cheatToggleFlag("$notarget", "GAME_NOTARGETON", "GAME_NOTARGETOFF"); }
 
 int World::playerPmType() const {

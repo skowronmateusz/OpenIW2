@@ -1156,6 +1156,7 @@ public:
     // EV_GRENADE_SUICIDE (0xc8, 0x4e776b: health 0 and player_die unless god / demigod): World::playerGrenadeInHand.
     bool cheatGod();
     bool cheatDemigod();
+    bool cheatGodCycle(); // F10: god on -> demigod on -> off, one message per step
     bool godOn() const { return playerFlag("$godmode"); }
     bool demigodOn() const { return playerFlag("$demigod"); }
     bool cheatNotarget();

@@ -13469,9 +13469,7 @@ int main(int argc, char** argv) {
             hudViewHeight = ps.viewHeight;
             if (world && world->player() && pendingF10) {
                 pendingF10 = false;
-                if (world->godOn()) { if (world->cheatGod()) world->cheatDemigod(); } // god -> demigod (the gate was checked by the first call)
-                else if (world->demigodOn()) world->cheatDemigod();                    // demigod -> off
-                else world->cheatGod();                                                // off -> god
+                world->cheatGodCycle(); // god on -> demigod on -> off
             }
             if (world && world->player() && (pendingGod || pendingDemigod || pendingNotarget)) {
                 if (pendingGod) world->cheatGod();

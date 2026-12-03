@@ -151,7 +151,19 @@ int main() {
             if (!w.player()) return 1;
             w.cvars["sv_cheats"] = "1";
             if (mode == God) CHECK(w.cheatGod());
-            if (mode == Cycled) CHECK(w.cheatGod() && w.cheatGod() && w.cheatDemigod() && w.cheatDemigod());
+            if (mode == Cycled) {
+                // F10 (World::cheatGodCycle): god on -> demigod on -> off, one message per step.
+                const auto step = [&w](const char* msg, bool god, bool demi) {
+                    (void)w.takeClientCommands();
+                    CHECK(w.cheatGodCycle());
+                    const auto cmds = w.takeClientCommands();
+                    CHECK(cmds.size() == 1 && cmds[0].name == "print" && cmds[0].arg == msg);
+                    CHECK(w.godOn() == god && w.demigodOn() == demi);
+                };
+                step("GAME_GODMODE_ON", true, false);
+                step("GAME_DEMI_GODMODE_ON", false, true);
+                step("GAME_GODMODE_OFF", false, false);
+            }
             if (mode == Restored) {
                 w.player()->obj->set("$demigod", iw2::script::Value(true)); // as a saved game written in demigod restores it
                 CHECK(w.demigodOn() && w.playerDemigod());
