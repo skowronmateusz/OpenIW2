@@ -362,9 +362,16 @@ next to its name) looks the model up in the model index table (0x50e310) and sto
 data (+0x273c); `getviewmodel` (around 0x52afdc) returns the model configstring of that index. The client end-of-frame
 path (0x500f80, at 0x501084) copies it into the player state's `viewModel` (ps+0xe4, an 8-bit netfield), so the client
 gets the hands of the character the gametype gave the player. The MP character scripts set it per nationality and
-map (`character/mp_*.gsc`, through `maps/mp/_utility.gsc:176` after `spawn`): cloth for the Americans and the
-Afrika Korps, `viewmodel_hands_german` / `_german_winter`, British, British bare and Russian hands elsewhere, while
+map (`character/mp_*.gsc`, through `maps/mp/_utility.gsc:176` after `spawn`): cloth for the Americans,
+`viewmodel_hands_german` / `_german_winter` for the Germans in Europe, British bare for both sides in Africa
+(`character/mp_german_africa.gsc:8`, `mp_british_africa_*.gsc:8`), British and Russian hands elsewhere, while
 every MP weapon file names `viewmodel_hands_cloth` as handModel.
+
+`maps/mp/_utility.gsc:155` (saveModel) reads the hands back with `getviewmodel` into `pers["savedmodel"]`, and
+`_utility.gsc:176` (loadModel) sets them again on every later spawn (`tdm.gsc:531` and the other gametypes); the saved
+model is dropped on a team change (`_teams.gsc:283`, `tdm.gsc:990`). A missing `getviewmodel` therefore loses the
+nation's hands from the second spawn on. OpenIW2 returns the stored model, or "" when none is set (TODO(spec): the
+value for an unset index).
 
 OpenIW2: an MP game draws the local player's hands from the model its script set (`game::viewHandsModel`, the
 `$viewmodel` the builtin stores), the weapon's handModel when none is set; single player keeps the weapon's handModel.

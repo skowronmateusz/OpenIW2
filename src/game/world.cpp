@@ -2035,6 +2035,13 @@ void World::registerBuiltins() {
         if (c.self.isObject()) c.self.asObject()->set("$viewmodel", c.arg(0));
         return Value();
     });
+    // getviewmodel(): the model setviewmodel stored ("" when none is set; docs/spec/weapons.md "Multiplayer hands model").
+    // maps/mp/_utility.gsc saveModel keeps it in pers["savedmodel"] and loadModel sets it again on every later spawn.
+    vm_.registerBuiltin("getviewmodel", [](CallContext& c) {
+        if (c.self.isObject())
+            if (const Value v = c.self.asObject()->get("$viewmodel"); v.isString()) return v;
+        return Value(std::string());
+    });
     vm_.registerBuiltin("clearenemy", [](CallContext& c) {
         if (c.self.isObject()) c.self.asObject()->set("enemy", Value());
         return Value();
