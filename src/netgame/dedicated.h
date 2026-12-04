@@ -22,7 +22,7 @@ struct DedicatedSettings {
     int maxClients = -1;   // sv_maxclients (-1: the cvar, default 8)
     int seconds = 0;       // stop after this many seconds (0: until quit)
     int bots = 0;          // bots added on every map
-    int botSkill = 3;
+    int botSkill = 1;
     bool readStdin = true; // console lines from stdin
     // Cvars set after the default configuration and before the start-up commands (the menu's or --cvar values).
     std::vector<std::pair<std::string, std::string>> cvars;

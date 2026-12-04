@@ -129,7 +129,7 @@ iw2server <main-dir> [<map> [<gametype>]] [options] [+command args ...]
 | `--port N` | 28960 | 0-65535 (0 = free port) |
 | `--maxclients N` | 8 | 1-64, players and bots together; a change waits for the next map |
 | `--bots N` | 0 | 0-31, as many as the free slots allow |
-| `--bot-skill N` | 3 | 0 recruit ... 3 veteran |
+| `--bot-skill N` | 1 | 0 recruit ... 3 veteran |
 | `--weapons LIST` | all | `rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun`, `grenades` |
 | `--scorelimit N`, `--timelimit MIN`, `--roundlimit N` | per gametype | 0 = no limit |
 | `--cvar name=value` | | any cvar, repeatable |

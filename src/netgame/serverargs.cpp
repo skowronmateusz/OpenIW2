@@ -56,7 +56,7 @@ const std::vector<std::string>& serverGametypes() {
 
 bool parseServerArgs(const std::vector<std::string>& args, ServerArgs& out) {
     DedicatedSettings& s = out.settings;
-    s.botSkill = 3;
+    s.botSkill = 1;
     size_t i = 0;
     if (args.empty()) {
         out.error = "missing <main-dir>";
@@ -193,7 +193,7 @@ std::string serverUsage() {
         "  --maxclients N       player slots 1..64 including bots (default 8); also +set sv_maxclients N.\n"
         "                       A change while the server runs (set sv_maxclients) waits for the next map\n"
         "  --bots N             add N bots on every map, 0..31, as many as the slots allow (default 0)\n"
-        "  --bot-skill N        bot skill 0..3: recruit, regular, hardened, veteran (default 3)\n"
+        "  --bot-skill N        bot skill 0..3: recruit, regular, hardened, veteran (default 1)\n"
         "  --weapons LIST       allowed weapon classes, comma separated: rifle, bolt, sniper, smg, mg, shotgun,\n"
         "                       grenades, or all (default: all). At least one weapon class is needed and every\n"
         "                       nation must keep a weapon, e.g. --weapons bolt,sniper,grenades\n"

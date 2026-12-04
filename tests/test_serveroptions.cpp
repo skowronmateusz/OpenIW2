@@ -144,7 +144,7 @@ void commandLine() {
     netgame::ServerArgs d;
     CHECK(parse({"/main", "mp_toujane"}, d));
     CHECK(d.settings.gametype.empty() && d.settings.port == -1 && d.settings.maxClients == -1 && d.settings.bots == 0 &&
-          d.settings.botSkill == 3 && d.settings.scoreLimit == -1 && d.settings.timeLimit < 0 && d.settings.roundLimit == -1 &&
+          d.settings.botSkill == 1 && d.settings.scoreLimit == -1 && d.settings.timeLimit < 0 && d.settings.roundLimit == -1 &&
           d.settings.overrideCvars.empty() && d.settings.readStdin);
     // Grenades off when the list has no grenades.
     netgame::ServerArgs g;

@@ -32,7 +32,7 @@ code 2, so nothing starts half configured.
 | `--port N` | whole number | 28960 | 0..65535 (0 picks a free port). Also `+set net_port N` |
 | `--maxclients N` | whole number | 8 | 1..64, as in the original game. Players and bots share these slots. Also `+set sv_maxclients N`; a change while a map runs waits for the next map, see [Player slots](#player-slots) |
 | `--bots N` | whole number | 0 | 0..31. Added on every map, as many as the slots allow |
-| `--bot-skill N` | whole number | 3 | 0..3, see [Bots](#bots) |
+| `--bot-skill N` | whole number | 1 | 0..3, see [Bots](#bots) |
 | `--weapons LIST` | list | everything allowed | `rifle`, `bolt`, `sniper`, `smg`, `mg`, `shotgun`, `grenades`, `all`, comma separated. See [Weapon classes](#weapon-classes) |
 | `--scorelimit N` | whole number | 50 dm, 300 tdm, 10 sd, 5 ctf, 600 hq | 0..100000, 0 = no limit. See [Score and time limits](#score-and-time-limits) |
 | `--timelimit MIN` | number | 30 (sd: 0) | 0..1440 minutes, decimals allowed (7.5), 0 = no limit |

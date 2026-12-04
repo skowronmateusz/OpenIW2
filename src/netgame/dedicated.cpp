@@ -51,7 +51,7 @@ public:
     iw2::net::Server* server = nullptr;
     WorldGame* game = nullptr;
     int bots = 0;          // --bots: bots added on every map
-    int botSkill = 3;
+    int botSkill = 1;
     DedicatedSettings limits; // scoreLimit / timeLimit / roundLimit of the command line
     bool quitRequested = false;
 
