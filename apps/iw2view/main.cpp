@@ -11608,7 +11608,7 @@ int main(int argc, char** argv) {
                 if (world->multiplayer()) {
                     script::Vec3 eye, ang;
                     const int fol = world->mpFollowing(world->mpLocalClient());
-                    if (fol >= 0 && world->mpClientView(fol, eye, ang)) {
+                    if (fol >= 0 && world->mpClientViewLerp(fol, lerpFrac, eye, ang)) { // between server frames on the render time
                         cam.pos = {eye[0], eye[1], eye[2]};
                         cam.pitch = ang[0];
                         cam.yaw = ang[1];
@@ -13324,7 +13324,7 @@ int main(int argc, char** argv) {
                 }
                 if (mpFollow >= 0) { // following: the target's view (its player state is copied over the spectator's, 0x80f6916)
                     script::Vec3 eye, ang;
-                    if (world->mpClientView(mpFollow, eye, ang)) {
+                    if (world->mpClientViewLerp(mpFollow, lerpFrac, eye, ang)) { // between server frames on the render time
                         cam.pos = {eye[0], eye[1], eye[2]};
                         cam.pitch = ang[0];
                         cam.yaw = ang[1];
@@ -13339,6 +13339,13 @@ int main(int argc, char** argv) {
                                 cam.yaw += j[1];
                             }
                         }
+                        static const bool followTrace = std::getenv("IW2_FOLLOW_TRACE") != nullptr; // tests/iw2view_followsmooth.sh
+                        if (followTrace)
+                            log::tracef("follow", "fwtrace frame=%lld t=%lld lerp=%.3f client=%d pos=%.3f,%.3f,%.3f ang=%.3f,%.3f turret=%d aim=%.3f,%.3f\n",
+                                        static_cast<long long>(renderFrameNo), static_cast<long long>(world->timeMs()), double(lerpFrac), mpFollow, // [server time]
+                                        double(cam.pos.x), double(cam.pos.y), double(cam.pos.z), double(cam.pitch), double(cam.yaw),
+                                        followTurretPose.frame == renderFrameNo ? followTurretPose.entity : -1,
+                                        double(followTurretPose.pitch), double(followTurretPose.yaw));
                     }
                 }
                 // Dead view (cgame 0x4ae2f5: pm_type ≥ 4): pitch −15, roll 40, yaw the player state's dead yaw (ps+0x10c, read at
@@ -14282,6 +14289,11 @@ int main(int argc, char** argv) {
                     } else if (k.rfind("mpdamage:", 0) == 0 && world && world->multiplayer()) { // mpdamage:victim:attacker:amount (MP damage path)
                         int v = -1, a = -1, n = 0;
                         if (std::sscanf(k.c_str() + 9, "%d:%d:%d", &v, &a, &n) == 3) world->mpDebugDamage(v, a, n, "MOD_RIFLE_BULLET");
+                    } else if (k == "spectatefollow" && world && world->multiplayer()) { // the local client joins the spectators and follows the next player
+                        world->mpMenuResponse(world->mpLocalClient(), world->vm().game()->get("menu_team").toString(), "spectator");
+                        world->frame();
+                        const bool ok = world->mpFollowCycle(world->mpLocalClient(), 1);
+                        std::cout << "spectatefollow: " << (ok ? world->mpFollowing(world->mpLocalClient()) : -1) << "\n";
                     } else if (k == "togglemenu" && world && world->multiplayer()) { // the ESC binding of default_mp.cfg
                         mpToggleMenu();
                     } else if (k.rfind("botgun:", 0) == 0 && world && world->multiplayer()) { // botgun:<turret>:<stance>: the first bot gets on that gun

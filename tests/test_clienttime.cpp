@@ -1,6 +1,7 @@
 // The client's per-frame clock (docs/spec/net.md section 10 "Frame clock"), and one check per class of effect read on it. The
 // frame loop below repeats the accumulate / tick / fraction steps of the viewer's main loop with the same helpers.
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <optional>
@@ -204,9 +205,36 @@ void trajectorySpan() {
     RemoteView::trajectoryAt(ea, &eb, 920, o, 50);
     CHECK(o[0] > 905.0f); // negative control: a 50 ms search on these snapshots runs past the base
 }
+
+// The network follow view between two followed snapshots (docs/spec/mp-spectate.md "Interpolation of the followed
+// view"): origin and view height lerped, yaw the shorter way; another followed client or a toggled teleport bit gives the
+// newer state at every fraction.
+void followLerp() {
+    using netgame::RemoteView;
+    auto ps = [](float x, float yaw, int client, int eflags) {
+        net::ClientSnapshot s;
+        s.ps.assign(1600, 0);
+        auto putI = [&](int off, int32_t v) { std::memcpy(s.ps.data() + off, &v, 4); };
+        auto putF = [&](int off, float v) { std::memcpy(s.ps.data() + off, &v, 4); };
+        putI(12, 0x400000); // pm_flags: following
+        putF(20, x);
+        putF(236, yaw);
+        putF(248, 60.0f);
+        putI(204, client);
+        putI(160, eflags);
+        return s;
+    };
+    float e[3], a[3];
+    const auto s0 = ps(0.0f, 170.0f, 3, 0), s1 = ps(100.0f, -170.0f, 3, 0);
+    CHECK(RemoteView::followView(s0, s1, 0.25f, e, a));
+    CHECK(std::fabs(e[0] - 25.0f) < 1e-3f && std::fabs(e[2] - 60.0f) < 1e-3f && std::fabs(std::remainder(a[1] - 175.0f, 360.0f)) < 1e-3f);
+    CHECK(RemoteView::followView(s0, ps(100.0f, -170.0f, 4, 0), 0.25f, e, a) && std::fabs(e[0] - 100.0f) < 1e-3f); // target switch
+    CHECK(RemoteView::followView(s0, ps(100.0f, -170.0f, 3, 2), 0.25f, e, a) && std::fabs(e[0] - 100.0f) < 1e-3f); // respawn
+}
 } // namespace
 
 int main() {
+    followLerp();
     clockRules();
     impulses();
     spring();

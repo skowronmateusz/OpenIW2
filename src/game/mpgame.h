@@ -54,6 +54,15 @@ struct MpClient {
     int followClient = -1;
     bool following = false;
     uint32_t spectateOldButtons = 0;
+    // The client's view at the end of the last two server frames (World::mpRecordClientViews): a follower draws it
+    // interpolated between them on the render time (docs/spec/mp-spectate.md "Interpolation of the followed view").
+    struct ViewSample {
+        bool valid = false;
+        script::Vec3 eye{}, angles{};
+        int spawnCount = 0;
+        int64_t timeMs = 0;
+    };
+    ViewSample viewPrev, viewCur;
     // The client's last weapon fire (the event that pings the compass): the bots hear it (docs/spec/mp-bots.md).
     int64_t lastShotMs = -100000;
     // pingPlayer (docs/spec/mp-chat.md "Compass ping"): the level time until which the entity flag 0x400000 stays set.

@@ -1244,6 +1244,8 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(iw2viewgunner_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view gunner: ok" TIMEOUT 600)
   add_test(NAME iw2viewkillcamturret_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_killcamturret.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
   set_tests_properties(iw2viewkillcamturret_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view killcamturret: ok" TIMEOUT 600)
+  add_test(NAME iw2viewfollowsmooth_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_followsmooth.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} ${CMAKE_BINARY_DIR}/navcache)
+  set_tests_properties(iw2viewfollowsmooth_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view followsmooth: ok" TIMEOUT 600)
   endif()
   # The server's session log (docs/logging.md); the log folder is a temp folder, never the real one.
   add_test(NAME iw2server_log COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2server_log.sh $<TARGET_FILE:iw2server>

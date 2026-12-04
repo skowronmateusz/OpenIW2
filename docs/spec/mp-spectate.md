@@ -160,8 +160,33 @@ the screen shake evaluated at that origin on the client render time, and leave t
 The view angles the followed gun is aimed by and the aim its archived entity state holds differ by what the gunner
 turned in about a server frame (the turret think takes the angles of the command before; at most 1.2° for a bot
 sweeping its arcs in the window test), so the replayed muzzle flash stays on the drawn barrel. The host's follow view
-of a live client (not a killcam) takes that client's view angles and origin as the server frame left them, so its
-camera itself moves in steps of a server frame, for any followed client; that is not changed here.
+of a live client (not a killcam) interpolates that client's view between server frames (next section).
+
+### Interpolation of the followed view
+
+VAs in the patch 1.3 MP executable. Before the view is built, the cgame's player state is made (0x4deae0). With demo
+playback (0x14ee088) or a snapshot whose pm_flags (ps +0xc) have 0x400000 (following) it does not predict: it calls
+0x4de7c0 with 0 as argument (0x4def02). That function copies the newer snapshot's whole player state, and when the next
+snapshot is later than the current one (+0x8 compared, 0x4de80f), interpolates on the cgame's frame fraction (0x1513c28):
+the bob cycle with its wrap at 256, the origin (lerped per axis), and, while the argument is 0, the view angles through
+the angle lerp 0x429b00 (the shorter way round). So a followed player (and a killcam) moves on every rendered frame,
+not in steps of a server frame. No check of the followed client or of the teleport bit is in that path; the two
+snapshots are those the interpolation of the entities also uses.
+
+openiw2:
+- Host (listen server): `World::mpRecordClientViews` keeps every client's view (mpClientView) at the end of the last two
+  server frames; `World::mpClientViewLerp` gives it for a rendered frame on the render fraction (origin lerped, angles the
+  shorter way). iw2view's follow camera uses it, and the followed gunner's turret view (`mpClientTurretView`) is computed
+  from those interpolated angles, so the gun stays rigid with the camera.
+- Network client: `netgame::RemoteView::followView` lerps the followed player state of the two snapshots around the
+  drawn time (origin, view height, angles the shorter way), for the follow view and the killcam.
+- openiw2 choice, not read in the original: both snap to the newer state instead of interpolating across a respawn (the
+  spawn count / the teleport bit 2 of eFlags toggled) or, on the network client, a change of followed client (ps
+  clientNum, +204); on the host a change of target needs nothing, each client's own two views are lerped.
+Tests: `tests/test_mpspectate.cpp` (between two server frames: equal steps, yaw across ±180 the short way, the newer view
+across a respawn), `tests/test_clienttime.cpp` (network lerp, target switch, respawn), `tests/iw2view_followsmooth.sh`
+(ctest `iw2viewfollowsmooth_e2e`: the host's follow camera of a bot sweeping an MG42 moves in every rendered frame within
+a server frame, and the gun turns with it).
 
 What was wrong before: in the host's killcam the followed gun was drawn turning, within every server frame, from where
 the live gun had pointed before the last server frame to where the archived gun pointed in the shown frame, because the

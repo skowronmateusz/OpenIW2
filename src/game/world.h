@@ -595,6 +595,11 @@ public:
     void mpStopFollow(int client);
     bool mpSpectateAllowed(int client, int bit) const;
     bool mpClientView(int client, Vec3& eye, Vec3& angles);
+    // The view of `client` for a rendered frame `lerpFrac` (0..1) of the way from the previous server frame to the last
+    // one: origin lerped, angles by the shorter way; the last frame's view alone across a respawn or a gap in the
+    // record (docs/spec/mp-spectate.md "Interpolation of the followed view"). Feed it to mpClientTurretView for a gunner.
+    bool mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles);
+    void mpRecordClientViews(); // end of a server frame: every client's view for mpClientViewLerp
     // The view origin of a client on a map turret (docs/spec/mp-spectate.md "The view of a turret user"): tag_player of
     // the turret entity `turretEntity` with the gun at `aim` (pitch, yaw relative to the turret's angles; null: as the
     // turret is aimed now). False without that turret or the tag.

@@ -340,6 +340,35 @@ int main() {
         CHECK(std::fabs(eye[2] - (o[2] + 40.0f)) < 1e-3f);
         CHECK(std::fabs(ang[0] - 12.0f) < 1e-3f && std::fabs(ang[1] - 34.0f) < 1e-3f);
     }
+    // The followed view between two server frames (docs/spec/mp-spectate.md "Interpolation of the followed view"): origin
+    // lerped and angles the shorter way on the render fraction, continuous, the newer frame at 1; a respawn is not
+    // interpolated across.
+    {
+        iw2::game::Vec3 e0, a0, e1, a1, e, a;
+        w.mpSetView(c[1], {0.0f, 170.0f, 0.0f}, 60.0f);
+        run(w, 1);
+        CHECK(w.mpClientViewLerp(c[1], 1.0f, e0, a0));
+        w.mpSetView(c[1], {10.0f, -170.0f, 0.0f}, 40.0f); // 20 degrees of yaw across +-180
+        run(w, 1);
+        CHECK(w.mpClientViewLerp(c[1], 1.0f, e1, a1));
+        CHECK(near(std::remainder(a1[1], 360.0f), -170.0f) && near(e1[2] - e0[2], -20.0f, 0.5f));
+        CHECK(w.mpClientViewLerp(c[1], 0.0f, e, a) && near(a[1], 170.0f) && near(e[2], e0[2]));
+        float lastYaw = 170.0f, lastZ = e0[2];
+        for (int i = 1; i <= 10; ++i) { // continuous: equal steps, the yaw rising through 180, never back across 0
+            const float f = float(i) / 10.0f;
+            CHECK(w.mpClientViewLerp(c[1], f, e, a));
+            const float yaw = std::remainder(a[1], 360.0f);
+            CHECK(near(std::remainder(yaw - lastYaw, 360.0f), 2.0f, 0.01f));
+            CHECK(near(e[2] - lastZ, (e1[2] - e0[2]) / 10.0f, 0.05f));
+            CHECK(near(a[0], 10.0f * f, 0.01f));
+            lastYaw = yaw, lastZ = e[2];
+        }
+        // A respawn between the two frames: the newer view at every fraction.
+        auto& rec = const_cast<MpClient&>(w.mpState().clients[size_t(c[1])]); // a spawn's count, as ClientSpawn sets it
+        rec.viewPrev.spawnCount -= 1;
+        CHECK(w.mpClientViewLerp(c[1], 0.0f, e, a) && near(std::remainder(a[1], 360.0f), -170.0f) && near(e[2], e1[2]));
+        rec.viewPrev.spawnCount += 1;
+    }
     // Intermission: endMap (dm.gsc:598) puts every client in session state intermission.
     w.vm().start("maps/mp/gametypes/dm", "endMap", {}, Value(w.vm().level()));
     w.vm().drainReady();

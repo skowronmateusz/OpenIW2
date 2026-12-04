@@ -181,7 +181,10 @@ bool RemoteView::followView(const net::ClientSnapshot& a, const net::ClientSnaps
     // The newer snapshot no longer follows: the drawn time is still in the replay, the view stays on the last followed state.
     const net::ClientSnapshot& to = following(b) ? b : a;
     const net::ClientSnapshot& from = following(a) ? a : b;
-    const float f = std::clamp(frac, 0.0f, 1.0f);
+    float f = std::clamp(frac, 0.0f, 1.0f);
+    // openiw2: another followed client (ps clientNum, +204) or a respawn (the teleport bit 2 of eFlags, +160, toggled by
+    // every spawn) is not interpolated across: the newer state alone (docs/spec/mp-spectate.md).
+    if (getI(from.ps, 204) != getI(to.ps, 204) || ((getI(from.ps, 160) ^ getI(to.ps, 160)) & 2)) f = 1.0f;
     for (int i = 0; i < 3; ++i) {
         const float o0 = getF(from.ps, 20 + 4 * i), o1 = getF(to.ps, 20 + 4 * i);
         const float a0 = getF(from.ps, 232 + 4 * i), a1 = getF(to.ps, 232 + 4 * i);

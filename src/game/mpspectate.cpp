@@ -158,6 +158,39 @@ bool World::mpClientView(int client, Vec3& eye, Vec3& angles) {
     return true;
 }
 
+// The cgame draws a followed player state interpolated between the two snapshots around the drawn time (0x4de7c0 from
+// 0x4deae0 when the snapshot's pm_flags have 0x400000): origin lerped, view angles by LerpAngle (0x429b00). The host's
+// follower does the same with the views of the last two server frames.
+void World::mpRecordClientViews() {
+    for (size_t i = 0; i < mp_->clients.size(); ++i) {
+        MpClient& cl = mp_->clients[i];
+        cl.viewPrev = cl.viewCur;
+        cl.viewCur = {};
+        Vec3 eye, angles;
+        if (cl.state == MpClientState::Free || !cl.ent || !mpClientView(int(i), eye, angles)) continue;
+        cl.viewCur = {true, eye, angles, cl.spawnCount, timeMs_};
+    }
+}
+
+bool World::mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles) {
+    if (!mpClientView(client, eye, angles)) return false;
+    const MpClient& cl = mp_->clients[size_t(client)];
+    if (cl.ent == player_ || !cl.viewCur.valid) return true;
+    const MpClient::ViewSample &p = cl.viewPrev, &c = cl.viewCur;
+    // openiw2: no interpolation across a respawn (the teleport bit of the spawn) or a missing frame.
+    if (!p.valid || p.spawnCount != c.spawnCount || c.timeMs - p.timeMs != kServerFrameMs) {
+        eye = c.eye;
+        angles = c.angles;
+        return true;
+    }
+    const float f = std::clamp(lerpFrac, 0.0f, 1.0f);
+    for (size_t k = 0; k < 3; ++k) {
+        eye[k] = p.eye[k] + (c.eye[k] - p.eye[k]) * f;
+        angles[k] = p.angles[k] + std::remainder(c.angles[k] - p.angles[k], 360.0f) * f;
+    }
+    return true;
+}
+
 uint32_t World::mpClientButtons(int client) const {
     const MpClient& cl = mp_->clients[size_t(client)];
     return cl.ent == player_ ? playerCmd_.buttons : cl.buttons;

@@ -914,6 +914,7 @@ void World::frame(bool advanceTime) {
     trimCorpses();      // 0x4db159
     runDeathScreen();
     processSaves(); // 0x44a230 at the server frame end (0x44a91f), after G_RunFrame and before the snapshot
+    if (mp_) mpRecordClientViews(); // the views a follower interpolates (src/game/mpspectate.cpp)
     if (mp_) mpKillcamEndFrame(); // spectator follow, archivetime trimming and the frame archive (src/game/mpkillcam.cpp)
     if (mp_ && (mp_->restartState == 1 || mp_->restartQueued)) mpFastRestart(); // the queued fast_restart (map_restart, src/game/mpgametypes.cpp)
 }
