@@ -120,10 +120,64 @@ and the network follow view (`World::mpKillcamViewOrigin`, used by iw2view's kil
 followed body's origin plus its view height. Measured with a bot sweeping each of the 30 usable guns of the shipped maps,
 that was up to 16 units above the gun's `tag_player` (by the height of the floor below the gun) and 6 to 7 beside it,
 and up to 25 above and 29 beside it for a gunner hanging in the air (docs/spec/mp-players.md "Ladder and mantle move types"): the
-killcam of a kill from a machine gun looked down on the gun, as if the gunner stood higher than the gun. For the local killcam the
-turret's aim is the archived one of the shown frame (`MpKillcamView::turretAim`); a network client's copy of the turret
-is aimed by the snapshots it is shown. Test: `tests/test_mpkillcam_turret.cpp` (the view origin of the host's and the
+killcam of a kill from a machine gun looked down on the gun, as if the gunner stood higher than the gun. The gun is aimed by the shown view (next section). Test: `tests/test_mpkillcam_turret.cpp` (the view origin of the host's and the
 network client's killcam of a gunner is the turret's tag_player at the aim it had then; a walk past the gun keeps the eye).
+
+### The gun, the jitter and the shake in that view
+
+VAs in the patch 1.3 MP executable.
+- **The gun.** The pose of a turret entity (0x4cc3d0) sets three bone controls of its model. For the turret the cgame's
+  player state is locked to (eFlags 0x300 bit and viewLockEntity equal to the entity's number, 0x4cc405..0x4cc415) the
+  pitch and the yaw are this frame's view angles (0x1516648, 0x151664c) minus the entity's drawn angles (+0x1f8, +0x1fc;
+  0x4cc417..0x4cc440, the angle difference 0x429b70). For every other turret they are the entity state's angles2
+  (+0x158, +0x15c; 0x4cc445..0x4cc46f): the call that would interpolate them (0x429b00) gets the same value as both
+  ends, so an unlocked turret is drawn at what its entity state holds. TODO(spec): [stays: the writers of the client
+  entity's state +0x158 are not read] whether that state changes only with a snapshot, i.e. whether an unlocked turret
+  turns in steps; iw2view smooths a live unlocked turret between two server frames and draws the turrets of an
+  archived frame at that frame's aim. The player state is the followed one in a follow view and
+  a killcam, so there too the gun is aimed by the view of the rendered frame: gun and camera turn as one, and the
+  barrel keeps its place in the picture however far apart the snapshots are.
+- **The order.** 0x4cf5a0 reads `tag_player` (which poses the turret with the view angles as they are then) and only
+  afterwards adds the fire jitter to the view angles (0x4cf620..0x4cf676: viewLockMode 2, not third person; a random
+  pitch of up to the weapon's vertViewJitter, a random yaw of up to horizViewJitter, fresh in every rendered frame).
+  The server sets viewLockMode to 1 in every think of a used turret and to 2 in a think that fired
+  (docs/spec/turrets.md), and a followed or archived player state carries that value as it was. So the view jitters
+  against the gun on the frames of the shots and on no other.
+- **No hand weapon kick.** The view kick of the hand weapon is added inside the first-person offsets function
+  (0x4ceebf..0x4cef21), which a turret user's view skips whole (0x4cee27).
+- **The screen shake.** A turret's fire event (EV_FIRE_WEAPON_MG42) starts a shake of scale 0.05, 100 ms, radius 100
+  at the turret (0x4e1298..0x4e12a6 into 0x4cb210). The shakes are applied after the offsets, in every view
+  (0x4cb330 at 0x4cfb33): each of the four slots is weighed by its age on the cgame's time and by the distance of the
+  view origin, the turret's `tag_player` here, from its place (0x4cb170). In a killcam the events are those of the
+  shown frames (docs/spec/mp-hud.md "Turrets in the killcam"), so the picture shakes with the shown shots only.
+
+openiw2: `World::mpTurretViewAt` gives the view of a turret user for a rendered frame from the view angles: the aim
+(view angles minus the turret's angles), the view origin (`tag_player` at that aim), and whether the view jitters
+(viewLockMode 2) with the weapon's two jitter angles; `mpKillcamTurretView` for a killcam or follow view,
+`mpClientTurretView` for a client of the host's world. iw2view's killcam camera and its follow camera take the origin
+from it, draw that turret at its aim (as the own turret is drawn at the own view's), add the jitter while it says so, add
+the screen shake evaluated at that origin on the client render time, and leave the hand weapon's view kick out.
+The view angles the followed gun is aimed by and the aim its archived entity state holds differ by what the gunner
+turned in about a server frame (the turret think takes the angles of the command before; at most 1.2° for a bot
+sweeping its arcs in the window test), so the replayed muzzle flash stays on the drawn barrel. The host's follow view
+of a live client (not a killcam) takes that client's view angles and origin as the server frame left them, so its
+camera itself moves in steps of a server frame, for any followed client; that is not changed here.
+
+What was wrong before: in the host's killcam the followed gun was drawn turning, within every server frame, from where
+the live gun had pointed before the last server frame to where the archived gun pointed in the shown frame, because the
+front end's smoothing of the turrets (its record of each turret's aim before the last server frame) was not set aside
+with the rest of the live interpolation state. With the live gunner still on the gun and looking elsewhere than in the
+shown frame, the barrel jumped back and forth across the picture twenty times a second for the whole killcam, firing or
+not. The camera, at `tag_player` of the gun at the archived aim interpolated between two frames, and the gun, drawn at
+another aim, also moved against each other. The screen shake was evaluated at the spectator's own place and then
+overwritten by the killcam camera, and the jitter was not applied to a followed view at all, so the shots themselves
+did not shake the killcam.
+Tests: `tests/test_mpkillcam_turret.cpp` (killcam Z: the gunner turns the gun without firing, then fires; in every
+rendered sample the aim is the view's and the view origin the gun's `tag_player` at it, the aim advances evenly between
+server frames, no shake starts and the jitter is off while the shown gunner does not fire, one shake per shown shot
+and the jitter on the frames of the shots; the same for the network client's killcam; the gunner's own snapshots carry
+viewLockMode 2 only in frames its turret fired) and `tests/iw2view_killcamturret.sh` (ctest `iw2viewkillcamturret_e2e`:
+the drawn gun against the final camera of every rendered killcam frame in the game window).
 
 ## Dead view
 

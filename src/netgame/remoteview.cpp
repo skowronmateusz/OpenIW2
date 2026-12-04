@@ -297,19 +297,6 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
                     v.turretEntity = e->number;
                     break;
                 }
-        // The turret's aim in the drawn pair (angles2 of its entity state), so the view origin, the turret's tag_player,
-        // moves with the drawn time and not with the client world's copy of the gun (docs/spec/mp-spectate.md "The view
-        // of a turret user").
-        if (const auto tb = b.entities.find(lockEnt); tb != b.entities.end()) {
-            v.turretAimValid = true;
-            v.turretAim[0] = getF(tb->second, 104);
-            v.turretAim[1] = getF(tb->second, 108);
-            if (const auto ta = a.entities.find(lockEnt); &b == &newer && following(a) && ta != a.entities.end())
-                for (int i = 0; i < 2; ++i) {
-                    const float from = getF(ta->second, 104 + 4 * i);
-                    v.turretAim[i] = from + std::remainder(v.turretAim[i] - from, 360.0f) * v.lerpFrac;
-                }
-        }
     }
     v.ring.sequence = getI(b.ps, 164) & 0xff;
     for (int i = 0; i < 4; ++i) {

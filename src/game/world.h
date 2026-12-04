@@ -523,15 +523,29 @@ public:
         uint32_t turretBits = 0;
         int viewLocked = 0;
         int turretEntity = -1;
-        // The turret's aim in the shown frame (pitch, yaw relative to its angles) when the view knows it (the archive's);
-        // otherwise the turret entity is aimed as drawn (a network client's copy, from the snapshots).
-        bool turretAimValid = false;
-        float turretAim[2] = {0, 0};
         bool onTurret() const { return (turretBits & 0x300u) != 0; }
     };
     MpKillcamView mpKillcamView(float lerpFrac) const; // the local client's
+    // The view of a client on a map turret as a rendered frame shows it (docs/spec/mp-spectate.md "The view of a turret
+    // user"; the own view, a followed client's and a killcam's alike). The turret the player state is locked to is aimed
+    // by that frame's view angles, relative to the turret's own angles, and the view origin is its tag_player at that
+    // aim, so gun and camera turn as one, whatever the turret's entity state says between two server frames. While the
+    // player state's viewLockMode is 2 (the turret fired in its last think) every rendered frame adds a random pitch
+    // and yaw of up to the turret weapon's vertViewJitter / horizViewJitter to the view angles after the gun is aimed.
+    struct MpTurretView {
+        bool valid = false;
+        int turretEntity = -1;
+        float aim[2] = {0, 0}; // pitch, yaw relative to the turret's angles
+        Vec3 origin{};         // tag_player with the gun at that aim
+        bool firing = false;   // viewLockMode 2: the view jitters
+        float vertJitter = 0, horizJitter = 0; // degrees
+    };
+    MpTurretView mpTurretViewAt(int turretEntity, const Vec3& viewAngles, int viewLocked);
+    MpTurretView mpKillcamTurretView(const MpKillcamView& v) { return v.onTurret() ? mpTurretViewAt(v.turretEntity, v.angles, v.viewLocked) : MpTurretView{}; }
+    // A client's (mpClientTurretUse) at the given view angles; not valid off a turret.
+    MpTurretView mpClientTurretView(int client, const Vec3& viewAngles);
     // The view origin of a killcam / follow view: the followed client's eye, or for a turret user the turret's tag_player
-    // with the gun aimed as in the shown frame (docs/spec/mp-spectate.md "The view of a turret user").
+    // with the gun aimed by the view (mpKillcamTurretView).
     Vec3 mpKillcamViewOrigin(const MpKillcamView& v);
     // The killcam view of any spectating client (the network server builds that client's snapshot from it): inactive
     // when the client is not a spectator following a client with a positive archivetime.

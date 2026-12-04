@@ -266,14 +266,14 @@ void run(fs::Vfs& vfs) {
                 hostTurretEnt += hv.turretEntity == t->number;
                 // The camera is at the gun's tag_player as the gun pointed then, not at the body's origin plus view height.
                 if (hv.onTurret()) {
-                    hostEye += hv.turretAimValid && dist(g.host.mpKillcamViewOrigin(hv), eyeB) < 1.0f;
+                    hostEye += dist(g.host.mpKillcamViewOrigin(hv), eyeB) < 1.0f;
                     bodyEyeOff = std::max(bodyEyeOff, dist(hv.eye, eyeB));
                 }
             }
             if (i < 20 && s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow)) {
                 const auto nv = rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view);
                 viewerTurret += nv.active && nv.onTurret();
-                if (nv.active && nv.onTurret()) viewerEye += nv.turretAimValid && dist(view.mpKillcamViewOrigin(nv), eyeB) < 1.0f;
+                if (nv.active && nv.onTurret()) viewerEye += dist(view.mpKillcamViewOrigin(nv), eyeB) < 1.0f;
                 for (const auto& e : view.entities())
                     if (e->number == nv.turretEntity && e->turret && e->turret->weapon == "30cal_stand_mp") ++viewerTurretEnt;
             }
@@ -284,7 +284,7 @@ void run(fs::Vfs& vfs) {
         std::cout << "killcam X view origin at the gun's tag_player: host " << hostEye << "/" << hostTurret << ", network " << viewerEye << "/"
                   << viewerTurret << "; the body's origin plus view height is " << bodyEyeOff << " away\n";
         CHECK(hostEye == hostTurret);
-        CHECK(viewerEye == viewerTurret); // from the aim in the followed snapshots, whatever the client's own copy of the gun does between them
+        CHECK(viewerEye == viewerTurret); // from the followed view's angles, whatever the client's own copy of the gun does between the snapshots
         CHECK(bodyEyeOff > 5.0f);
         std::cout << "killcam X (turret fired then, idle now): host " << hostIn << " frames, " << hs.flashes << " flashes, " << hs.loops
                   << " loops, " << hs.stops << " stops; network " << viewerIn << " snapshots, " << vs.flashes << " flashes, " << vs.loops
@@ -345,6 +345,150 @@ void run(fs::Vfs& vfs) {
         CHECK(hs.flashes >= 4 && vs.flashes >= 4);
         CHECK(hs.loops >= 1 && vs.loops >= 1);
         cg.buttons = 0;
+    }
+
+    // --- Killcam Z: the gunner turns the gun steadily without firing, then fires while it turns on. Between two archived
+    // frames the drawn gun turns with the view: the camera stays at the drawn gun's tag_player and the barrel keeps its
+    // place in the picture; nothing of the picture moves in steps of a server frame. ---
+    {
+        for (int i = 0; i < 10; ++i) step();
+        CHECK(g.host.mpClientOnTurret(gunner));
+        const int64_t zMs = g.host.timeMs();
+        // The gunner's own snapshots (its own turret view): viewLockMode 1 on the gun, 2 only in a frame its turret fired.
+        int ownIdleLock2 = 0, ownFireLock2 = 0, ownLock1 = 0;
+        int liveOk = 0, liveIdleJitter = 0, liveFireJitter = 0;
+        auto ownLock = [&]() {
+            const net::ClientSnapshot* sn = cg.net->latest();
+            return sn && sn->valid && (getI(sn->ps, 160) & 0x300) ? getI(sn->ps, 1424) : 0;
+        };
+        for (int i = 0; i < 30; ++i) { // turning, no fire
+            cg.yaw = ta[1] + 20.0f - float(i);
+            step();
+            ownIdleLock2 += ownLock() == 2;
+            ownLock1 += ownLock() == 1;
+            // The live follow view of the host (a spectator following the gunner): the same turret view from the angles
+            // the camera has; no jitter while the gunner does not fire.
+            const auto lv = g.host.mpClientTurretView(gunner, {3.0f, cg.yaw, 0.0f});
+            game::Vec3 at{};
+            const float want[2] = {std::remainder(3.0f - ta[0], 360.0f), std::remainder(cg.yaw - ta[1], 360.0f)};
+            liveOk += lv.valid && lv.turretEntity == t->number && std::fabs(lv.aim[0] - want[0]) < 0.001f && std::fabs(lv.aim[1] - want[1]) < 0.001f &&
+                      g.host.mpTurretEye(t->number, want, at) && at == lv.origin;
+            liveIdleJitter += lv.firing;
+        }
+        CHECK(liveOk == 30 && liveIdleJitter == 0);
+        CHECK(!g.host.mpClientTurretView(viewer, {0, 0, 0}).valid); // not on a turret
+        const int shotsZ0 = t->turret->fireCount;
+        cg.buttons = game::Button::Attack;
+        for (int i = 0; i < 16; ++i) { // turning on, firing
+            const int f0 = t->turret->fireCount;
+            cg.yaw = ta[1] - 10.0f - float(i);
+            step();
+            ownFireLock2 += ownLock() == 2;
+            const bool fired = t->turret->fireCount != f0;
+            liveFireJitter += g.host.mpClientTurretView(gunner, {0.0f, cg.yaw, 0.0f}).firing == fired;
+        }
+        CHECK(liveFireJitter == 16); // the live follow view jitters in the frames the turret fired, and only then
+        cg.buttons = 0;
+        for (int i = 0; i < 6; ++i) {
+            step();
+            if (i >= 3) ownIdleLock2 += ownLock() == 2;
+        }
+        std::cout << "the gunner's own snapshots: viewLockMode 2 in " << ownFireLock2 << " of 16 firing frames, in " << ownIdleLock2
+                  << " frames without fire; 1 in " << ownLock1 << " of 30\n";
+        CHECK(ownLock1 >= 29 && ownIdleLock2 == 0);
+        CHECK(ownFireLock2 >= 5);
+        const int shotsZ = t->turret->fireCount - shotsZ0;
+        CHECK(shotsZ >= 5);
+        const float delay = float(g.host.timeMs() - zMs + 100) * 0.001f;
+        (void)g.host.takeFxEvents();
+        (void)g.host.takeShakeEvents();
+        (void)view.takeShakeEvents();
+        hs.flashes = vs.flashes = 0;
+        startKillcam(*pv, *pg, delay);
+        startKillcam(*hostPlayer, *pg, delay);
+        auto dist = [](const game::Vec3& a, const game::Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+        // Host: every rendered sample (four per server frame).
+        int samples = 0, rigid = 0, turning = 0, smooth = 0;
+        float lastAim = 0.0f, maxStep = 0.0f, minStep = 1e9f;
+        bool haveLast = false;
+        // Per shown server frame: the turret's shots replayed with it, the screen shakes they start, the jitter flag.
+        int idleFrames = 0, idleShakes = 0, idleJitter = 0, fireShakes = 0, fireJitter = 0, jitterNoShot = 0;
+        int nIdle = 0, nIdleShakes = 0, nIdleJitter = 0, nFireShakes = 0, nFireJitter = 0, nRigid = 0, nSamples = 0;
+        float vertJ = 0.0f, horizJ = 0.0f;
+        for (int i = 0; i < 56; ++i) {
+            const int hf0 = hs.flashes;
+            step();
+            const int hostShots = hs.flashes - hf0;
+            const int hostShakes = int(g.host.takeShakeEvents().size());
+            const int netShakes = int(view.takeShakeEvents().size());
+            bool hostFiring = false;
+            for (const float frac : {0.25f, 0.5f, 0.75f, 1.0f}) {
+                const auto hv = g.host.mpKillcamView(frac);
+                if (!hv.active || !hv.onTurret()) continue;
+                const auto tv = g.host.mpKillcamTurretView(hv);
+                CHECK(tv.valid && tv.turretEntity == t->number);
+                if (!tv.valid) continue;
+                ++samples;
+                // The gun is aimed by the shown view: its yaw is the view's, and the camera sits on its tag_player.
+                game::Vec3 at{};
+                const bool ok = g.host.mpTurretEye(t->number, tv.aim, at);
+                rigid += ok && std::fabs(std::remainder(ta[1] + tv.aim[1] - hv.angles[1], 360.0f)) < 0.01f &&
+                         std::fabs(std::remainder(ta[0] + tv.aim[0] - hv.angles[0], 360.0f)) < 0.01f && dist(at, g.host.mpKillcamViewOrigin(hv)) < 0.01f;
+                if (haveLast && i >= 4 && i < 26) { // the gunner turns 1 degree per server frame here, without firing
+                    const float d = std::fabs(std::remainder(tv.aim[1] - lastAim, 360.0f));
+                    ++turning;
+                    smooth += d > 0.15f && d < 0.35f; // a quarter of it in every rendered sample
+                    maxStep = std::max(maxStep, d);
+                    minStep = std::min(minStep, d);
+                }
+                lastAim = tv.aim[1];
+                haveLast = true;
+                hostFiring = hostFiring || tv.firing;
+                vertJ = tv.vertJitter, horizJ = tv.horizJitter;
+            }
+            if (i >= 2 && i < 26) {
+                ++idleFrames;
+                idleShakes += hostShakes;
+                idleJitter += hostFiring;
+            } else {
+                fireShakes += hostShakes;
+                fireJitter += hostFiring;
+            }
+            jitterNoShot += hostFiring && hostShots == 0;
+            const net::ClientSnapshot* sn = cv.net->latest();
+            if (sn && sn->valid && (getI(sn->ps, 12) & netgame::kPmfFollow)) {
+                const auto nv = rv.killcamView(*sn, *sn, 1.0f, cv.net->configstrings, view.timeMs(), &view);
+                if (nv.active && nv.onTurret()) {
+                    const auto tv = view.mpKillcamTurretView(nv);
+                    ++nSamples;
+                    nRigid += tv.valid && std::fabs(std::remainder(ta[1] + tv.aim[1] - nv.angles[1], 360.0f)) < 0.01f &&
+                              dist(tv.origin, view.mpKillcamViewOrigin(nv)) < 0.01f;
+                    if (i >= 4 && i < 24) ++nIdle, nIdleShakes += netShakes, nIdleJitter += tv.valid && tv.firing;
+                    else nFireShakes += netShakes, nFireJitter += tv.valid && tv.firing;
+                }
+            }
+        }
+        std::cout << "killcam Z (the gun turned, then fired " << shotsZ << " shots): host " << rigid << "/" << samples
+                  << " rendered samples with the gun aimed by the view, " << smooth << "/" << turning << " turning steps even (" << minStep << " .. "
+                  << maxStep << " degrees); not firing: " << idleFrames << " frames, " << idleShakes << " shakes, " << idleJitter
+                  << " with jitter; firing: " << fireShakes << " shakes, " << fireJitter << " frames with jitter (" << vertJ << " / " << horizJ
+                  << " degrees), " << jitterNoShot << " of them without a shot\n";
+        std::cout << "killcam Z network: " << nRigid << "/" << nSamples << " snapshots with the gun aimed by the view; not firing: " << nIdle
+                  << " snapshots, " << nIdleShakes << " shakes, " << nIdleJitter << " with jitter; firing: " << nFireShakes << " shakes, "
+                  << nFireJitter << " with jitter\n";
+        CHECK(samples >= 180 && rigid == samples);
+        CHECK(turning >= 80 && smooth == turning);
+        CHECK(idleFrames == 24 && idleShakes == 0 && idleJitter == 0); // nothing shakes while the shown gunner does not fire
+        CHECK(fireShakes == shotsZ);                                    // one screen shake per shown shot
+        CHECK(fireJitter >= shotsZ - 1 && jitterNoShot == 0);           // the jitter flag on the frames of the shots only
+        CHECK(vertJ > 0.0f || horizJ > 0.0f);
+        CHECK(nSamples >= 40 && nRigid == nSamples);
+        CHECK(nIdle >= 15 && nIdleShakes == 0 && nIdleJitter == 0);
+        CHECK(nFireShakes >= shotsZ - 1 && nFireShakes <= shotsZ);
+        CHECK(nFireJitter >= shotsZ - 2 && nFireJitter <= shotsZ + 1);
+        endKillcam(*pv);
+        endKillcam(*hostPlayer);
+        for (int i = 0; i < 10; ++i) step();
     }
     cg.net->disconnect();
     cv.net->disconnect();

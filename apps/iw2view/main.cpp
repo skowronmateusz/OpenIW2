@@ -6616,6 +6616,15 @@ int main(int argc, char** argv) {
         // The player's turret pose of this rendered frame (pitch, yaw), from the pre-kick view; the gun is drawn with it and
         // the eye (tag_player) is taken at the same pair.
         std::optional<std::pair<float, float>> playerTurretPose;
+        // The turret of a followed client (killcam, follow view) in this rendered frame: aimed by the shown view's angles
+        // like the own one (docs/spec/mp-spectate.md "The view of a turret user"), so the gun and the camera turn as one.
+        struct FollowTurretPose {
+            int entity = -1;
+            float pitch = 0, yaw = 0;
+            uint64_t frame = 0; // the rendered frame it belongs to
+        } followTurretPose;
+        uint64_t renderFrameNo = 0;
+        game::V3 followShake{}; // the screen shake of this rendered frame, for the killcam camera
         // Tag orientations of the drawn (interpolated) entity poses of the current rendered frame. The effect attachment
         // 0x48abb0 reads the cgame entity (0xf7eb80 + n · 0x184: origin +0x148 and angles +0x154 of the frame's interpolated
         // pose, 0x4a25c0) and the client skeleton (0x4acea0), not the server state; gatherItems fills this for the tags that
@@ -7051,6 +7060,16 @@ int main(int argc, char** argv) {
                         tp = playerTurretPose->first;
                         ty = playerTurretPose->second;
                     }
+                    const bool followed = followTurretPose.frame == renderFrameNo && followTurretPose.entity == e->number;
+                    if (followed) { // the followed client's turret: the shown view's aim
+                        tp = followTurretPose.pitch;
+                        ty = followTurretPose.yaw;
+                    }
+                    static const bool kcTurretTrace = std::getenv("IW2_KILLCAM_TRACE") != nullptr;
+                    if (kcTurretTrace && (world->mpKillcamSwapped() || netKillcam.active || followed))
+                        log::tracef("killcam", "kctrace turret t=%lld lerp=%.2f ent=%d followed=%d aim=%.3f,%.3f state=%.3f,%.3f\n",
+                                    static_cast<long long>(world->timeMs()), double(lerpFrac), e->number, int(followed), double(tp), double(ty), // [server time]
+                                    double(e->turret->pitch), double(e->turret->yaw));
                     const assets::XPose tpose = assets::controlledPose(tm->parts, game::World::turretBoneControls(tm->parts, tp, ty, e->turret->drop));
                     DrawItem it = base;
                     it.model = skinLod(e->number, m.asString(), m.asString(), *tm, tpose, entityLodDist);
@@ -7626,129 +7645,7 @@ int main(int argc, char** argv) {
             return it == def->end() ? std::string() : it->second;
         };
         auto killcamNumber = [&](const std::string& weapon, const char* key) { return float(std::atof(killcamField(weapon, key).c_str())); };
-        // Steps the rig to this frame's view (the record of the followed client) at the camera it is drawn from.
-        auto killcamRigStep = [&](const game::World::MpKillcamView& v) {
-            KillcamRig& r = killcamRig;
-            const int64_t ticks = int64_t(SDL_GetTicks());
-            const int dtMs = r.active && r.lastTicks >= 0 ? int(std::clamp<int64_t>(ticks - r.lastTicks, 0, 100)) : 16;
-            r.lastTicks = ticks;
-            const game::MpViewState& vs = v.view;
-            const std::string& vw = vs.viewWeapon.empty() ? v.weapon : vs.viewWeapon;
-            auto num = [&](const char* k) { return killcamNumber(vw, k); };
-            const std::string ret = killcamField(vw, "adsOverlayReticle");
-            const bool reticle = !ret.empty() && ret != "none";
-            if (!r.active || r.weapon != v.weapon || r.viewWeapon != vw) { // a new killcam or another weapon in hand
-                r.aim.reset();
-                r.recoil.reset();
-                r.motion = game::ViewWeaponMotion{};
-                r.weapon = v.weapon;
-                r.viewWeapon = vw;
-                r.fireCount = r.active ? r.fireCount : v.fireCount; // the shots before this killcam are not kicked
-                r.animKey.clear();
-            }
-            // The animation clock: the view state is interpolated between the two records around the drawn time
-            // (lerpMpViewState, as CG_InterpolatePlayerState 0x4de7c0 interpolates the followed player state), so its
-            // animation time already advances with every rendered frame; a record naming another animation restarts it.
-            if (vs.animKey != r.animKey) r.animKey = vs.animKey;
-            r.animMs = float(vs.animMs);
-            r.animMsSeen = vs.animMs;
-            // Aiming for the aim layers (0x4b2918-0x4b2969): the aim flag, not in the offhand states or a reload.
-            const bool offhand = vs.weaponState >= 12 && vs.weaponState <= 16;
-            const bool aiming = vs.adsHeld && !offhand && vs.weaponState != 5 && vs.weaponState != 7;
-            r.aim.update(aiming, float(dtMs) * 0.001f);
-            const float xySpeed = std::sqrt(vs.velocity[0] * vs.velocity[0] + vs.velocity[1] * vs.velocity[1]);
-            const int stance = vs.viewHeightTarget <= 11 ? 2 : vs.viewHeightTarget <= 40 ? 1 : 0;
-            r.motion.update(num, dtMs, xySpeed, 190.0f, vs.viewHeight, vs.adsFrac, vs.lean);
-            r.motion.sway(num, dtMs, v.angles[0], v.angles[1], vs.adsFrac, stance, reticle, 0.0f);
-            r.gunBob = game::gunBob(vs.bobCycle, xySpeed, vs.viewHeightTarget, vs.adsFrac, num("adsBobFactor"), reticle);
-            r.rawGunBobPrev = r.rawGunBob;
-            r.rawGunBob = game::gunBob(vs.bobCycle, xySpeed, vs.viewHeightTarget, vs.adsFrac, num("adsBobFactor"), false);
-            const auto vb = game::viewBob(vs.bobCycle, xySpeed, vs.viewHeightTarget, vs.adsFrac, num("adsViewBobMult"));
-            r.bobAngles = {vb[2], vb[3]};
-            // The recoil (0x4dfea0 per fire event, the springs 0x4ade00 / 0x4b5d10) and the muzzle flash of each new shot.
-            if (r.fireCount >= 0 && v.fireCount > r.fireCount) {
-                for (int i = r.fireCount; i < v.fireCount; ++i) r.recoil.fire(num, vs.adsFrac, false);
-                r.flash->pending = true;
-                if (num("boltAction") == 0) r.flash->brassPending = true;
-            }
-            r.fireCount = v.fireCount;
-            r.recoil.update(num, dtMs, !v.weapon.empty(), vs.adsFrac);
-            r.view = v;
-            r.active = true;
-            return std::array<float, 4>{vb[0], vb[1], vb[2], vb[3]};
-        };
-        auto killcamCamera = [&](Camera& c, float frac) -> std::optional<game::World::MpKillcamView> {
-            if (!world || !world->multiplayer()) { killcamRig.active = false; return std::nullopt; }
-            const auto v = world->mpKillcamView(frac).active ? world->mpKillcamView(frac) : netKillcam;
-            if (log::eventsEnabled()) { // event lines (docs/logging.md): the drawn killcam's start / end, the followed weapon's shots
-                static bool kcLogged = false;
-                static int kcFire = 0;
-                static std::string kcWeapon;
-                if (kcLogged != v.active) {
-                    kcLogged = v.active;
-                    if (v.active) log::Event("life") << "killcam start, following client " << v.client << ", weapon " << v.weapon;
-                    else log::event("life", "killcam end");
-                    kcFire = v.fireCount, kcWeapon = v.weapon;
-                } else if (v.active) {
-                    if (v.weapon != kcWeapon) log::Event("killcam") << "weapon " << kcWeapon << " -> " << v.weapon;
-                    if (v.fireCount != kcFire) log::Event("killcam") << "fire, " << v.fireCount - kcFire << " shot(s), frame " << v.frame << ", clip " << v.clip;
-                    kcFire = v.fireCount, kcWeapon = v.weapon;
-                }
-            }
-            if (!v.active) {
-                killcamRig.active = false;
-                killcamRig.flash->valid = false; // the bolted flash particles of an ended killcam end with it
-                return std::nullopt;
-            }
-            const auto vb = killcamRigStep(v);
-            const KillcamRig& r = killcamRig;
-            const game::MpViewState& vs = v.view;
-            const std::string& vw = vs.viewWeapon.empty() ? v.weapon : vs.viewWeapon;
-            auto num = [&](const char* k) { return killcamNumber(vw, k); };
-            c.pos = {v.eye[0], v.eye[1], v.eye[2]};
-            c.pitch = v.angles[0];
-            c.yaw = v.angles[1];
-            c.roll = 0;
-            // A followed turret user: the view origin is the turret's tag_player (the turret aimed as in the shown frame),
-            // and the first-person offsets (view height, bob) are left out, as for the own turret use (VAs in the patch 1.3
-            // MP executable 0x4cf5a0, 0x4cee2c; docs/spec/mp-spectate.md "The view of a turret user").
-            const bool turretView = v.onTurret();
-            if (turretView) {
-                const game::Vec3 te = world->mpKillcamViewOrigin(v);
-                c.pos = {te[0], te[1], te[2]};
-            }
-            // The view bob (0x4ae290): up by the bob wave, sideways along the right vector; the aim bob turns the view.
-            if (!turretView) {
-                const Vec3 rgt = c.right();
-                c.pos = c.pos + Vec3{0, 0, vb[0]} + rgt * vb[1];
-            }
-            c.pitch += r.recoil.viewKick()[0]; // the view kick spring (0x4ae327)
-            c.yaw += r.recoil.viewKick()[1];
-            const std::string ret = killcamField(vw, "adsOverlayReticle");
-            const bool reticle = !ret.empty() && ret != "none";
-            if (vs.adsFrac != 0 && !turretView) { // scoped view bob (0x4ae210)
-                const game::V3 svb = game::scopedViewBob(r.rawGunBobPrev, vs.adsFrac, reticle);
-                c.pitch += svb[0];
-                c.yaw += svb[1];
-                c.roll += svb[2];
-            }
-            if (!turretView) {
-                c.pitch += r.bobAngles[0]; // ADS view bob (0x4ae4a9)
-                c.yaw += r.bobAngles[1];
-            }
-            // The aim zoom (0x4ae7d9) from the recorded aim fraction and its direction.
-            c.fovX43 = game::adsFov(80.0f, num("adsZoomFov") > 0 ? num("adsZoomFov") : 80.0f, num("adsZoomInFrac"), num("adsZoomOutFrac"),
-                                    vs.adsFrac, vs.adsHeld);
-            // A followed turret user (eFlags 0x300 in the copied player state): the turret's fov (0x4ae8a8..0x4ae8b4).
-            c.fovX43 = game::playerViewFov(c.fovX43, v.onTurret());
-            static const bool trace = std::getenv("IW2_KILLCAM_TRACE") != nullptr;
-            if (trace)
-                log::tracef("killcam", "kctrace view t=%lld lerp=%.2f frame=%lld ft=%lld killer=%d eye=%.1f,%.1f,%.1f ang=%.1f,%.1f fire=%d fireAge=%d clip=%d ads=%.2f state=%d anim=%s/%d\n",
-                            static_cast<long long>(world->timeMs()), double(frac), static_cast<long long>(v.frame), static_cast<long long>(v.frameTimeMs), // [server time]
-                            v.killer, double(v.eye[0]), double(v.eye[1]), double(v.eye[2]), double(v.angles[0]), double(v.angles[1]), v.fireCount,
-                            v.fireAgeMs, v.clip, double(vs.adsFrac), vs.weaponState, vs.animKey.c_str(), vs.animMs);
-            return v;
-        };
+#include "killcam_camera.inc" // killcamRigStep, killcamCamera
         // The killcam's scope overlay alpha (0x4bc8a0 on the copied player state): the followed weapon's overlay at the
         // recorded aim fraction; 0 without a killcam.
         auto killcamScopeAlpha = [&]() -> float {
@@ -7812,12 +7709,16 @@ int main(int argc, char** argv) {
             std::map<int, game::AnimState> savedAnim;
             savedLerp.swap(lerpPrev);
             savedAnim.swap(prevAnim);
+            // The turrets are drawn as the shown frame has them (an unlocked turret is drawn at its entity state's angles,
+            // 0x4cc445 in the MP executable), not turning in from where the live turret pointed before the last server frame.
+            auto savedTurret = std::exchange(prevTurret, {});
             // The archived frame before the shown one is the "before the server frame" state the bodies are advanced from.
             for (const auto& e : world->entities())
                 if (const game::AnimState* pa = world->mpKillcamPrevAnim(e->number)) prevAnim.emplace(e->number, *pa);
             auto items = gatherItems(c);
             savedLerp.swap(lerpPrev);
             savedAnim.swap(prevAnim);
+            prevTurret = std::move(savedTurret);
             world->mpKillcamRestore();
             return items;
         };
@@ -11711,6 +11612,10 @@ int main(int argc, char** argv) {
                         cam.pos = {eye[0], eye[1], eye[2]};
                         cam.pitch = ang[0];
                         cam.yaw = ang[1];
+                        if (const auto tv = world->mpClientTurretView(fol, ang); tv.valid) {
+                            cam.pos = {tv.origin[0], tv.origin[1], tv.origin[2]};
+                            followTurretPose = {tv.turretEntity, tv.aim[0], tv.aim[1], renderFrameNo};
+                        }
                     }
                 }
                 if (const char* ft = std::getenv("IW2_FIRE_TURRETS")) { // IW2_FIRE_TURRETS=N: camera beside the Nth turret
@@ -12446,6 +12351,7 @@ int main(int argc, char** argv) {
             return voices;
         };
         while (running) {
+            ++renderFrameNo;
             if (dedicatedStart) break; // StartServer with the dedicated choice: the client ends here
             if (profEvery > 0 && ++profFrames > profEvery) {
                 const double n = double(profFrames - 1);
@@ -13422,6 +13328,17 @@ int main(int argc, char** argv) {
                         cam.pos = {eye[0], eye[1], eye[2]};
                         cam.pitch = ang[0];
                         cam.yaw = ang[1];
+                        // On a map turret: the gun is aimed by this view and the view jitters while it fires, as in the
+                        // followed client's own view (docs/spec/mp-spectate.md "The view of a turret user").
+                        if (const auto tv = world->mpClientTurretView(mpFollow, ang); tv.valid) {
+                            cam.pos = {tv.origin[0], tv.origin[1], tv.origin[2]};
+                            followTurretPose = {tv.turretEntity, tv.aim[0], tv.aim[1], renderFrameNo};
+                            if (tv.firing && menuEnv.getCvar("cl_paused") != "1") {
+                                const game::V3 j = game::turretViewJitter(tv.vertJitter, tv.horizJitter, turretJitterSeed);
+                                cam.pitch += j[0];
+                                cam.yaw += j[1];
+                            }
+                        }
                     }
                 }
                 // Dead view (cgame 0x4ae2f5: pm_type ≥ 4): pitch −15, roll 40, yaw the player state's dead yaw (ps+0x10c, read at
@@ -14438,10 +14355,17 @@ int main(int argc, char** argv) {
                 }
             }
             if (world) { // screen shake (0x4bf700, after the view offsets): pitch, yaw, roll
-                const game::V3 eye{cam.pos.x, cam.pos.y, cam.pos.z};
+                game::V3 eye{cam.pos.x, cam.pos.y, cam.pos.z};
+                // In a killcam the shake is felt where the shown view is, and is added to that view (killcamCamera).
+                if (world->multiplayer())
+                    if (const auto kv = world->mpKillcamView(lerpFrac).active ? world->mpKillcamView(lerpFrac) : netKillcam; kv.active) {
+                        const game::Vec3 ko = world->mpKillcamViewOrigin(kv);
+                        eye = {ko[0], ko[1], ko[2]};
+                    }
                 for (const auto& ev : world->takeShakeEvents())
                     viewShake.add({ev.origin[0], ev.origin[1], ev.origin[2]}, ev.scale, ev.durationMs, ev.radius, ev.startMs, eye);
                 const game::V3 sh = viewShake.update(cgNowMs(), eye);
+                followShake = sh;
                 cam.pitch += sh[0];
                 cam.yaw += sh[1];
                 cam.roll += sh[2];

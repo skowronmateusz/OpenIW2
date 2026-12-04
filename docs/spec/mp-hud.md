@@ -403,7 +403,8 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   stop sounds, the frame keeps the shot events (flash, fire sound, muzzle) and the stop sounds. The local killcam shows no
   live turret flash, fire sound, shake or loop while it runs (the loop state goes on silently and sounds again after it),
   replays the shot events of each newly shown frame and starts, changes and stops the loops of the shown frame; the
-  turret's aim is the archived one while the frame is drawn. The network killcam sends each turret's aim, loop and event
+  turret's aim is the archived one while the frame is drawn, in steps of a frame (the followed client's own turret is
+  aimed by the shown view instead, docs/spec/mp-spectate.md "The gun, the jitter and the shake in that view"). The network killcam sends each turret's aim, loop and event
   ring from the archived frame: a ring built from the counts of the frames newly shown to that client, starting empty with
   the killcam, so the client's first sight of a ring in a killcam plays what it holds. The tracers and impacts of a network
   client's replayed shots come from the client's own trace of the shot (as live ones do: the server sends no bullet event

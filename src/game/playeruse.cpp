@@ -101,8 +101,8 @@ bool World::playerTurretAnglesFor(const Vec3& view, float& pitch, float& yaw) {
 // tag_player with the turret bone controls (0x4ab0d0) at the given pitch and yaw instead of the stored think angles.
 // The cgame takes the view origin from the turret entity's tag_player in every view calculation (VAs in the patch 1.3 MP
 // executable: 0x4cf5a0 from 0x4cfb19, docs/spec/mp-spectate.md "The view of a turret user").
-// TODO(spec): [stays: the turret entity's pose path of the cgame is not read] whether the own turret's drawn aim between
-// two snapshots follows the client's view angles or the snapshots' angles2; here the own turret is posed from the view.
+// The turret the player state is locked to is aimed by the frame's view angles minus the turret's angles (0x4cc40f..0x4cc443
+// in the MP executable); any other turret by its entity state's angles2. docs/spec/mp-spectate.md "The view of a turret user".
 bool World::playerTurretEyeAt(float pitch, float yaw, Vec3& eye) {
     if (!playerTurret_ || playerTurret_->obj->removed || !playerTurret_->turret) return false;
     const float aim[2] = {pitch, yaw};
@@ -119,6 +119,30 @@ bool World::mpTurretEye(int turretEntity, const float* aim, Vec3& eye) {
     ts.pitch = sp;
     ts.yaw = sy;
     return ok;
+}
+
+World::MpTurretView World::mpTurretViewAt(int turretEntity, const Vec3& viewAngles, int viewLocked) {
+    MpTurretView tv;
+    Entity* t = entityByNumber(turretEntity);
+    if (!t || t->obj->removed || !t->turret) return tv;
+    const Value a = t->obj->get("angles");
+    const Vec3 base = a.isVector() ? a.asVector() : Vec3{0, 0, 0};
+    tv.aim[0] = std::remainder(viewAngles[0] - base[0], 360.0f);
+    tv.aim[1] = std::remainder(viewAngles[1] - base[1], 360.0f);
+    if (!mpTurretEye(turretEntity, tv.aim, tv.origin)) return tv;
+    tv.valid = true;
+    tv.turretEntity = turretEntity;
+    tv.firing = viewLocked == 2;
+    tv.vertJitter = weaponFloat(t->turret->weapon, "vertviewjitter");
+    tv.horizJitter = weaponFloat(t->turret->weapon, "horizviewjitter");
+    return tv;
+}
+
+World::MpTurretView World::mpClientTurretView(int client, const Vec3& viewAngles) {
+    uint32_t bits = 0;
+    int lock = 0;
+    const Entity* t = mpClientTurretUse(client, bits, lock);
+    return t ? mpTurretViewAt(t->number, viewAngles, lock) : MpTurretView{};
 }
 
 bool World::playerTurretEye(Vec3& eye) {
