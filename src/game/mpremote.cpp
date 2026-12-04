@@ -174,7 +174,7 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
 // impact sound and effects at the point, then the shooter's tracer and the whiz-by (0x4d7a50). 0xb6 is the small bullet, 0xb7 the rifle
 // bullet and 0xb5 the pellet of a spread weapon (tables small, large and shotgun, sounds bullet_small / bullet_large / bulletspray_small); 0xb9 and
 // 0xba, sent to the hit client only, play the sound alone (0xb9 the small table, 0xba the spray one, as 0x4d7be0 picks it).
-void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter) {
+void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret) {
     if (!mp_ || !mpRemote_) return;
     const bool killcam = mpLocalInKillcam();
     switch (event) {
@@ -185,7 +185,11 @@ void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, con
     case 0xba: playBulletImpact(-1, surface, "bulletspray_small_", at, normal, reflect, killcam); break;
     default: return;
     }
-    if (shooter >= 1 && size_t(shooter) < mp_->clients.size())
+    ++stats.remoteBulletHits;
+    // A turret's bullet names the turret as its source (the 1.3 Linux dedicated server 0x810a9f4 passes the turret to
+    // 0x8120484, which stores its number at 0x8120148), so the tracer starts at the gun's tag_flash (0x4d7930).
+    if (turret) bulletTracer(*turret, at, killcam);
+    else if (shooter >= 1 && size_t(shooter) < mp_->clients.size())
         if (const Entity* e = mp_->clients[size_t(shooter)].ent) bulletTracer(*e, at, killcam);
 }
 

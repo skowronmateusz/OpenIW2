@@ -185,8 +185,10 @@ struct ArchivedEvent {
     int owner = -1;         // Sound: the slot owner (entity number); TurretShot: the turret's entity number
     bool rocket = false;    // Explosion: a rocket's (else a grenade's)
     int surface = 0;        // Explosion: the surface type under the point
-    // TurretShot (EV_FIRE_WEAPON_MG42 on the turret): name the worldFlashEffect (bolted on the turret's tag_flash), playerName the
-    // fireSound ("" none), a the muzzle and b the line of fire.
+    // TurretShot (EV_FIRE_WEAPON_MG42 on the turret): name the worldFlashEffect and viewName the viewFlashEffect (bolted on the
+    // turret's tag_flash; the second when the killcam shows the gunner, shooter = his client), playerName the fireSound
+    // ("" none), a the muzzle and b the line of fire.
+    std::string viewName = {};
 };
 
 struct ArchivedFrame {

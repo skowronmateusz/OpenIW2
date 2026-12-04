@@ -363,6 +363,15 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
                     break;
                 }
         w.mpSetRemoteTurret(turret, turret ? uint32_t(ef) : 0u, getI(ps, 1424));
+        // The followed client's turret (a follow view or a killcam: the player state is his): its shots flash as the own.
+        game::Entity* shown = nullptr;
+        if ((ef & 0x300) && lockEnt >= kFirstMapEntity && lockEnt < 1022 && following(snap))
+            for (const auto& e : w.entities())
+                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == lockEnt && e->turret) {
+                    shown = e.get();
+                    break;
+                }
+        w.mpSetRemoteFollowTurret(shown);
     }
 
     // The local player's shell shock (ps+0x5d8 index, +0x5dc start in server time, +0x5e0 duration): the name is the
@@ -509,8 +518,15 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             if (seenEvents_.count(key)) continue;
             const int shooter = getI(es, 116) & 1023;
             if (shooter == self) continue;
+            // A turret's bullet (its source entity is the turret). The shown turret's shots are traced here (the own gun's
+            // predicted shots, and every gun's while following: turretEvents), so their events are not played again.
+            const game::Entity* gun = nullptr;
+            if (shooter >= kFirstMapEntity && shooter < 1022)
+                for (const auto& e : w.entities())
+                    if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == shooter && e->turret) gun = e.get();
+            if (gun && (following(snap) || w.playerTurretEntity() == gun)) continue;
             w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(getI(es, 160) & 0xff),
-                                game::byteToDir(getI(es, 216) & 0xff), getI(es, 136) & 0xff, shooter < 64 ? worldSlot(shooter, self) : -1);
+                                game::byteToDir(getI(es, 216) & 0xff), getI(es, 136) & 0xff, shooter < 64 ? worldSlot(shooter, self) : -1, gun);
         } else if (type == kEtCorpse || type == kEtItem) {
             // A body (the body model of its client's client state) or a dropped weapon (its world model).
             game::World::RemoteModel m;
@@ -733,7 +749,9 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
             if (((seq - from) & 0xff) > 4) from = (seq - 4) & 0xff;
             for (int q = from; q != seq; q = (q + 1) & 0xff) {
                 const int ev = getI(es, 168 + 4 * (q & 3)) & 0xff;
-                if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) w.mpRemoteTurretFire(*e);
+                // The own gun's shot and, while following (a killcam's replay or a spectator's view), every gun's is traced
+                // here; the bullets of another client's gun in a live view come as the server's hit events (apply).
+                if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) w.mpRemoteTurretFire(*e, replay || w.playerTurretEntity() == e);
                 else if (ev == kEvSoundAlias) stop = sound(getI(es, 184 + 4 * (q & 3)) & 0xff);
             }
             turretSeq_[number] = seq;

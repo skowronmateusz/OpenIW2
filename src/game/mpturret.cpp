@@ -157,9 +157,9 @@ void World::mpClientTurretRelease(size_t client) {
     u = {};
 }
 
-void World::mpRemoteTurretFire(Entity& turret) {
+void World::mpRemoteTurretFire(Entity& turret, bool trace) {
     if (!mpRemote_ || !turret.turret || turret.obj->removed) return;
-    shootTurret(turret); // the world applies no damage in a network client (World::damage)
+    shootTurret(turret, trace); // the world applies no damage in a network client (World::damage)
 }
 
 void World::mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop) {

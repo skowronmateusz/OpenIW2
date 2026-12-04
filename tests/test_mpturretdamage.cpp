@@ -140,6 +140,9 @@ void remoteKill(iw2::fs::Vfs& vfs, const std::string& classes) {
     CHECK(w.mpClientOnTurret(c1));
     CHECK(t->turret->inUse && t->turret->owner == p1->obj);
     CHECK(!w.playerOnTurret()); // the local player's state is untouched
+    // The bullets leave along the view from the gun's tag_player (docs/spec/turrets.md "Turret shot"), so the view points
+    // at the target's chest: 200 ahead of the gun, its feet 55 below the gun's origin.
+    w.mpSetView(c1, V3{7.0f, a[1], 0}, 60.0f);
     w.mpSetButtons(c1, 1);
     const size_t obits = w.mpState().obituaryLog.size();
     bool killed = false;
@@ -250,6 +253,16 @@ void intermission(iw2::fs::Vfs& vfs) {
     CHECK(!turrets[1]->turret->inUse && !turrets[1]->turret->owner);
     // The intermission spawn's place stands: no release moves the local player back behind the gun.
     CHECK(!w.takeTurretRelease());
+    // And its view: the release levels the view at the gun's yaw first, the intermission spawn's angles then replace it
+    // for the local player and the other client alike (both look from the same intermission point, not along their guns).
+    {
+        const auto& s0 = w.mpState().clients[size_t(c0)].setViewAngles;
+        const auto& s1 = w.mpState().clients[size_t(c1)].setViewAngles;
+        CHECK(std::fabs(std::remainder(look0[1] - look1[1], 360.0f)) > 1.0f); // the guns point different ways
+        CHECK(std::fabs(s0[0] - s1[0]) < 0.01f && std::fabs(std::remainder(s0[1] - s1[1], 360.0f)) < 0.01f);
+        const auto va = w.takePlayerViewAngles();
+        CHECK(va && std::fabs((*va)[0] - s0[0]) < 0.01f && std::fabs(std::remainder((*va)[1] - s0[1], 360.0f)) < 0.01f);
+    }
     run(w, 20);
     CHECK(!w.playerOnTurret() && !w.mpClientOnTurret(c1));
     CHECK(w.vm().errors().empty());

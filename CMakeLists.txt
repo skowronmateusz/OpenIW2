@@ -1657,3 +1657,23 @@ if(IW2_TEST_MAIN)
   add_test(NAME mpturretmount_e2e COMMAND test_mpturretmount)
   set_tests_properties(mpturretmount_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 900)
 endif()
+
+# Every machine gun of every stock map and game type: offered from behind only, getting on, the eye, the arcs, the rate of
+# fire, where the bullets start, getting off and the rest position (tests/test_mpturretsweep.cpp, docs/spec/turrets.md
+# "Multiplayer").
+add_executable(test_mpturretsweep tests/test_mpturretsweep.cpp)
+target_link_libraries(test_mpturretsweep PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpturretsweep_e2e COMMAND test_mpturretsweep)
+  set_tests_properties(mpturretsweep_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 1800)
+endif()
+
+# The life of a mount: the own gun's and another client's muzzle flash, the view after getting off, two clients at one
+# gun, a gunner that dies, spectates or leaves, a fast restart on the gun, and the duck / prone turret weapons
+# (tests/test_mpturretlife.cpp, docs/spec/turrets.md "Multiplayer").
+add_executable(test_mpturretlife tests/test_mpturretlife.cpp)
+target_link_libraries(test_mpturretlife PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpturretlife_world COMMAND test_mpturretlife)
+  set_tests_properties(mpturretlife_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 600)
+endif()

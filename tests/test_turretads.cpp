@@ -149,10 +149,26 @@ int main() {
         for (int i = 0; i < 6; ++i) {
             c.buttons = 1;
             w.setPlayerCommand(c);
+            const float p0 = (a[0] + ts.pitch) * float(M_PI) / 180.0f, y0 = (a[1] + ts.yaw) * float(M_PI) / 180.0f; // the aim the shot is fired with
             w.frame();
             for (const auto& fx : w.takeFxEvents()) {
                 if (fx.entity != t->number || fx.tag != "tag_flash") continue;
                 ++flashes;
+                // The player's own turret flashes with the weapon's viewFlashEffect (0x4b7892..0x4b78af -> 0x4b6660).
+                const auto* td = w.weapon(ts.weapon);
+                CHECK(td && td->count("viewflasheffect") && td->count("worldflasheffect"));
+                if (td && td->count("viewflasheffect") && td->count("worldflasheffect"))
+                    CHECK(!td->at("viewflasheffect").empty() && fx.path == td->at("viewflasheffect") && fx.path != td->at("worldflasheffect"));
+                // The bullet starts on the view line through the gun's tag_player, as far along it as tag_flash is away
+                // (0x51ab60 with a client user), so it goes where the reticle is.
+                Vec3 eye, flash;
+                CHECK(w.entityTagPosition(t->number, "tag_player", eye) && w.entityTagPosition(t->number, "tag_flash", flash));
+                const float reach = std::sqrt((flash[0] - eye[0]) * (flash[0] - eye[0]) + (flash[1] - eye[1]) * (flash[1] - eye[1]) + (flash[2] - eye[2]) * (flash[2] - eye[2]));
+                const Vec3 start = w.lastTurretShot().start;
+                const Vec3 want{eye[0] + reach * std::cos(p0) * std::cos(y0), eye[1] + reach * std::cos(p0) * std::sin(y0), eye[2] - reach * std::sin(p0)};
+                CHECK(w.lastTurretShot().turret == t->number);
+                CHECK(std::fabs(start[0] - want[0]) < 0.05f && std::fabs(start[1] - want[1]) < 0.05f && std::fabs(start[2] - want[2]) < 0.05f);
+                CHECK(start[2] - flash[2] > 3.0f); // above the barrel: the eye sits higher than the muzzle
                 const float p = (a[0] + ts.pitch) * float(M_PI) / 180.0f, y = (a[1] + ts.yaw) * float(M_PI) / 180.0f;
                 const float d = fx.forward[0] * std::cos(p) * std::cos(y) + fx.forward[1] * std::cos(p) * std::sin(y) - fx.forward[2] * std::sin(p);
                 CHECK(d > 0.9999f);
@@ -176,10 +192,27 @@ int main() {
     CHECK(mounted.fov == 55.0f);
     CHECK(mounted.overlay == 0.0f);
 
-    // Off again: the kept aim gives the aimed view back while aim is held.
+    // Off again: the kept aim gives the aimed view back while aim is held. Getting off sets the view to the player
+    // entity's angles (0x51b3d0 -> 0x4e8940): level, with the yaw the view had, whatever the pitch on the gun was.
+    c.viewAngles = {8.0f, a[1] + 12.0f, 0};
+    press(0);
+    press(0);
+    w.takePlayerViewAngles();
     press(8);
     press(0);
     CHECK(!w.playerOnTurret());
+    {
+        const auto va = w.takePlayerViewAngles();
+        CHECK(va.has_value());
+        if (va) {
+            float dy = std::fmod((*va)[1] - (a[1] + 12.0f), 360.0f);
+            if (dy > 180.0f) dy -= 360.0f;
+            if (dy < -180.0f) dy += 360.0f;
+            std::cout << "view after getting off " << (*va)[0] << " " << (*va)[1] << " " << (*va)[2] << "\n";
+            CHECK(std::fabs((*va)[0]) < 0.001f && std::fabs(dy) < 0.01f && std::fabs((*va)[2]) < 0.001f);
+        }
+        c.viewAngles = {0, a[1] + 12.0f, 0};
+    }
     pw.update(0.02f, aim);
     const View off = viewOf(pw, w.playerOnTurret());
     std::cout << "dismounted fov " << off.fov << " overlay " << off.overlay << "\n";

@@ -483,6 +483,9 @@ public:
     // g_gametype, no modified sv_maxclients) or load the map again.
     bool mpQueueFastRestart();
     bool mpFastRestartQueued() const { return mp_ && (mp_->restartQueued || mp_->restartState == 1); }
+    // Debug / test: sets a turret entity up again with another turret weapon (the stock maps place only the standing
+    // variants; the duck and prone weapon files exist without a gun that uses them).
+    void debugSetTurretWeapon(Entity& turret, const std::string& weaponInfo) { initTurret(turret, weaponInfo); }
     // Debug / test: damage to a client's entity from another client (-1 = the world), through the MP damage path.
     void mpDebugDamage(int victim, int attacker, int amount, const std::string& mod, const std::string& location = "torso_upper");
     // MP HUD feedback (src/game/mphud.cpp, docs/spec/mp-hud.md). Obituary events for the local front end and their lines,
@@ -742,9 +745,14 @@ public:
     // player on (nullptr: none), the turret bits of the player state's eFlags and its viewLockMode. The local turret
     // view, HUD and view clamp follow it; the server aims and fires the turret.
     void mpSetRemoteTurret(Entity* turret, uint32_t turretBits, int viewLocked);
+    // The turret the shown player state is locked to while this client follows another (a spectator's follow view or a
+    // killcam; nullptr none): its shots flash as the own turret's (viewFlashEffect).
+    void mpSetRemoteFollowTurret(Entity* turret) { remoteFollowTurret_ = turret; }
     // A turret shot from the snapshots (EV_FIRE_WEAPON_MG42 on the turret entity): the flash at tag_flash, the shot's
     // sound, view shake and impact as in the turret fire (traced here, no damage) and the fire loop sound.
-    void mpRemoteTurretFire(Entity& turret);
+    // `trace` false: the flash, sound and shake alone; the impacts come as the server's bullet hit events (another
+    // client's gun in a live view).
+    void mpRemoteTurretFire(Entity& turret, bool trace = true);
     // A network client's turret sounds (docs/spec/turrets.md "Multiplayer"): the loop of the turret's entity state
     // (loopSound, "" for none) and a stop sound event (0xb3) of its ring; the own turret's sounds are the weapon's
     // player variants.
@@ -766,7 +774,8 @@ public:
     void mpRemoteEntitySound(const std::string& alias, const Vec3& at);
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
-    void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter);
+    // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
+    void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret = nullptr);
     void mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface);
     // A network client's grenade bounce event (MP cgame 0x4e1524): grenade_bounce_<surface> at the drawn missile of
     // that wire number and the impact table's grenade bounce effect.
@@ -1166,6 +1175,9 @@ public:
     // event 0x8e prone / 0x8d crouch / 0x8c stand from turret +0x68; −1 none). Taken once by the front end.
     struct TurretRelease { Vec3 origin; int stance = -1; };
     std::optional<TurretRelease> takeTurretRelease() { return std::exchange(turretRelease_, std::nullopt); }
+    // The last turret shot's bullet (tests): the turret's entity number, the start and the end with its spread.
+    struct TurretShot { int turret = -1; Vec3 start{}, end{}; };
+    const TurretShot& lastTurretShot() const { return lastTurretShot_; }
     // Script teleports of the player for the front end's player state: setorigin (0x538410 → SetClientOrigin
     // 0x4e8890) and setplayerangles (0x538560 → 0x4e8940).
     std::optional<Vec3> takePlayerTeleport() { return std::exchange(playerTeleport_, std::nullopt); }
@@ -1569,7 +1581,7 @@ public:
     int64_t lastBloodMs_ = -100000; // time of the last flesh impact with blood (0xf7e8c0)
     bool canSee(Entity& from, Entity& to);
     void noteAiShot(const Entity& shooter, const Entity* attacker);
-    struct Stats { int shots = 0, hits = 0, kills = 0, grenades = 0, grenadeExplosions = 0, bulletImpacts = 0, lookatTouches = 0, bulletPenetrations = 0, playerNoise = 0, actorNoise = 0, actorFoliage = 0, floatingActors = 0, groundHit = 0, groundMiss = 0, grenadeFlee = 0, grenadeCower = 0, grenadeFleeRetry = 0, rockets = 0, followLinks = 0, followReleases = 0, waterSplashes = 0; } stats;
+    struct Stats { int shots = 0, hits = 0, kills = 0, grenades = 0, grenadeExplosions = 0, bulletImpacts = 0, lookatTouches = 0, bulletPenetrations = 0, playerNoise = 0, actorNoise = 0, actorFoliage = 0, floatingActors = 0, groundHit = 0, groundMiss = 0, grenadeFlee = 0, grenadeCower = 0, grenadeFleeRetry = 0, rockets = 0, followLinks = 0, followReleases = 0, waterSplashes = 0, remoteBulletHits = 0; } stats;
     const PathGraph& paths() const { return paths_; }
     // Debug: the player-inventory calls the scripts made (giveweapon, takeweapon, takeallweapons, setweaponslotweapon), with the call
     // site; iw2game --inventory-check compares them with the inventory carried over a level change.
@@ -2112,7 +2124,7 @@ private:
     void thinkTurret(Entity& t);
     void turretFireSound(Entity& t, bool playerOwner);
     void setTurretLoop(Entity& t, const std::string& loop); // the turret's loop sound: started, changed or stopped
-    void shootTurret(Entity& t);
+    void shootTurret(Entity& t, bool bullet = true); // bullet false: the fire event's effects alone (a network client)
     bool turretTag(Entity& t, const char* tag, Vec3& pos);
     bool turretAnglesTo(Entity& t, const Vec3& point, Vec3& angles);
     bool turretAimSentient(Entity& t, Entity& target, Vec3& point, Vec3& angles);
@@ -2192,6 +2204,12 @@ private:
     std::string remoteWeapon_;          // network client: the snapshot's ps weapon (lower case)
     bool remoteHintPickupPrompt_ = false; // that hint is a weapon item without a hint string: the pickup prompt is chosen per tick
     std::optional<TurretRelease> turretRelease_;
+    TurretShot lastTurretShot_;
+    Entity* remoteFollowTurret_ = nullptr;
+    // Whether a shot of this turret is one of the shown player state's own turret (the flash's own flag, 0x4b7892).
+    bool turretShownAsOwn(const Entity& t, const Entity* user) const;
+    // Getting off a turret sets the user's view (0x51b3d0 -> 0x4e8940 with the entity's angles): level, the yaw it had.
+    void turretReleaseView(float yaw);
     std::optional<Vec3> playerTeleport_, playerViewAngles_, playerSpawn_;
     std::optional<LinkView> playerLinkView_;
     bool playerNoInterp_ = false;

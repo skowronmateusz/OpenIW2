@@ -164,12 +164,13 @@ struct MpState {
         int surface = 0;
     };
     std::vector<Explosion> explosionLog;
-    // The bullet impacts of the clients' shots (bots and network clients included) since the network server last took them
+    // The bullet impacts of the clients' shots (bots and network clients included) and of the map turrets since the network server last took them
     // (World::mpTakeBulletHits): the temporary events 0xb5..0xba of docs/spec/net.md section 13. `event` is the 1.3 event number;
     // `only` / `hidden` name the one client that gets / does not get it (-1: everybody).
     struct BulletHit {
         int event = 0;
         int shooter = -1;
+        int turretMapIndex = 0; // a turret's bullet: the turret's map entity index (the event's source entity), shooter -1
         int only = -1, hidden = -1;
         std::array<float, 3> at{}, normal{}, reflect{};
         int surface = 0;

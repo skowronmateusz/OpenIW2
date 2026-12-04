@@ -112,6 +112,17 @@ turret angles (entity +0x70 pitch, +0x74 yaw, relative) are published as `$turre
 
 `shootturret` (0x51b250 → 0x51ada0): countdown = fireTime · 3; a bullet from `tag_flash` along the barrel, or towards
 the aim point (turret info +0x18) when all of the following hold. VAs in the patch 1.3 SP executable.
+
+The muzzle frame (0x51ab60) depends on the user. Without a client user it is the model's `tag_flash` and the axes of
+the turret's angles plus its aim. With a client user (+0xfc) the axes are those of the user's view angles
+(AngleVectors of the player state's view angles), and the start is the user's view origin (0x4e8b70: on a turret the
+turret's `tag_player`) moved along the view's forward axis by the distance from that view origin to `tag_flash`. The view
+clamp keeps the view angles at the turret's angles plus its aim, so the direction is the same as the barrel's; only the
+start differs: it lies on the view line, above the barrel by the height of the eye over it, and the bullets go where
+the reticle is. The 1.3 Linux dedicated server does the same (0x810a880, called by the shot 0x810a982; view origin
+0x80f8916, axes 0x80f8af8). openiw2: `World::shootTurret` (`World::lastTurretShot` keeps the bullet's start and end for
+the tests); a bot on a gun tests its line of fire from that start (docs/spec/mp-bots.md "Turrets"). Tests
+`tests/test_turretads.cpp` (single player), `tests/test_mpturretsweep.cpp` (every gun of the stock MP maps).
 - The aim-point step is enabled (the third argument, below).
 - Flag 0x80 of the turret info is written first (0x51ae0b..0x51ae5b): set when the dot of the barrel direction and aim point
   − muzzle is not above 0, cleared otherwise. No reader of it was found in the turret code.
@@ -288,8 +299,8 @@ weapon: the shipped turret weapon files (mg42_bipod_*, 30cal_*, mg42_tank_*) def
 impulse of the player weapon is zero for them.
 
 1. View jitter (cgame 0x4aee10, run before the view offsets and the screen shake in the per-frame view setup). The weapon keys
-   `horizViewJitter` (def +0x57c) and `vertViewJitter` (def +0x580) are floats in degrees (0.5 / 0.5 in every shipped turret
-   weapon). While the player is on a turret (ps eflags 0x300), the view-lock word ps+0x564 is 2 and `cl_paused` is 0, every
+   `horizViewJitter` (def +0x57c) and `vertViewJitter` (def +0x580) are floats in degrees (0.5 / 0.5 in the shipped single-player turret
+   weapons and the MP .30 cal files, 0.15 / 0.15 in the MP MG42 files). While the player is on a turret (ps eflags 0x300), the view-lock word ps+0x564 is 2 and `cl_paused` is 0, every
    rendered frame adds `crandom() * vertViewJitter` to the view pitch and then `crandom() * horizViewJitter` to the yaw
    (crandom = 2 * rand / 32768 - 1). The draws are fresh every frame and are not accumulated or decayed, so the view buzzes by up
    to +-0.5 degrees for as long as the turret keeps firing. The view-lock word is set to 1 by the turret idle think (0x51b2b0 and
@@ -318,10 +329,19 @@ impulse of the player weapon is zero for them.
   for him again, makes it unusable and deletes it, so the player is put down where he stands behind the gun.
 - Test `tests/test_turretshotworld.cpp`.
 
+## Getting off: the view
+
+Getting off (0x51b3d0) puts the user back at the saved origin + 1 (0x4e8890) and then sets his view with
+SetClientViewAngle (0x4e8940), passing the user's entity angles. The client think writes the entity angles after every
+command as (0, view yaw, 0) (0x4e7dd9..0x4e7e0a), so the view comes back level, with the yaw it had on the gun and no
+roll: a user who looked up or down the gun's arc does not keep that pitch. The 1.3 Linux dedicated server is the same
+(0x810b9a4 -> 0x810a708, which also toggles the teleport bit of eFlags, -> 0x80f85d8; the entity angles at
+0x80f6588..0x80f65aa). openiw2: `World::turretReleaseView` (the front end takes it as a view angle request; a network
+client gets it as delta angles; a bot's own view follows). Tests `tests/test_turretads.cpp`,
+`tests/test_mpturretlife.cpp`, `tests/test_mpturretsweep.cpp`.
+
 ## Not implemented (TODO)
 
-- The muzzle frame of a client user: 0x51ab60 takes the frame from the player's view (0x4e8b70) when the user is a client
-  (+0xfc); openiw2 uses the tag_flash position and the turret angles for every user.
 - Projectile turret weapons (0x531a40 from the turret shot); no shipped `turret` class weapon is one.
 - See the TODO(spec) markers above for the remaining open points.
 
@@ -451,9 +471,42 @@ What the client learns (VAs in the 1.3 Linux dedicated server; player-state offs
   0x300 bit and viewLockEntity is that entity, and plays the muzzle flash (0x4d5c50) with that flag. openiw2: the
   server keeps a four-event ring per turret in the turret's entity state (eventSequence, events, eventParms); the
   front end runs each new 0xaf as the turret's shot without damage (`World::mpRemoteTurretFire`: flash bolted on
-  tag_flash, view shake, impact of its own trace from tag_flash, fire countdown), and the fire loop / cooldown sounds
-  follow for its own turret (player sounds) and other turrets. TODO(spec): the own-turret flag's effect inside
-  0x4d5c50, the original's bullet hit events (the client traces instead), the event parm without a gunner (1022 sent).
+  tag_flash, view shake, fire countdown), and the fire loop / cooldown sounds
+  follow for its own turret (player sounds) and other turrets. TODO(spec): the event parm without a gunner (1022 sent).
+- The own flag of the flash (0x4d7143..0x4d7197: not in third person, the player state has a 0x300 bit and
+  viewLockEntity is the firing entity) picks the effect inside 0x4d5c50: the weapon info's viewFlashEffect (+0xc0) for the
+  own turret, worldFlashEffect (+0xc4) for every other one, both bolted on the turret's `tag_flash`. Single player is the
+  same (0x4b7892..0x4b78af, 0x4b6660; 0xf48e44 / 0xf48e48). The shown player state is the own one, or the followed
+  client's in a spectator's follow view and in a killcam, so the gun of the client being watched flashes as the own.
+  openiw2: `World::turretShownAsOwn`; the archived turret shot keeps both effect names and the gunner's client, and the
+  network front end marks the followed client's turret (`World::mpSetRemoteFollowTurret`). Tests
+  `tests/test_mpturretlife.cpp` (host: own gun, another client's gun), `tests/test_mpturretview.cpp` (network gunner
+  and watcher), `tests/test_mpkillcam_turret.cpp` (host and network killcam), `tests/test_turretads.cpp` (single player),
+  `tests/test_mpturretsweep.cpp` (a dedicated server shows the world effect).
+- The bullet (0x810a9f4 -> 0x8120484 -> 0x811fe90): the attacker is the user, the weapon entity is the turret, and the
+  time given to the antilag rewind (0x811fc76) is read from the game's time global 0x864c56c (0x810a9eb), not from a
+  command, so a turret's bullet meets the players where they are (taken to be the level time: the global was not traced
+  to its writer). openiw2 rewinds only around a hand weapon's shot (`World::fireAntilagTime`); the turret's bullet runs in
+  the turret think, outside that scope. The bullet hit event (0xb6 / 0xb7, docs/spec/net.md section 13) gets the turret's entity
+  number as its source entity (0x8120148). The cgame (0x4d7ae0 -> 0x4d7a50) plays the impact, then rolls
+  `cg_tracerchance` for a tracer from the source entity's `tag_flash` (0x4d7930; the turret's, as the client poses it)
+  unless the source is the own client in first person, which a turret never is: the gunner sees the tracers of his own
+  gun too. openiw2: the server sends a turret's bullet hits with the turret's map entity number as the source
+  (`MpState::BulletHit::turretMapIndex`), a network client plays them with the tracer from that turret
+  (`World::mpRemoteBulletHit`) and traces nothing itself for another client's gun in a live view. Its own gun's shots are
+  predicted (docs/spec/net.md section 10) and traced locally, so the server's hit events for the own gun are not played
+  again; while following another client (a killcam's replay, where no hit events are sent, or a spectator's view) every
+  gun's shot is traced locally and the turret hit events are skipped. Test `tests/test_mpturretview.cpp` (the gunner
+  traces one bullet per flash and plays no hit event; the watcher traces none and plays the server's).
+- The turret's own animation (0x4cc350, 0x4cc3d0; VAs in the patch 1.3 MP executable): an eType 9 entity gets a small
+  tree with the weapon's idleAnim (def +0x18) and fireAnim (def +0x20). Every frame the idle animation is given weight 1
+  over 0.1 s (0x48d3f0) for the own locked turret; for every other turret the fire animation while the entity's eFlags
+  have 0x40, else the idle one. The server clears 0x40 on the turret at the start of each think of a manned gun and of
+  an unmanned one (0x810b850, 0x810bee5) and sets it in a think that fired (0x810b8b6, 0x810b91e). The shipped fire
+  animation is five frames of small rotations of the gun's parts. Not implemented in openiw2 (an open defect): the gun
+  model is drawn in its bind pose with the aim on its bones, so another client's gun does not rattle while it fires.
+  TODO(spec): what 0x48d3f0 does to the other animation's weight, the rate the fire animation runs at and whether it
+  restarts with each shot were not read, and openiw2's turret entity state carries no bit for 0x40 yet.
 - The fire loop and its end are the server's (0x810b926, run every frame for a turret with a client user, 0x810bb61,
   and for one without a client, 0x810bed7): the entity state's loopSound (+0x84) is cleared, and while the fire
   countdown (turret info +0x28, fireTime · 3 after a shot) runs it is the turret's loopFireSound index (info byte
@@ -487,9 +540,28 @@ What the client learns (VAs in the 1.3 Linux dedicated server; player-state offs
   every server-side gunner, so on a listen server a bot's MG was heard at full volume from anywhere on the map. Test:
   tests/test_mpturretsound.cpp.
   The ammo counter keeps the hand weapon: the server does not change ps.weapon on a turret (no write in 0x810a708..
-  0x810c5f0); TODO(spec): whether the client ammo ownerdraw hides itself on a turret.
+  0x810c5f0). The single-player ammo ownerdraw (0x4a7987..0x4a7a1b) tests only its fade (0x4a7600) and the weapon, no
+  turret bit; the MP HUD registers `hud_fade_ammodisplay` with 0 (docs/spec/mp-hud.md), so the counter of the hand weapon
+  stays on screen on a turret. TODO(spec): the MP ownerdraw itself was not located (taken to be the same code).
 - The player state to entity state copy (0x80dfe64) copies eFlags, and with any 0x300 bit set puts viewLockEntity in
   the entity's otherEntityNum: the other clients see who is on which turret.
+
+The stock data (checked by `tests/test_mpturretsweep.cpp` on every gun of the fifteen stock maps in dm, tdm, sd, ctf and
+hq, and `tests/test_mpturretlife.cpp`): only `mg42_bipod_stand_mp` and `30cal_stand_mp` are placed (classes
+`misc_turret` and `misc_mg42`; none on mp_breakout, mp_harbor and mp_rhine; the game type's set through
+`script_gameobjectname`). Every .30 cal carries map keys `toparc` / `bottomarc` 15 (its weapon file says 10); the MG42s
+have 15 by map key or by their weapon file; no gun has side arc keys, so those are the weapon's: 45 for the MG42, 30 for
+the .30 cal. fireTime is 0.05 s (MG42) and 0.1 s (.30 cal): one bullet per 50 ms server frame, or every second one;
+playerSpread 0.5 (1 in `30cal_prone_mp`); damage 35. The weapon files name no fireSound, tracer or shell eject effect
+and have no overheat keys. The duck and prone weapon files (`mg42_bipod_duck_mp`, `mg42_bipod_prone_mp`,
+`30cal_prone_mp`) are used by no stock gun; a gun set up with one sets the turret bit 0x200 / 0x100 of its stance. For
+each gun the sweep checks: not offered from in front, offered from behind with the weapon's use hint, the turret bits,
+the saved origin, the drop hint, the user's place on the floor behind the gun, the eye at `tag_player` outside solid,
+the view clamp at the four arcs, the rate of fire, the bullet's start and spread, the world flash, the release (origin,
+view, free gun) and the turn back to the rest pitch. The eye-to-muzzle line may cross the sill the gun stands on
+(mp_farmhouse); the bullets start beyond it. The life of a mount: of two clients that press use in one frame one gets
+the gun; a gunner that is killed, moved to the spectators or leaves the server frees it at the next think, the fire
+countdown stops and the gun turns back to rest; a fast restart frees it.
 
 openiw2 sends these fields from the per-client turret state (for a dedicated server's client 0, whose player state is
 the World's own, from the World's player fields). The network front end (src/netgame/remoteview.cpp) maps
@@ -502,8 +574,8 @@ as unmanned and was turned towards the drop pitch and yaw 0 after each snapshot,
 player behind the gun), and iw2view keeps sending its commands on the turret (angles and buttons only). A client on a
 dedicated server whose MP client is 0 runs its use through the World's player use with its usercmd. Test
 `tests/test_mpturretview.cpp` (listen and dedicated, UDP).
-TODO(spec): the client's own movement code for the 0x300 bits (it is not read; openiw2 skips the move); the third-person
-animation of another client on a turret (otherEntityNum is sent, not used). The SP turret shot still uses the
+TODO(spec): the client's own movement code for the 0x300 bits (it is not read; openiw2 skips the move). The third-person
+animation and pose of a client on a turret are in docs/spec/mp-players.md ("The gunner's place"). The SP turret shot still uses the
 shooter's own weapon definition for the bullet type (the same Bullet_Fire_Extended arguments are expected but were not compared).
 The first-person camera impulses use the same client time: the landing stamp (0x4babdb) and the dip curve (0x4ae62f), the
 step offset (0x4baca5, 0x4addb1) and the damage kick (0x4ba2a7, 0x4ae3ce). OpenIW2 stamps and evaluates all three at

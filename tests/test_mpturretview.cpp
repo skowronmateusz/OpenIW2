@@ -159,9 +159,13 @@ void run(fs::Vfs& vfs, bool listen) {
     game::PlayerState predicted;
     netgame::PsFields psf;
     int flashes = 0;
-    std::string flashFx;
-    if (const auto* wd = view.weapon("30cal_stand_mp"))
+    // The gunner's own gun flashes with the weapon's viewFlashEffect, another client's with worldFlashEffect (the fire event's
+    // own flag, 0x4d7143..0x4d7197 -> 0x4d5c50; docs/spec/turrets.md "Multiplayer").
+    std::string flashFx, ownFx;
+    if (const auto* wd = view.weapon("30cal_stand_mp")) {
         if (const auto it = wd->find("worldflasheffect"); it != wd->end()) flashFx = it->second;
+        if (const auto it = wd->find("viewflasheffect"); it != wd->end()) ownFx = it->second;
+    }
     // The turret's sounds in the front end (the loop and its stop come from the server's entity state and events).
     struct Played { std::string alias; int handle; bool stopped = false; };
     std::vector<Played> played;
@@ -188,7 +192,7 @@ void run(fs::Vfs& vfs, bool listen) {
         if (const net::UserCmd* lc = cg.net->lastCommand()) netgame::RemoteView::predictTurret(view, pt, lc->serverTime, (lc->buttons & 1) != 0, cg.net->latest());
         view.frame();
         for (const auto& f : view.takeFxEvents())
-            if (f.path == flashFx && f.tag == "tag_flash") ++flashes;
+            if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
     };
     // The watcher's front end: the turret's loop and its stop come from the server's entity state and event ring.
     World wview(vfs, kMap, true);
@@ -242,7 +246,7 @@ void run(fs::Vfs& vfs, bool listen) {
             predicted = netgame::predictPlayer(view.collision(), psf, cg.net->commandsAfter(psf.commandTime), &predicted);
             view.frame();
             for (const auto& f : view.takeFxEvents())
-                if (f.path == flashFx && f.tag == "tag_flash") ++flashes;
+                if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
         }
     };
 
@@ -345,7 +349,7 @@ void run(fs::Vfs& vfs, bool listen) {
             rv.turretEvents(view, gsnaps[3], cg.net->configstrings, &pt);
             view.frame();
             for (const auto& f : view.takeFxEvents())
-                if (f.path == flashFx && f.tag == "tag_flash") ++flashes;
+                if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
         }
         std::cout << label << ": a step back and forward: watcher flashes " << wflashes - wf0 << ", gunner flashes " << flashes - f0
                   << ", predicted shots unmatched " << pending0 << " -> " << pt.pending() << "\n";
@@ -431,7 +435,7 @@ void run(fs::Vfs& vfs, bool listen) {
             if (const net::UserCmd* lc = cg.net->lastCommand()) netgame::RemoteView::predictTurret(view, pt, lc->serverTime, true, &blocked);
             view.frame();
             for (const auto& f : view.takeFxEvents())
-                if (f.path == flashFx && f.tag == "tag_flash") ++flashes;
+                if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
         }
         std::cout << label << (followCase ? ": following" : ": pm_type 5") << " on the turret: " << flashes - f0 << " predicted flashes, stop sounds "
                   << count(stopPlr) - stops0 << ", loop " << looping(loopPlr) << "\n";
@@ -447,18 +451,40 @@ void run(fs::Vfs& vfs, bool listen) {
     }
     // The front end plays the turret's shots (EV_FIRE_WEAPON_MG42 on the turret): the muzzle flash at tag_flash.
     std::cout << label << ": flashes " << flashes << " shots " << t->turret->fireCount << "\n";
-    CHECK(!flashFx.empty());
+    CHECK(!flashFx.empty() && !ownFx.empty() && ownFx != flashFx);
     CHECK(flashes > 0);
-    // F again: off the turret, on the server and in the front end.
+    CHECK(wflashes > 0); // the watcher saw the gun's worldFlashEffect
+    // The bullets: the gunner's front end traces its own gun's shots (one per flash) and plays none of the server's hit
+    // events for them; the watcher traces nothing and shows the server's hits, whose source entity is the turret.
+    std::cout << label << ": gunner traced " << view.stats.shots << " shots, played " << view.stats.remoteBulletHits << " hit events; watcher traced "
+              << wview.stats.shots << ", played " << wview.stats.remoteBulletHits << " hit events for " << t->turret->fireCount << " server shots\n";
+    CHECK(view.stats.shots == flashes && view.stats.remoteBulletHits == 0);
+    CHECK(wview.stats.shots == 0 && wview.stats.remoteBulletHits > 0);
+    // F again: off the turret, on the server and in the front end. The view was pitched on the gun; a player
+    // state off the gun has the view the release set: level, with the yaw it had (docs/spec/turrets.md "Getting off: the
+    // view"; the server sends it as delta angles).
     cg.buttons = 0;
-    for (int i = 0; i < 2; ++i) g.frame();
-    cg.buttons = game::Button::Activate;
-    for (int i = 0; i < 2; ++i) g.frame();
-    cg.buttons = 0;
-    for (int i = 0; i < 10; ++i) {
+    cg.pitch = 6.0f;
+    for (int i = 0; i < 4; ++i) {
         g.frame();
         show();
     }
+    CHECK((psf.eFlags & 0x300) != 0 && std::fabs(std::remainder(psf.viewangles[0] - 6.0f, 360.0f)) < 0.1f);
+    cg.buttons = game::Button::Activate;
+    bool offSeen = false;
+    float offPitch = 99.0f, offYaw = 0.0f;
+    for (int i = 0; i < 12; ++i) {
+        if (i == 2) cg.buttons = 0;
+        g.frame();
+        show();
+        // The release happens in the game frame after the command; the next command gets the new delta angles. (This
+        // harness then sends its fixed view minus the delta it was told, so later commands pitch the view again.)
+        if ((psf.eFlags & 0x300) == 0 && std::fabs(std::remainder(psf.viewangles[0], 360.0f)) < std::fabs(std::remainder(offPitch, 360.0f)))
+            offSeen = true, offPitch = psf.viewangles[0], offYaw = psf.viewangles[1];
+    }
+    std::cout << label << ": the view set off the gun: pitch " << offPitch << " yaw " << offYaw << " (the gunner's yaw " << cg.yaw << ")\n";
+    CHECK(offSeen && std::fabs(std::remainder(offPitch, 360.0f)) < 0.1f && std::fabs(std::remainder(offYaw - cg.yaw, 360.0f)) < 0.5f);
+    cg.pitch = 0.0f;
     CHECK(!g.host.mpClientOnTurret(gunner));
     CHECK(!t->turret->inUse);
     CHECK((psf.eFlags & 0x300) == 0 && psf.viewLockEntity == 1023);

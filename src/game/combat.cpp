@@ -941,11 +941,14 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     const Vec3 reflect = add(d, scale(n, -2.0f * dot(d, n)));
     // The events of the 1.3 server (docs/spec/net.md section 13): Bullet_Fire sends one for a hit on anything but a client, the damage
     // code two for a hit on a client (everybody but the victim sees the flesh impact, the victim hears its own).
-    if (mp_ && !mpRemote_ && shooter.isPlayer) {
-        const int shooterClient = mpClientOf(shooter);
+    // A map turret's bullet is sent the same way with the turret as its source entity (0x810a9f4 -> 0x8120484 -> 0x811fe90:
+    // the turret is the weapon entity whose number the event gets, 0x8120148).
+    if (mp_ && !mpRemote_ && (shooter.isPlayer || (shooter.turret && shooter.mapIndex > 0))) {
+        const int shooterClient = shooter.isPlayer ? mpClientOf(shooter) : -1;
         const bool spread = lowerStr(def && def->count("weaponclass") ? def->at("weaponclass") : std::string()) == "spread";
         MpState::BulletHit h;
         h.shooter = shooterClient;
+        h.turretMapIndex = shooter.isPlayer ? 0 : shooter.mapIndex;
         h.at = at;
         if (hit && hit->isPlayer) {
             const int victim = mpClientOf(*hit);

@@ -331,7 +331,20 @@ int World::debugFireTurrets() {
 // the barrel on the engaged entity, towards the aim point (offset 0x5501e0, or the near miss 0x550740 while converging or in smoke);
 // the end point gets the spread disc (0x531210) of aiSpread (AI or no gunner) or playerSpread, range 8192.
 // docs/spec/turrets.md "Turret shot".
-void World::shootTurret(Entity& t) {
+// The own flag of the turret fire event (0x4b7892..0x4b78af; the patch 1.3 MP executable 0x4d7143..0x4d7197): the shown
+// player state has a turret bit of eFlags 0x300 and its view lock entity is the firing turret. The shown player state
+// is the own one, or the followed client's for a spectator (the server copies it, docs/spec/mp-spectate.md).
+bool World::turretShownAsOwn(const Entity& t, const Entity* user) const {
+    if (mpRemote_) return (playerOnTurret() && playerTurret_ == &t) || remoteFollowTurret_ == &t;
+    if (!user || !user->isPlayer) return false;
+    if (!mp_) return true;
+    if (mp_->localClient < 0 || size_t(mp_->localClient) >= mp_->clients.size()) return false;
+    const int gunner = mpClientOf(*user);
+    if (gunner < 0) return false;
+    return gunner == mp_->localClient || mpFollowing(mp_->localClient) == gunner;
+}
+
+void World::shootTurret(Entity& t, bool bullet) {
     namespace ts_ = turretshot;
     TurretState& ts = *t.turret;
     const auto* w = weapon(ts.weapon);
@@ -352,7 +365,19 @@ void World::shootTurret(Entity& t) {
     // 0x51b250 passes the aim flag only for a user that is not a client (+0xfc): for the player it is 0, so the player's
     // shots always go along the barrel, even when an AI gunner or a script left an engaged target and flag 0x40 behind.
     Entity* owner = ts.inUse && ts.owner ? entityOf(Value(ts.owner)) : nullptr;
-    const bool clientUser = owner && owner->isPlayer;
+    // A network client's world knows the user of its own turret only; every turret that fires on the stock MP maps has a
+    // client on it, so its locally traced impacts take the client's start and spread too.
+    const bool clientUser = (owner && owner->isPlayer) || mpRemote_;
+    // A client's shot leaves the view line, not the barrel (0x51ab60 with a client user; the 1.3 Linux dedicated server
+    // 0x810a880): the frame's axes are those of the user's view angles, which the view clamp keeps at the turret's angles
+    // plus its aim, and the start is the view origin (the turret's tag_player, 0x4e8b70 / 0x80f8916) moved along the view
+    // by the distance from there to tag_flash. So the bullets go where the reticle is, not below it by the height of
+    // the eye over the barrel (docs/spec/turrets.md "Turret shot").
+    const Vec3 flashAt = muzzle; // the effects stay on the model's tag_flash
+    if (clientUser) {
+        Vec3 eye;
+        if (turretTag(t, "tag_player", eye)) muzzle = ts_::madd(eye, dir, std::sqrt(ts_::dot(ts_::sub(muzzle, eye), ts_::sub(muzzle, eye))));
+    }
     if ((ts.flags & 0x40u) && !clientUser) {
         // 0x51ae0b..0x51ae5b: flag 0x80 is set when the aim point is not in front of the muzzle (dot <= 0). No reader of it
         // was found in the turret code.
@@ -387,7 +412,8 @@ void World::shootTurret(Entity& t) {
     const Vec3 shotEnd = ts_::bulletEnd(muzzle, dir, right, up, spread, r1, r2);
     // The damage attacker is the turret's user, or the world without one (0x51ada0 → 0x5312b0).
     Entity* user = ts.inUse && ts.owner ? entityOf(Value(ts.owner)) : nullptr;
-    fireBullet(t, muzzle, shotEnd, weaponDamage(ts.weapon), user, ts.weapon);
+    lastTurretShot_ = {t.number, muzzle, shotEnd};
+    if (bullet) fireBullet(t, muzzle, shotEnd, weaponDamage(ts.weapon), user, ts.weapon);
     // A client's turret fire is heard by the bots as its own shots are (docs/spec/mp-bots.md "Hearing").
     if (mp_ && user && user->isPlayer)
         if (const int cl = mpClientOf(*user); cl >= 0) {
@@ -411,8 +437,13 @@ void World::shootTurret(Entity& t) {
     // TODO(spec): the snapshot membership of the user (the server's PVS / broadcast test; every actor counts as in it).
     if (user && !user->isPlayer && user->obj->kind == "actor")
         compassPing(*user, t.obj->get("origin").asVector(), 50);
-    const std::string flash = weaponField(ts.weapon, "worldFlashEffect");
-    if (!flash.empty() && !hide) fxEvents_.push_back({flash, muzzle, dir, t.number, "tag_flash"});
+    // The flash 0x4b6660 takes the weapon's viewFlashEffect (0xf48e44) for the turret the shown player state is on (eFlags
+    // 0x300 and the view lock entity is this turret, 0x4b7892..0x4b78af; the patch 1.3 MP executable 0x4d7143..0x4d7197 ->
+    // 0x4d5c50, weapon info +0xc0, not in third person) and worldFlashEffect (0xf48e48; +0xc4) for every other turret.
+    // The shown player state is the own one, or the followed client's in a killcam or a spectator's follow view.
+    const std::string worldFlash = weaponField(ts.weapon, "worldFlashEffect"), viewFlash = weaponField(ts.weapon, "viewFlashEffect");
+    const std::string& flash = turretShownAsOwn(t, user) ? viewFlash : worldFlash;
+    if (!flash.empty() && !hide) fxEvents_.push_back({flash, flashAt, dir, t.number, "tag_flash"});
     // Shell eject: the same handler 0x4b7800 calls CG_EjectWeaponBrass (0x4b7730, 0x4b79dc) unless boltAction (+0x328) is set:
     // shellEjectEffect bolted on tag_brass. No shipped turret weapon (mg42_bipod_*, mg42_tank_*) defines shellEjectEffect, so
     // nothing ejects in the shipped data. The turret fire event is always 0xaf (0x51afc1), never the last-shot event 0xa0, and no shipped
@@ -422,15 +453,17 @@ void World::shootTurret(Entity& t) {
     if (!brass.empty() && brass != "none" && std::atoi(weaponField(ts.weapon, "boltAction").c_str()) == 0 && turretTag(t, "tag_brass", brassAt))
         if (!hide) fxEvents_.push_back({brass, brassAt, dir, t.number, "tag_brass"});
     const std::string fireSnd = weaponField(ts.weapon, "fireSound");
-    if (!fireSnd.empty() && !hide) startSound(fireSnd, &muzzle);
+    if (!fireSnd.empty() && !hide) startSound(fireSnd, &flashAt);
     if (mp_ && !mpRemote_) { // archived with the frame for the killcam
         ArchivedEvent ev;
         ev.kind = ArchivedEvent::TurretShot;
-        ev.name = flash;
+        ev.name = worldFlash;
+        ev.viewName = viewFlash;
         ev.playerName = fireSnd;
-        ev.a = muzzle;
+        ev.a = flashAt;
         ev.b = dir;
         ev.owner = t.number;
+        ev.shooter = user && user->isPlayer ? mpClientOf(*user) : -1;
         mpArchiveEvent(std::move(ev));
     }
 }

@@ -267,11 +267,16 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
     onTarget = fighting && outside <= 0 && now >= b.reactAtMs && err < 4.0f;
     // Bursts of 0.6..1.6 s with pauses by the skill; a lost enemy is fired at for a second more (the place it left).
     bool suppress = !fighting && b.combat && b.enemy >= 0 && now - b.enemySeenMs < 1000 && err < 4.0f;
-    // The bullets leave from the muzzle, not from the bot's eye: attack only with a clear line from it to the point
-    // fired at (docs/spec/mp-bots.md "Turrets"). Traced only when attack would be held.
+    // The bullets leave the view line where the muzzle is along it (the eye at the gun's tag_player plus the distance from
+    // there to tag_flash, docs/spec/turrets.md "Turret shot"), not the bot's eye: attack only with a clear line from there
+    // to the point fired at (docs/spec/mp-bots.md "Turrets"). Traced only when attack would be held.
     if ((onTarget || suppress) && now >= b.turretPauseUntilMs) {
-        Vec3 muzzle = eye;
-        if (!turretTag(*te, "tag_flash", muzzle)) muzzle = eye;
+        Vec3 muzzle = eye, flash;
+        if (turretTag(*te, "tag_flash", flash)) {
+            const Vec3 d{fireAt[0] - eye[0], fireAt[1] - eye[1], fireAt[2] - eye[2]}, f{flash[0] - eye[0], flash[1] - eye[1], flash[2] - eye[2]};
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), reach = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+            if (len > reach) muzzle = {eye[0] + d[0] * reach / len, eye[1] + d[1] * reach / len, eye[2] + d[2] * reach / len};
+        }
         if (collision_->trace(muzzle, fireAt, {0, 0, 0}, {0, 0, 0}, Contents::SightMaskNoCharacters, te->number).fraction < 0.999f) {
             onTarget = suppress = false;
             ++b.stats.turretBlocked;

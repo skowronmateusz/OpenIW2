@@ -407,8 +407,9 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   aimed by the shown view instead, docs/spec/mp-spectate.md "The gun, the jitter and the shake in that view"). The network killcam sends each turret's aim, loop and event
   ring from the archived frame: a ring built from the counts of the frames newly shown to that client, starting empty with
   the killcam, so the client's first sight of a ring in a killcam plays what it holds. The tracers and impacts of a network
-  client's replayed shots come from the client's own trace of the shot (as live ones do: the server sends no bullet event
-  for a turret's shot). TODO(spec): the ring's sequence at a killcam's start and end on the original's client (the
+  client's replayed shots come from the client's own trace of the shot (no bullet hit events are sent in a killcam; live,
+  another client's turret bullets come as the server's hit events with the turret as their source, docs/spec/turrets.md
+  "Multiplayer"). TODO(spec): the ring's sequence at a killcam's start and end on the original's client (the
   entity's event sequence of the archived state against the live one; here both sides restart their played sequences).
 
 ### A turret user in the killcam

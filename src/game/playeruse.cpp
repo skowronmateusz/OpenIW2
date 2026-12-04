@@ -4,6 +4,7 @@
 // usable entity (0x534d40), the press (0x5343d0 → 0x5342b0 → 0x5341a0), and turrets used by the player (use
 // 0x51db50, think 0x51b5c0, release 0x51b3d0).
 #include "game/itempickup.h"
+#include "game/mpbots.h"
 #include "game/mpchat.h"
 #include "game/pickupprompt.h"
 #include "game/world.h"
@@ -506,8 +507,8 @@ void World::clampPlayerView(float& pitch, float& yaw) const {
 }
 
 // Getting off (0x51b3d0): the fire countdown stops, the stance the player had comes back, the player returns to
-// where it got on (0x4e8890: + 1 up), keeps its view angles, and the turret is free again: "turret_deactivate"
-// while it was in use, then "turretownerchange".
+// where it got on (0x4e8890: + 1 up), its view is set to its entity's angles (0x4e8940: level, the view's yaw), and the
+// turret is free again: "turret_deactivate" while it was in use, then "turretownerchange".
 void World::releasePlayerTurret(Entity& t) {
     TurretState& ts = *t.turret;
     ts.fireCountdownMs = 0;
@@ -517,6 +518,7 @@ void World::releasePlayerTurret(Entity& t) {
     r.origin = {ts.savedOrigin[0], ts.savedOrigin[1], ts.savedOrigin[2] + 1.0f};
     player_->obj->set("origin", Value(r.origin));
     turretRelease_ = r;
+    turretReleaseView(playerCmd_.viewAngles[1]);
     playerEFlags_ &= ~0x300u;
     playerTurret_ = nullptr;
     playerUseState_ = 0;
@@ -526,6 +528,30 @@ void World::releasePlayerTurret(Entity& t) {
     ts.owner.reset();
     ts.flags &= ~0x800u;
     vm_.notify(t.obj, "turretownerchange");
+}
+
+// The view of a user that gets off (0x51b3d0 calls SetClientViewAngle 0x4e8940 with the user's entity angles; the 1.3 Linux
+// dedicated server 0x810b9a4 -> 0x810a708 -> 0x80f85d8). The client think writes those angles after every command as
+// (0, view yaw, 0) (0x4e7dd9..0x4e7e0a; 0x80f6588..0x80f65aa), so the view comes back level with the yaw it had: a
+// player who looked up or down the gun's arc does not keep that pitch. Single player and the host's own client get it
+// through the front end (takePlayerViewAngles), any other client through its view angle request (the network game's
+// delta angles; a bot's own view).
+void World::turretReleaseView(float yaw) {
+    const Vec3 a{0, yaw, 0};
+    if (mpRemote_) return; // a network client's view is set by the server's delta angles
+    if (!mp_) {
+        playerViewAngles_ = a;
+        return;
+    }
+    const int c = player_ ? mpClientOf(*player_) : -1;
+    if (c < 0) return;
+    MpClient& cl = mp_->clients[size_t(c)];
+    cl.setViewAngles = {a[0], a[1], a[2]};
+    ++cl.viewAngleSets;
+    if (size_t(mp_->localClient) < mp_->clients.size() && mp_->clients[size_t(mp_->localClient)].ent == player_) playerViewAngles_ = a;
+    if (bots_)
+        for (MpBot& b : bots_->bots)
+            if (b.client == c) b.pitch = a[0], b.yaw = a[1];
 }
 
 // Each frame on a turret (0x51b5c0): while the player is on it (+0x112 == 1) and alive, the turret follows the view
@@ -550,6 +576,7 @@ void World::thinkPlayerTurret() {
             r.origin = {ts.savedOrigin[0], ts.savedOrigin[1], ts.savedOrigin[2] + 1.0f};
             player_->obj->set("origin", Value(r.origin));
             turretRelease_ = r;
+            turretReleaseView(playerCmd_.viewAngles[1]);
             ts.inUse = false;
             ts.owner.reset();
         }

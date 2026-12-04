@@ -457,7 +457,8 @@ void World::mpKillcamReplayEvents() {
                     else grenadeExplosionEffects(ev.name, ev.a, ev.b, ev.surface);
                     killcamReplay_ = false;
                 } else if (ev.kind == ArchivedEvent::TurretShot) { // a turret's shot: its muzzle flash, fire sound and view shake
-                    if (!ev.name.empty()) fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, "tag_flash"});
+                    const std::string& flash = ev.shooter >= 0 && ev.shooter == follow ? ev.viewName : ev.name;
+                    if (!flash.empty()) fxEvents_.push_back({flash, ev.a, ev.b, ev.owner, "tag_flash"});
                     if (!ev.playerName.empty()) startSound(ev.playerName, &ev.a);
                     if (const Entity* t = entityByNumber(ev.owner); t && !t->obj->removed)
                         shakeEvents_.push_back({t->obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});

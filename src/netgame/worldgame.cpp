@@ -1273,7 +1273,7 @@ void WorldGame::pushBulletHit(const game::MpState::BulletHit& h) {
     putI(ev.es, 160, game::dirToByte(h.normal));
     putI(ev.es, 216, game::dirToByte(h.reflect));
     putI(ev.es, 136, h.surface & 0xff);
-    putI(ev.es, 116, h.shooter < 0 ? 1022 : h.shooter);
+    putI(ev.es, 116, h.turretMapIndex > 0 ? kFirstMapEntity + h.turretMapIndex - 1 : h.shooter < 0 ? 1022 : h.shooter);
     std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
     events_.push_back(std::move(ev));
 }

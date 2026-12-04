@@ -121,8 +121,8 @@ void endKillcam(Entity& victim) {
 
 // What a front end showed of the turret: flashes at its tag_flash, and the sounds of its weapon.
 struct Seen {
-    std::string flashFx, loop, stop;
-    int flashes = 0, loops = 0, stops = 0;
+    std::string flashFx, viewFx, loop, stop;
+    int flashes = 0, viewFlashes = 0, loops = 0, stops = 0; // flashes: either effect; viewFlashes: the own turret's (viewFlashEffect)
     std::vector<int> live; // handles of the started loops not stopped yet
     int nextHandle = 1;
     void attach(World& w) {
@@ -138,7 +138,7 @@ struct Seen {
     }
     void drain(World& w) {
         for (const auto& f : w.takeFxEvents())
-            if (f.path == flashFx && f.tag == "tag_flash") ++flashes;
+            if ((f.path == flashFx || f.path == viewFx) && f.tag == "tag_flash") ++flashes, viewFlashes += f.path == viewFx;
     }
 };
 
@@ -178,6 +178,7 @@ void run(fs::Vfs& vfs) {
     for (Seen* s : {&hs, &vs}) {
         if (const auto* wd = g.host.weapon("30cal_stand_mp")) {
             if (const auto it = wd->find("worldflasheffect"); it != wd->end()) s->flashFx = it->second;
+            if (const auto it = wd->find("viewflasheffect"); it != wd->end()) s->viewFx = it->second;
             if (const auto it = wd->find("loopfiresound"); it != wd->end()) s->loop = it->second;
             if (const auto it = wd->find("stopfiresound"); it != wd->end()) s->stop = it->second;
         }
@@ -242,12 +243,13 @@ void run(fs::Vfs& vfs) {
     }
     CHECK(hs.flashes >= shotsB); // the live shots were seen live
     CHECK(vs.flashes >= shotsB - 1);
+    CHECK(!hs.viewFx.empty() && hs.viewFx != hs.flashFx && hs.viewFlashes == 0 && vs.viewFlashes == 0); // another client's gun: worldFlashEffect
 
     // --- Killcam X: the window of the shots, the turret idle now. Both the host and the network client see them. ---
     {
         const float delay = float(g.host.timeMs() - bMs + 100) * 0.001f;
         (void)g.host.takeFxEvents();
-        hs.flashes = vs.flashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
+        hs.flashes = vs.flashes = hs.viewFlashes = vs.viewFlashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
         int hostIn = 0, viewerIn = 0, hostTurret = 0, viewerTurret = 0, hostTurretEnt = 0, viewerTurretEnt = 0;
@@ -292,6 +294,8 @@ void run(fs::Vfs& vfs) {
         CHECK(hostIn > 20 && viewerIn > 20);
         CHECK(hs.flashes == shotsB);
         CHECK(vs.flashes == shotsB);
+        // The shown player state is the gunner's, so his gun flashes as the own turret (viewFlashEffect, 0x4d7143..0x4d7197).
+        CHECK(hs.viewFlashes == shotsB && vs.viewFlashes == shotsB);
         CHECK(hs.loops >= 1 && vs.loops >= 1);
         CHECK(hs.stops == 1 && vs.stops == 1);
         CHECK(hs.live.empty() && vs.live.empty()); // the loops ended with the frames
@@ -306,7 +310,7 @@ void run(fs::Vfs& vfs) {
     {
         const float delay = float(g.host.timeMs() - aMs + 100) * 0.001f;
         (void)g.host.takeFxEvents();
-        hs.flashes = vs.flashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
+        hs.flashes = vs.flashes = hs.viewFlashes = vs.viewFlashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
         const int liveShots0 = t->turret->fireCount;
         cg.buttons = game::Button::Attack;
         startKillcam(*pv, *pg, delay);
