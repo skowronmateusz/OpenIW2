@@ -588,7 +588,13 @@ public:
     int mpBotCount() const; // bots on the server now (at most kMaxBots, src/game/mpbots.h)
     bool mpIsBot(int client) const;
     void mpKickBot(int client);                          // disconnects a bot and removes it from the controller
+    // Blocks until the graph exists. mpNavReady is the non-blocking form: true when the graph exists, else starts the
+    // generation on a worker thread (a cache hit is immediate) and is polled again later. mpSetPendingBots(n): n bots join,
+    // one per frame, once the graph is ready (replaces the earlier number; 0 cancels). Bots that are already there stand by.
     const NavGraph& mpNav();
+    bool mpNavReady();
+    void mpSetPendingBots(int n);
+    int mpPendingBots() const;
     // The player_mantle_* animations (loaded once from the VFS), nullptr when the files are missing: the MP player move uses them.
     const MantleAnims* mpMantleAnims();
     // The same, sharing the ownership (another thread may use them while this world is replaced).
@@ -2229,6 +2235,8 @@ private:
     bool killcamReplay_ = false; // the killcam replays an archived explosion (not logged or archived again)
     void registerChatBuiltins(); // sayAll / sayTeam / pingPlayer (src/game/mpchat.cpp)
     void mpBotsFrame();
+    bool mpNavStart();
+    void mpNavFinish();
     void mpBotFrame(MpBot& b); // one bot's controller step (src/game/mpbots.cpp)
     bool mpBotUnwedge(MpBot& b, Entity& e, const std::array<float, 2>& moveDir);
     void mpBotMeasureStall(MpBot& b, bool wantsWalk, float step, const std::array<float, 2>& dir);

@@ -4,6 +4,9 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -137,6 +140,7 @@ struct CollisionWorld::Data {
     std::vector<Model> models;
     std::vector<EntityClip> entityClips;
     std::vector<StaticModel> staticModels;
+    std::shared_ptr<void> staticStorage; // owns the xmodel data of a snapshot's static models
 
     // Per-trace visit stamps (one thread, like the original's thread-local copies).
     mutable uint32_t checkcount = 0;
@@ -485,6 +489,34 @@ CollisionWorld::CollisionWorld() = default;
 CollisionWorld::~CollisionWorld() = default;
 CollisionWorld::CollisionWorld(CollisionWorld&&) noexcept = default;
 CollisionWorld& CollisionWorld::operator=(CollisionWorld&&) noexcept = default;
+
+CollisionWorld CollisionWorld::snapshot() const {
+    CollisionWorld c;
+    if (!d_) return c;
+    c.d_ = std::make_unique<Data>(*d_);
+    // The static models point at assets owned by the world they were made for: copy what they point at, once per source.
+    struct Owned {
+        std::deque<assets::XModelParts> parts;
+        std::deque<std::vector<assets::XBoneBox>> boxes;
+        std::deque<std::vector<assets::XCollSurf>> surfs;
+    };
+    auto owned = std::make_shared<Owned>();
+    std::map<const void*, const void*> done;
+    auto own = [&](const auto* src, auto& store) -> const void* {
+        if (!src) return nullptr;
+        auto it = done.find(src);
+        if (it != done.end()) return it->second;
+        store.push_back(*src);
+        return done[src] = &store.back();
+    };
+    for (StaticModel& m : c.d_->staticModels) {
+        m.model.parts = static_cast<const assets::XModelParts*>(own(m.model.parts, owned->parts));
+        m.model.boxes = static_cast<const std::vector<assets::XBoneBox>*>(own(m.model.boxes, owned->boxes));
+        m.model.collSurfs = static_cast<const std::vector<assets::XCollSurf>*>(own(m.model.collSurfs, owned->surfs));
+    }
+    c.d_->staticStorage = owned;
+    return c;
+}
 
 size_t CollisionWorld::brushCount() const { return d_ ? d_->brushes.size() : 0; }
 size_t CollisionWorld::triangleCount() const { return d_ ? d_->tris.size() : 0; }

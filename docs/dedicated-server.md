@@ -133,8 +133,9 @@ Bots are made to play like people, not like machines:
 - Bots of one skill are not all alike: each has its own reaction, steadiness and boldness.
 
 **Navigation graph.** The first time a map is loaded with bots, the server generates the graph the bots walk on. That
-takes between a few seconds and about 40 seconds depending on the map, and the server does not answer players
-until it is done. The graph is cached in `~/Library/Caches/openiw2/nav` (one `.nav` file per map and gametype family,
+takes between a few seconds and about 40 seconds depending on the map. It is made on a background thread: the server
+keeps running and answering players, and the bots (from `--bots` or from a bot vote) join one per frame once the graph is
+ready. A map change while it is being made does not wait for it; the thread finishes and writes the cache file. The graph is cached in `~/Library/Caches/openiw2/nav` (one `.nav` file per map and gametype family,
 because the spawn points differ) and the next start takes about two seconds. Set `IW2_NAV_CACHE` to use another
 folder; delete the folder to make the graphs again.
 
@@ -328,7 +329,7 @@ nobody keeps a weapon that is now forbidden: every player comes back to the team
 set, and the bots choose again. A vote that only allows more weapons does not restart.
 
 The first bots of a map need the map's navigation graph ([Bots](#bots)): when a bot vote adds bots to a map that was
-loaded without any and has no cached graph, the server stands still while it generates it.
+loaded without any and has no cached graph, the graph is generated in the background and the bots join when it is done.
 
 ## Network
 

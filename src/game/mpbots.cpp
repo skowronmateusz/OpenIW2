@@ -131,11 +131,13 @@ std::shared_ptr<const MantleAnims> World::mpMantleAnimsShared() {
     return m ? std::shared_ptr<const MantleAnims>(bots_, m) : nullptr;  // keeps the bot system (which owns them) alive
 }
 
-// The map's navigation graph: from the cache when its key matches this map's BSP data and the generator version,
-// else generated from the collision world (seeded with the MP spawn points) and written to the cache.
-const NavGraph& World::mpNav() {
+// The map's navigation graph: from the cache when its key matches this map's BSP data and the generator version, else
+// generated from the collision world (seeded with the MP spawn points) on a worker thread and written to the cache.
+// mpNavStart looks at the cache (a hit sets the graph at once) and otherwise starts the job; true while a job runs.
+bool World::mpNavStart() {
     mpMantleAnims();
-    if (bots_->nav) return *bots_->nav;
+    if (bots_->nav) return false;
+    if (bots_->navJob) return true;
     // The flood fill starts at the spawn points left by the game type, so they are part of the cache key: two game
     // types on one map (parallel processes sharing the cache) must not read each other's graph.
     std::vector<std::array<float, 3>> seeds;
@@ -150,33 +152,92 @@ const NavGraph& World::mpNav() {
     const std::string dir = navCacheDir();
     const std::string path = dir.empty() ? std::string() : dir + "/" + mapName_ + "_" + std::string(hexKey) + ".nav";
     if (!path.empty()) bots_->nav = loadNavGraph(path, key);
-    if (!bots_->nav) {
-        std::array<float, 3> mins{-4096, -4096, -1024}, maxs{4096, 4096, 1024};
-        const auto models = bsp_->lump(assets::BspLump::Models); // lump 35 row 0: the world's bounds (docs/spec/d3dbsp.md)
-        if (models.size() >= 24) {
-            std::memcpy(mins.data(), models.data(), 12);
-            std::memcpy(maxs.data(), models.data() + 12, 12);
-        }
-        // Spawn points outside the world model's bounds (mp_dawnville has some) widen the scanned box.
-        for (const auto& sp : seeds)
-            for (int k = 0; k < 3; ++k) mins[size_t(k)] = std::min(mins[size_t(k)], sp[size_t(k)] - 256.0f), maxs[size_t(k)] = std::max(maxs[size_t(k)], sp[size_t(k)] + 256.0f);
-        // PathGraph links hold 16-bit node numbers: a coarser grid when a large map gives more nodes.
-        NavParams np;
-        np.mantle = &bots_->mantle;
-        const auto genStart = std::chrono::steady_clock::now();
-        for (;;) {
-            bots_->nav = generateNavGraph(*collision_, mins, maxs, seeds, np);
-            if (bots_->nav->size() < 65536 || np.cell > 64.0f) break;
-            np.cell *= 1.5f;
-        }
-        if (!path.empty()) saveNavGraph(path, *bots_->nav, key);
-        // A miss costs seconds (tens on a busy machine): say so, with the file, so a slow map load can be told apart.
-        std::printf("navigation graph %s: generated in %.1f s, %zu nodes\n", path.empty() ? mapName_.c_str() : path.c_str(),
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count(), bots_->nav->size());
+    if (bots_->nav) {
+        paths_ = bots_->nav->toPathGraph(); // A* (PathGraph::findPath) runs on it
+        return false;
     }
-    paths_ = bots_->nav->toPathGraph(); // A* (PathGraph::findPath) runs on it
+    auto job = std::make_shared<NavJob>();
+    NavJob::State& st = *job->st;
+    st.mins = {-4096, -4096, -1024};
+    st.maxs = {4096, 4096, 1024};
+    const auto models = bsp_->lump(assets::BspLump::Models); // lump 35 row 0: the world's bounds (docs/spec/d3dbsp.md)
+    if (models.size() >= 24) {
+        std::memcpy(st.mins.data(), models.data(), 12);
+        std::memcpy(st.maxs.data(), models.data() + 12, 12);
+    }
+    // Spawn points outside the world model's bounds (mp_dawnville has some) widen the scanned box.
+    for (const auto& sp : seeds)
+        for (int k = 0; k < 3; ++k) st.mins[size_t(k)] = std::min(st.mins[size_t(k)], sp[size_t(k)] - 256.0f), st.maxs[size_t(k)] = std::max(st.maxs[size_t(k)], sp[size_t(k)] + 256.0f);
+    st.seeds = std::move(seeds);
+    st.collision = collision_->snapshot(); // the worker traces its own copy: the world's entity clips move during play
+    st.anims = bots_->mantleAnims;
+    for (size_t i = 0; i < st.anims.size(); ++i)
+        if (st.anims[i]) st.mantle.anims[i] = &*st.anims[i];
+    st.haveMantle = bots_->mantle.loaded();
+    st.path = path;
+    st.label = path.empty() ? mapName_ : path;
+    st.key = key;
+    job->th = std::thread([s = job->st] {
+        NavParams np;
+        np.mantle = &s->mantle;
+        const auto genStart = std::chrono::steady_clock::now();
+        try {
+            // PathGraph links hold 16-bit node numbers: a coarser grid when a large map gives more nodes.
+            for (;;) {
+                s->result = generateNavGraph(s->collision, s->mins, s->maxs, s->seeds, np);
+                if (s->result.size() < 65536 || np.cell > 64.0f) break;
+                np.cell *= 1.5f;
+            }
+            if (!s->path.empty()) saveNavGraph(s->path, s->result, s->key);
+            // A miss costs seconds (tens on a busy machine): say so, with the file, so a slow map load can be told apart.
+            std::printf("navigation graph %s: generated in %.1f s, %zu nodes\n", s->label.c_str(),
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - genStart).count(), s->result.size());
+        } catch (const std::exception& e) {
+            s->result = NavGraph{};
+            std::printf("navigation graph %s: generation failed: %s\n", s->label.c_str(), e.what());
+        }
+        s->result.buildIndex();
+        s->done.store(true, std::memory_order_release);
+    });
+    bots_->navJob = std::move(job);
+    return true;
+}
+
+// Takes the finished job's graph over (on the world's thread).
+void World::mpNavFinish() {
+    NavJob& j = *bots_->navJob;
+    if (j.th.joinable()) j.th.join();
+    bots_->nav = std::move(j.st->result);
+    bots_->navJob.reset();
+    paths_ = bots_->nav->toPathGraph();
+}
+
+bool World::mpNavReady() {
+    if (!bots_) bots_ = std::make_shared<BotSystem>();
+    if (bots_->nav) return true;
+    if (!bots_->navJob && !mpNavStart()) return true;
+    if (!bots_->navJob->st->done.load(std::memory_order_acquire)) return false;
+    mpNavFinish();
+    return true;
+}
+
+// Blocks until the graph exists (a cache hit is immediate): for callers that need it now.
+const NavGraph& World::mpNav() {
+    mpMantleAnims();
+    if (!bots_->nav) {
+        mpNavStart();
+        if (bots_->navJob) mpNavFinish();
+    }
     return *bots_->nav;
 }
+
+void World::mpSetPendingBots(int n) {
+    if (!bots_) bots_ = std::make_shared<BotSystem>();
+    bots_->pendingBots = std::max(0, n);
+    if (bots_->pendingBots > 0) mpNavReady(); // starts the generation
+}
+
+int World::mpPendingBots() const { return bots_ ? bots_->pendingBots : 0; }
 
 void World::mpSetBotSkill(int skill) {
     if (!bots_) bots_ = std::make_shared<BotSystem>();
@@ -259,6 +320,11 @@ void World::registerBotBuiltins() {
 }
 
 void World::mpBotsFrame() {
+    // Bots asked for while the graph was being made join one per frame once it is ready.
+    if (bots_ && bots_->pendingBots > 0 && mpNavReady()) {
+        if (mpAddBot() >= 0) --bots_->pendingBots;
+        else bots_->pendingBots = 0; // the slots are full
+    }
     if (!bots_ || bots_->bots.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
     // Disconnected bots leave the list.
@@ -356,7 +422,8 @@ void World::mpBotFrame(MpBot& b) {
     }
     b.deadSinceMs = -1;
     if (state != "playing") return;
-    const NavGraph& nav = mpNav();
+    if (!mpNavReady()) return; // a bot added by a script before the graph was ready stands by
+    const NavGraph& nav = *bots_->nav;
     const BotSkill& sk = botSkill(b.skill);
 
     // (Re)spawned or moved by script: restart the movement state at the entity.

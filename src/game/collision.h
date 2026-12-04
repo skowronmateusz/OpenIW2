@@ -105,6 +105,11 @@ public:
     size_t staticModelCount() const;
     const StaticModel& staticModel(size_t i) const;
 
+    // An independent deep copy for another thread: the brushes, the current entity clips and the static models, whose xmodel
+    // data is copied too (the copy points at nothing the owner of this world holds). The per-trace scratch is not shared, so
+    // the copy can be traced on a worker thread while this world keeps being traced and its entity clips moved.
+    CollisionWorld snapshot() const;
+
     size_t brushCount() const;
     size_t triangleCount() const;
 

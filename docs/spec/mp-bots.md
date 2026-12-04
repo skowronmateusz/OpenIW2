@@ -160,6 +160,18 @@ of the map's BSP file (low 32 bits); a file whose magic, version or key differs 
 again (about 2 s for mp_toujane). The cache directory is `$IW2_NAV_CACHE`, else `~/Library/Caches/openiw2/nav` on
 macOS, `$XDG_CACHE_HOME/openiw2/nav` or `~/.cache/openiw2/nav` elsewhere.
 
+### Background generation
+
+A cache hit is read at once. A miss is generated on a worker thread so that the server (or the listen server's game)
+keeps running: `World::mpNavReady` starts the job and is polled; `World::mpSetPendingBots(n)` makes `n` bots join, one per
+frame, once the graph is ready (the dedicated server and the listen server's `IW2_MP_BOTS` use it); a bot added by a
+script (`addtestclient`) before that stands by until the graph exists. `World::mpNav` still blocks (tests, tools). The
+worker reads only data of its own: a deep copy of the collision world taken when the job starts (the live world is traced
+with per-trace scratch state and has entity clips that move during play, so it must not be shared), a copy of the spawn
+seeds and of the mantle animations. Nothing in it points into the world, so a world that is destroyed or replaced by a map
+change while a job runs simply detaches it: it finishes, writes the cache file and frees its own data. The finished graph is
+taken over by the world's thread, which is the only one that touches the graph the bots use.
+
 ## Controller
 
 Runs in the multiplayer frame step (after the scripts of the server frame) for every bot that is playing, once per

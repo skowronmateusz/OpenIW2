@@ -6453,7 +6453,15 @@ int main(int argc, char** argv) {
                 if (nb || mpMenuBots) {
                     if (const char* sk = std::getenv("IW2_MP_BOT_SKILL")) w->mpSetBotSkill(std::atoi(sk));
                     else if (!nb && mpMenuBots) w->mpSetBotSkill(mpMenuBots->second);
-                    for (int i = 0, n = nb ? std::atoi(nb) : mpMenuBots->first; i < n; ++i) {
+                    int n = nb ? std::atoi(nb) : mpMenuBots->first;
+                    // Without a cached navigation graph it is generated on a worker thread and the bots join once it is ready,
+                    // so the game keeps running (IW2_MP_BOT_COMBAT=0 bots are configured one by one: they wait for the graph).
+                    const char* bcOff = std::getenv("IW2_MP_BOT_COMBAT");
+                    if (n > 0 && !(bcOff && std::atoi(bcOff) == 0) && !w->mpNavReady()) {
+                        w->mpSetPendingBots(n);
+                        n = 0;
+                    }
+                    for (int i = 0; i < n; ++i) {
                         const int bot = w->mpAddBot();
                         if (bot < 0) break;
                         // Debug: IW2_MP_BOT_COMBAT=0 bots never shoot (controlled kill / killcam shots with IW2_SHOT_MP_KILL).

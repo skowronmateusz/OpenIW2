@@ -9,10 +9,13 @@
 #include "game/viewweapon.h"
 #include "script/value.h"
 
+#include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace iw2::game {
@@ -503,7 +506,34 @@ struct BotClientInfo {
     bool ads = false;
 };
 
+// A navigation graph being generated on a worker thread (docs/spec/mp-bots.md "Background generation"). The worker reads only its own
+// State: a snapshot of the collision world, a copy of the spawn seeds and of the mantle animations. Nothing in it points
+// into the World, so an abandoned job (map change, shutdown) is detached and finishes on its own.
+struct NavJob {
+    struct State {
+        CollisionWorld collision;
+        std::array<float, 3> mins{}, maxs{};
+        std::vector<std::array<float, 3>> seeds;
+        std::array<std::optional<assets::XAnim>, 11> anims;
+        MantleAnims mantle;
+        bool haveMantle = false;
+        std::string path, label;
+        uint64_t key = 0;
+        std::atomic<bool> done{false};
+        NavGraph result; // written by the worker before `done` is set, read by the owner after
+    };
+    std::shared_ptr<State> st = std::make_shared<State>();
+    std::thread th;
+    ~NavJob() {
+        if (!th.joinable()) return;
+        if (st->done.load(std::memory_order_acquire)) th.join();
+        else th.detach();
+    }
+};
+
 struct BotSystem {
+    std::shared_ptr<NavJob> navJob; // generation in progress (nav is empty until it is taken over)
+    int pendingBots = 0;            // bots to add once the graph is ready (World::mpSetPendingBots)
     std::vector<BotClientInfo> clients; // this frame's
     std::map<std::string, BotWeaponInfo> weaponInfo;
     std::vector<BotItem> items;

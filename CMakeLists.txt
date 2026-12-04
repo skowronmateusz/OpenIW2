@@ -1179,6 +1179,16 @@ endif()
 
 add_executable(test_mpbots tests/test_mpbots.cpp)
 target_link_libraries(test_mpbots PRIVATE iw2_game)
+add_executable(test_mpnavasync tests/test_mpnavasync.cpp)
+target_link_libraries(test_mpnavasync PRIVATE iw2_game)
+if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
+  # Navigation graph generation on a worker thread: frames keep running, bots join when it is ready, a world destroyed
+  # while it runs is safe (own empty cache folder).
+  add_test(NAME mpnavasync_world COMMAND test_mpnavasync)
+  set_tests_properties(mpnavasync_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+else()
+  add_test(NAME mpnavasync_world COMMAND test_mpnavasync)
+endif()
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # Bots on mp_toujane: generated navigation graph (cached in the build tree), walking to a goal, DM fights and score.
   add_test(NAME mpbots_world COMMAND test_mpbots)

@@ -111,11 +111,7 @@ public:
             if (c.state != iw2::net::ServerClientState::Free) game->clientConnect(s, c.userinfo);
         }
         world_->mpSetBotSkill(botSkill);
-        for (int b = 0; b < bots; ++b)
-            if (!addTestClient()) break;
-        // The graph is made here, while the map loads, and not by the first bot of the match: generating takes tens of
-        // seconds without a cached file, and in the running match every client would time out.
-        if (bots > 0) world_->mpNav();
+        applyBotCount();
         return true;
     }
     void restartMap(bool fast) override {
@@ -220,10 +216,20 @@ public:
     void setBotCount(int n) override {
         bots = std::clamp(n, 0, game::kMaxBots);
         if (!world_) return;
+        applyBotCount();
+    }
+    // Brings the bots to the wanted number. Without a cached navigation graph it is generated on a worker thread (tens of
+    // seconds) while the server keeps running; the missing bots join one per frame once it is ready.
+    void applyBotCount() {
         while (world_->mpBotCount() > bots)
             if (!world_->mpStepBotCount(bots)) break;
-        if (world_->mpBotCount() < bots) world_->mpNav(); // the graph, before the first bot needs it
-        while (world_->mpBotCount() < bots)
+        const int missing = bots - world_->mpBotCount();
+        if (missing > 0 && !world_->mpNavReady()) {
+            world_->mpSetPendingBots(missing);
+            return;
+        }
+        world_->mpSetPendingBots(0);
+        for (int b = 0; b < missing; ++b)
             if (!addTestClient()) break;
     }
     void setBotSkill(int skill) override {
