@@ -180,10 +180,13 @@ void run(fs::Vfs& vfs, bool listen) {
     auto looping = [&](const std::string& alias) {
         return std::any_of(played.begin(), played.end(), [&](const Played& p) { return p.alias == alias && !p.stopped; });
     };
-    std::string loopPlr, stopPlr;
+    // The gunner hears the gun's loopFireSound / stopFireSound as everybody does; the player variants are single player's.
+    std::string gunLoop, gunStop, plrLoop, plrStop;
     if (const auto* wd = view.weapon("30cal_stand_mp")) {
-        if (const auto it = wd->find("loopfiresoundplayer"); it != wd->end()) loopPlr = it->second;
-        if (const auto it = wd->find("stopfiresoundplayer"); it != wd->end()) stopPlr = it->second;
+        if (const auto it = wd->find("loopfiresound"); it != wd->end()) gunLoop = it->second;
+        if (const auto it = wd->find("stopfiresound"); it != wd->end()) gunStop = it->second;
+        if (const auto it = wd->find("loopfiresoundplayer"); it != wd->end()) plrLoop = it->second;
+        if (const auto it = wd->find("stopfiresoundplayer"); it != wd->end()) plrStop = it->second;
     }
     // The own turret's fire is predicted on the client's commands (docs/spec/net.md section 10 "Predicted turret
     // fire"); predict() alone is a frame whose snapshots have not come yet.
@@ -265,6 +268,7 @@ void run(fs::Vfs& vfs, bool listen) {
         show();
     }
     CHECK(!view.playerOnTurret());
+    const int teleportBefore = psf.eFlags & 2;
     std::cout << label << ": use entity " << g.host.mpState().clients[size_t(gunner)].useEntity << " turret " << t->number << "\n";
     // F: on the turret on the server, and the front end follows from the player state.
     cg.buttons = game::Button::Activate;
@@ -278,6 +282,7 @@ void run(fs::Vfs& vfs, bool listen) {
     std::cout << label << ": ps eFlags " << std::hex << psf.eFlags << std::dec << " viewLockMode " << psf.viewLockMode
               << " viewLockEntity " << psf.viewLockEntity << "\n";
     CHECK((psf.eFlags & 0x300) != 0);
+    CHECK((psf.eFlags & 2) == teleportBefore); // getting on does not toggle the teleport bit (0x810c3de)
     CHECK(psf.viewLockMode == 1);
     CHECK(psf.viewLockEntity >= 64 && psf.viewLockEntity < 1022);
     CHECK(view.playerOnTurret());
@@ -312,10 +317,24 @@ void run(fs::Vfs& vfs, bool listen) {
     const size_t obits = g.host.mpState().obituaryLog.size();
     bool killed = false;
     bool lockFired = false;
+    // The gun's eFlags 0x40 (a think that fired) reaches both clients; the watcher's gun plays the fire animation, the
+    // gunner's own gun keeps the idle one (the patch 1.3 MP executable 0x4cc4e0..0x4cc509).
+    Entity* wt = nullptr;
+    for (const auto& e : wview.entities())
+        if (e->turret && e->mapIndex == t->mapIndex) wt = e.get();
+    CHECK(wt != nullptr);
+    int firingFrames = 0, idleFrames = 0, gunnerBit = 0, watcherBit = 0, watcherAnim = 0, gunnerAnim = 0;
     for (int f = 0; f < 20 * 6 && !killed; ++f) {
         if (pv->obj->get("sessionstate").toString() == "playing") pv->obj->set("origin", Value(front));
         g.frame();
         show();
+        (t->turret->firing ? firingFrames : idleFrames) += 1;
+        if (vt && wt) {
+            gunnerBit += vt->turret->firing;
+            watcherBit += wt->turret->firing;
+            gunnerAnim += view.turretDrawnFiring(*vt);
+            watcherAnim += wview.turretDrawnFiring(*wt);
+        }
         lockFired = lockFired || psf.viewLockMode == 2;
         const auto& log = g.host.mpState().obituaryLog;
         for (size_t i = obits; i < log.size(); ++i)
@@ -334,13 +353,18 @@ void run(fs::Vfs& vfs, bool listen) {
               << pt.pending() << " predicted shots unmatched\n";
     CHECK(flashes - flashes0 == t->turret->fireCount - shots0);
     CHECK(pt.pending() <= 1);
+    // The .30 cal fires every second server frame: the bit is on in the frames that fired only.
+    std::cout << label << ": gun eFlags 0x40: server " << firingFrames << " frames on, " << idleFrames << " off; gunner's copy " << gunnerBit
+              << ", watcher's copy " << watcherBit << "; fire animation wanted: watcher " << watcherAnim << ", gunner " << gunnerAnim << "\n";
+    CHECK(firingFrames > 0 && idleFrames > 0 && std::abs(firingFrames - (t->turret->fireCount - shots0)) <= 1);
+    CHECK(gunnerBit > 0 && watcherBit > 0 && watcherAnim == watcherBit && gunnerAnim == 0);
     // A stretch without snapshots while attack is held (a bursty path): the front end's world runs on, the fire loop
-    // goes on and no stop sound plays; the loop is the own turret's player variant.
+    // goes on and no stop sound plays; the loop is the gun's loopFireSound, not the player variant.
     // The drawn pair stepping back (a clock reset) and forward again replays no event: no flash, no stop sound, and
     // the gunner's predicted shots keep their matches.
     {
         CHECK(wsnaps.size() == 4 && gsnaps.size() == 4);
-        const int wf0 = wflashes, f0 = flashes, pending0 = pt.pending(), wstops0 = wcount(stopSnd), stops0 = count(stopPlr);
+        const int wf0 = wflashes, f0 = flashes, pending0 = pt.pending(), wstops0 = wcount(stopSnd), stops0 = count(gunStop);
         if (wsnaps.size() == 4 && gsnaps.size() == 4) {
             wrv.turretEvents(wview, wsnaps[0], cw.net->configstrings);
             wrv.turretEvents(wview, wsnaps[3], cw.net->configstrings);
@@ -354,9 +378,9 @@ void run(fs::Vfs& vfs, bool listen) {
         std::cout << label << ": a step back and forward: watcher flashes " << wflashes - wf0 << ", gunner flashes " << flashes - f0
                   << ", predicted shots unmatched " << pending0 << " -> " << pt.pending() << "\n";
         CHECK(wflashes == wf0 && flashes == f0 && pt.pending() == pending0);
-        CHECK(wcount(stopSnd) == wstops0 && count(stopPlr) == stops0);
+        CHECK(wcount(stopSnd) == wstops0 && count(gunStop) == stops0);
     }
-    const int stopsHeld = count(stopPlr), wstopsHeld = wcount(stopSnd);
+    const int stopsHeld = count(gunStop), wstopsHeld = wcount(stopSnd);
     const bool wloopFiring = wlooping(loopSnd);
     for (int i = 0; i < 6; ++i) {
         g.frame();
@@ -367,25 +391,27 @@ void run(fs::Vfs& vfs, bool listen) {
         g.frame();
         show();
     }
-    std::cout << label << ": loop " << loopPlr << " playing " << looping(loopPlr) << ", stop sounds while held " << count(stopPlr) - stopsHeld << "\n";
-    CHECK(!loopPlr.empty() && !stopPlr.empty());
-    CHECK(looping(loopPlr));
-    CHECK(count(stopPlr) == stopsHeld);
+    std::cout << label << ": loop " << gunLoop << " playing " << looping(gunLoop) << ", stop sounds while held " << count(gunStop) - stopsHeld << "\n";
+    CHECK(!gunLoop.empty() && !gunStop.empty());
+    CHECK(looping(gunLoop));
+    CHECK(count(gunStop) == stopsHeld);
     std::cout << label << ": watcher: loop " << loopSnd << " while firing " << wloopFiring << ", after the gap " << wlooping(loopSnd)
               << ", stop sounds while held " << wcount(stopSnd) - wstopsHeld << "\n";
-    CHECK(!loopSnd.empty() && !stopSnd.empty() && loopSnd != loopPlr);
+    CHECK(!loopSnd.empty() && !stopSnd.empty() && loopSnd == gunLoop && stopSnd == gunStop);
+    CHECK(!plrLoop.empty() && !plrStop.empty() && plrLoop != loopSnd && plrStop != stopSnd);
     CHECK(wloopFiring && wlooping(loopSnd));
     CHECK(wcount(stopSnd) == wstopsHeld);
-    CHECK(wcount(loopPlr) == 0);
+    CHECK(wcount(plrLoop) == 0 && wcount(plrStop) == 0 && count(plrLoop) == 0 && count(plrStop) == 0);
     // Attack released: the server's stop sound event plays once and the loop ends.
     cg.buttons = 0;
     for (int i = 0; i < 8; ++i) {
         g.frame();
         show();
     }
-    std::cout << label << ": after the release: stop sounds " << count(stopPlr) - stopsHeld << ", loop playing " << looping(loopPlr) << "\n";
-    CHECK(count(stopPlr) == stopsHeld + 1);
-    CHECK(!looping(loopPlr));
+    std::cout << label << ": after the release: stop sounds " << count(gunStop) - stopsHeld << ", loop playing " << looping(gunLoop) << "\n";
+    CHECK(count(gunStop) == stopsHeld + 1);
+    CHECK(!looping(gunLoop));
+    CHECK(!t->turret->firing && vt && !vt->turret->firing && wt && !wt->turret->firing);
     std::cout << label << ": watcher after the release: stop sounds " << wcount(stopSnd) - wstopsHeld << ", loop playing " << wlooping(loopSnd) << "\n";
     CHECK(wcount(stopSnd) == wstopsHeld + 1);
     CHECK(!wlooping(loopSnd));
@@ -396,9 +422,9 @@ void run(fs::Vfs& vfs, bool listen) {
         cg.buttons = game::Button::Attack;
         g.frame();
         predict();
-        std::cout << label << ": press before its snapshot: " << flashes - f0 << " flash, loop " << looping(loopPlr) << "\n";
+        std::cout << label << ": press before its snapshot: " << flashes - f0 << " flash, loop " << looping(gunLoop) << "\n";
         CHECK(flashes - f0 == 1);
-        CHECK(looping(loopPlr));
+        CHECK(looping(gunLoop));
         for (int i = 0; i < 5; ++i) {
             g.frame();
             show();
@@ -410,7 +436,7 @@ void run(fs::Vfs& vfs, bool listen) {
         }
         std::cout << label << ": that burst: " << flashes - f0 << " flashes for " << t->turret->fireCount - s0 << " server shots\n";
         CHECK(flashes - f0 == t->turret->fireCount - s0);
-        CHECK(!looping(loopPlr));
+        CHECK(!looping(gunLoop));
     }
     // A player state of pm_type 4 or more (the intermission's 5), or one that follows another client (a killcam of a
     // killer on a turret), predicts no turret shot and ends a predicted fire loop with its stop sound (PM_Weapon's
@@ -419,8 +445,8 @@ void run(fs::Vfs& vfs, bool listen) {
         cg.buttons = game::Button::Attack;
         g.frame();
         predict(); // a shot predicted at once, the loop runs
-        CHECK(looping(loopPlr));
-        const int f0 = flashes, stops0 = count(stopPlr);
+        CHECK(looping(gunLoop));
+        const int f0 = flashes, stops0 = count(gunStop);
         for (int i = 0; i < 4; ++i) {
             g.frame();
             net::ClientSnapshot blocked = *cg.net->latest();
@@ -438,10 +464,10 @@ void run(fs::Vfs& vfs, bool listen) {
                 if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
         }
         std::cout << label << (followCase ? ": following" : ": pm_type 5") << " on the turret: " << flashes - f0 << " predicted flashes, stop sounds "
-                  << count(stopPlr) - stops0 << ", loop " << looping(loopPlr) << "\n";
+                  << count(gunStop) - stops0 << ", loop " << looping(gunLoop) << "\n";
         CHECK(flashes == f0);
-        CHECK(count(stopPlr) == stops0 + 1);
-        CHECK(!looping(loopPlr));
+        CHECK(count(gunStop) == stops0 + 1);
+        CHECK(!looping(gunLoop));
         CHECK(pt.pending() == 0);
         cg.buttons = 0;
         for (int i = 0; i < 10; ++i) {
@@ -471,6 +497,7 @@ void run(fs::Vfs& vfs, bool listen) {
     }
     CHECK((psf.eFlags & 0x300) != 0 && std::fabs(std::remainder(psf.viewangles[0] - 6.0f, 360.0f)) < 0.1f);
     cg.buttons = game::Button::Activate;
+    const int teleportOn = psf.eFlags & 2;
     bool offSeen = false;
     float offPitch = 99.0f, offYaw = 0.0f;
     for (int i = 0; i < 12; ++i) {
@@ -488,6 +515,7 @@ void run(fs::Vfs& vfs, bool listen) {
     CHECK(!g.host.mpClientOnTurret(gunner));
     CHECK(!t->turret->inUse);
     CHECK((psf.eFlags & 0x300) == 0 && psf.viewLockEntity == 1023);
+    CHECK((psf.eFlags & 2) != teleportOn); // getting off toggles the teleport bit (0x810a775)
     CHECK(!view.playerOnTurret());
     std::cout << label << ": turret drawn after its use: gunner " << drawn(view) << " watcher " << drawn(wview) << "\n";
     CHECK(drawn(view) && drawn(wview));
@@ -641,7 +669,7 @@ void run(fs::Vfs& vfs, bool listen) {
     CHECK(psf.pmType == 5 && (psf.eFlags & 0x300) == 0 && psf.viewLockEntity == 1023);
     CHECK(!g.host.mpClientOnTurret(gunner) && !t->turret->inUse && !view.playerOnTurret());
     CHECK(flashes == endFlashes && t->turret->fireCount == endShots);
-    CHECK(!looping(loopPlr));
+    CHECK(!looping(gunLoop));
     CHECK(drawn(view) && drawn(wview));
     CHECK(g.host.vm().errors().empty());
 }

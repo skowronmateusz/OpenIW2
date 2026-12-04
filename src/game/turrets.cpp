@@ -45,6 +45,62 @@ std::vector<std::pair<int, assets::Quat>> World::turretBoneControls(const assets
     return out;
 }
 
+// The shown player state is on this gun (the patch 1.3 MP executable 0x4cc405..0x4cc415 and 0x4cc4e0..0x4cc4f0: its eFlags have a
+// 0x300 bit and its view lock entity is the gun; no third-person test): the own gun, or the followed client's.
+bool World::turretDrawnFiring(const Entity& t) const {
+    if (!t.turret || !t.turret->firing) return false;
+    if (mpRemote_) return !((playerOnTurret() && playerTurret_ == &t) || remoteFollowTurret_ == &t);
+    const Entity* user = t.turret->inUse && t.turret->owner ? const_cast<World*>(this)->entityOf(Value(t.turret->owner)) : nullptr;
+    return !turretShownAsOwn(t, user);
+}
+
+// The 1.3 MP cgame gives every turret entity (eType 9) a tree of its weapon's idleAnim (node 1) and fireAnim (node 2) under a
+// root (0x4cc350). Each client frame steps the trees of the snapshot's entities by the frame time (cg.time minus the frame
+// before's, never negative, in seconds: 0x4cfe3f..0x4cfe5e, 0x4cfbb0: the time step, then the weights), and the pose callback
+// (0x4cc3d0, after the three bone controls) sets the wanted animation with weight 1 over 0.1 s at rate 1, the root's other child
+// going to 0 over the same time, without a restart (0x4cc509..0x4cc51e -> 0x48d3f0, the MP build's copy of the knob set
+// 0x478c40).
+std::optional<assets::XPose> World::turretDrawPose(Entity& t, const assets::XModelParts& parts, float pitch, float yaw, int64_t renderMs) {
+    if (!mp_ || !t.turret) return std::nullopt;
+    const TurretState& ts = *t.turret;
+    TurretDrawAnim& da = turretDrawAnims_[t.number];
+    if (!da.state || da.weapon != ts.weapon) {
+        da = {};
+        da.weapon = ts.weapon;
+        da.lastMs = renderMs;
+        std::string idle = weaponField(ts.weapon, "idleAnim"), fire = weaponField(ts.weapon, "fireAnim");
+        for (std::string* s : {&idle, &fire})
+            for (char& ch : *s) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        // openiw2: a weapon that does not name two different loadable animations gets no tree.
+        if (!idle.empty() && !fire.empty() && idle != fire && animLib_.anim(idle) && animLib_.anim(fire)) {
+            da.tree = std::make_unique<AnimTree>("turret/" + ts.weapon, idle + "\n" + fire + "\n");
+            da.state = std::make_unique<AnimState>(*da.tree, animLib_);
+        }
+    }
+    if (!da.state) return std::nullopt;
+    const float dt = float(std::max<int64_t>(renderMs - da.lastMs, 0)) * 0.001f;
+    da.lastMs = renderMs;
+    da.state->update(dt, [](const std::string&, const std::string&) {});
+    AnimState::SetArgs a;
+    a.weight = 1.0f;
+    a.blendTime = 0.1f;
+    a.rate = 1.0f;
+    a.knob = true;
+    a.knobAllRoot = 0;
+    da.state->set(turretDrawnFiring(t) ? 2 : 1, a);
+    return assets::applyControls(parts, da.state->pose(parts), turretBoneControls(parts, pitch, yaw, ts.drop));
+}
+
+float World::turretDrawFireWeight(const Entity& t) const {
+    const auto it = turretDrawAnims_.find(t.number);
+    return it != turretDrawAnims_.end() && it->second.state ? it->second.state->weight(2) : 0.0f;
+}
+
+float World::turretDrawFireTime(const Entity& t) const {
+    const auto it = turretDrawAnims_.find(t.number);
+    return it != turretDrawAnims_.end() && it->second.state ? it->second.state->time(2) : 0.0f;
+}
+
 // Turret setup (0x51dd80): weapon from `weaponinfo`; arcs from the rightarc/leftarc/toparc/bottomarc keys or the
 // weapon's rightArc/leftArc/topArc/bottomArc. Right and top arcs are negated and kept ≤ 0, left and bottom ≥ 0.
 void World::initTurret(Entity& e, const std::string& weaponInfo) {

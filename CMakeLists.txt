@@ -1677,3 +1677,13 @@ if(IW2_TEST_MAIN)
   add_test(NAME mpturretlife_world COMMAND test_mpturretlife)
   set_tests_properties(mpturretlife_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 600)
 endif()
+
+# The gun's own animation: the server's eFlags 0x40 of a firing gun, the client's fire / idle animation on the render
+# time, the own gun's idle animation, and the teleport bit of getting off (tests/test_mpturretanim.cpp,
+# docs/spec/turrets.md "The gun's own animation").
+add_executable(test_mpturretanim tests/test_mpturretanim.cpp)
+target_link_libraries(test_mpturretanim PRIVATE iw2_game)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpturretanim_world COMMAND test_mpturretanim)
+  set_tests_properties(mpturretanim_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}" TIMEOUT 600)
+endif()

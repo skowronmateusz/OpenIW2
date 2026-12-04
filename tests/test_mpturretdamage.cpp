@@ -73,6 +73,7 @@ void localKill(iw2::fs::Vfs& vfs, const std::string& classes) {
     w.setPlayerCommand(c);
     const size_t obits = w.mpState().obituaryLog.size();
     bool killed = false;
+    const int score0 = p0->obj->get("score").asInt(), deaths0 = p1->obj->get("deaths").asInt();
     for (int f = 0; f < 20 * 5 && !killed; ++f) {
         if (p1->obj->get("sessionstate").toString() == "playing")
             p1->obj->set("origin", Value(V3{o[0] + fwd[0] * 200.0f, o[1] + fwd[1] * 200.0f, o[2] - 40.0f}));
@@ -83,8 +84,25 @@ void localKill(iw2::fs::Vfs& vfs, const std::string& classes) {
                 std::cout << classes << ": turret " << tw << " kill weapon " << log[i].weapon << " attacker " << log[i].attacker << "\n";
                 CHECK(log[i].attacker == c0);
                 CHECK(log[i].weapon == tw || (log[i].modByte && log[i].mod == 8)); // a head shot shows the head shot icon
+                // The kill feed row of a turret kill: the gun's killIcon, twice as wide with its wideKillIcon and mirrored with
+                // its flipKillIcon (docs/spec/mp-hud.md "Obituaries"); the stock guns set both.
+                if (!log[i].modByte) {
+                    const auto* def = w.weapon(tw);
+                    const iw2::game::ObituaryLine line = w.mpObituaryLine(log[i]);
+                    std::cout << classes << ": kill feed icon " << line.icon << " " << line.iconW << " x " << line.iconH << " flip " << line.flip << "\n";
+                    CHECK(def && def->count("killicon") && !def->at("killicon").empty() && line.icon == def->at("killicon"));
+                    CHECK(def && def->at("widekillicon") == "1" && def->at("flipkillicon") == "1");
+                    CHECK(line.iconW == 2.8f && line.iconH == 1.4f && line.flip);
+                }
                 killed = true;
             }
+    }
+    // The scoreboard is the gunner's as for any kill: his score, the victim's deaths.
+    if (killed) {
+        w.frame();
+        std::cout << classes << ": score " << score0 << " -> " << p0->obj->get("score").asInt() << ", victim deaths " << deaths0 << " -> "
+                  << p1->obj->get("deaths").asInt() << "\n";
+        CHECK(p0->obj->get("score").asInt() == score0 + 1 && p1->obj->get("deaths").asInt() == deaths0 + 1);
     }
     if (!killed) std::cout << classes << ": no kill, target health " << p1->obj->get("health").toString() << "\n";
     CHECK(killed);

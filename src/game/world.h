@@ -754,8 +754,7 @@ public:
     // client's gun in a live view).
     void mpRemoteTurretFire(Entity& turret, bool trace = true);
     // A network client's turret sounds (docs/spec/turrets.md "Multiplayer"): the loop of the turret's entity state
-    // (loopSound, "" for none) and a stop sound event (0xb3) of its ring; the own turret's sounds are the weapon's
-    // player variants.
+    // (loopSound, "" for none) and a stop sound event (0xb3) of its ring, played as named for the own turret too.
     void mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop);
     // A network client places a model with a trajectory (a grenade, a rocket, a falling weapon) at the time it draws
     // (docs/spec/net.md section 11 "Trajectories"); such an entity carries $nettraj and is not lerped by the world tick.
@@ -1233,6 +1232,16 @@ public:
     bool actorProneTilt(const Entity& e, int64_t nowMs, float& pitch, float& roll, float& lift) const;
     static std::vector<std::pair<int, assets::Quat>> turretBoneControls(const assets::XModelParts& parts, float pitch, float yaw,
                                                                          float drop = 0.0f);
+    // The gun's own animation as a multiplayer client draws it (docs/spec/turrets.md "The gun's own animation"; VAs in the
+    // patch 1.3 MP executable: tree 0x4cc350, per-frame set 0x4cc3d0, step 0x4cfbb0). `turretDrawnFiring`: the animation
+    // wanted now, the weapon's fireAnim (true: the gun's eFlags 0x40, unless it is the turret of the shown player state) or its
+    // idleAnim. `turretDrawPose` steps the gun's tree from the render time of its last call to `renderMs`, sets the wanted
+    // animation and returns the pose with the bone controls on it; nullopt outside multiplayer and for a weapon without the two
+    // animations (the caller draws the bind pose with the controls). `turretDrawFireWeight`: the fire animation's weight, 0..1.
+    bool turretDrawnFiring(const Entity& t) const;
+    std::optional<assets::XPose> turretDrawPose(Entity& t, const assets::XModelParts& parts, float pitch, float yaw, int64_t renderMs);
+    float turretDrawFireWeight(const Entity& t) const;
+    float turretDrawFireTime(const Entity& t) const; // the fire animation's time, 0..1 of its cycle
     // Bone controls of a vehicle model (the server controller 0x5127a0, entity handlers 9 and 10 of the table 0x5a5750):
     // tag_body, tag_turret and tag_barrel from the vehicle's jolt and turret angles.
     static std::vector<std::pair<int, assets::Quat>> vehicleBoneControls(const assets::XModelParts& parts, const VehicleState& v);
@@ -2206,6 +2215,13 @@ private:
     std::optional<TurretRelease> turretRelease_;
     TurretShot lastTurretShot_;
     Entity* remoteFollowTurret_ = nullptr;
+    struct TurretDrawAnim { // the client's animation tree of one gun (turretDrawPose)
+        std::string weapon;
+        std::unique_ptr<AnimTree> tree;
+        std::unique_ptr<AnimState> state;
+        int64_t lastMs = 0;
+    };
+    std::unordered_map<int, TurretDrawAnim> turretDrawAnims_; // by entity number
     // Whether a shot of this turret is one of the shown player state's own turret (the flash's own flag, 0x4b7892).
     bool turretShownAsOwn(const Entity& t, const Entity* user) const;
     // Getting off a turret sets the user's view (0x51b3d0 -> 0x4e8940 with the entity's angles): level, the yaw it had.
@@ -2274,6 +2290,7 @@ private:
         bool swappedAnim = false;
         bool turretSwapped = false; // a turret's aim of the archived frame is in (the live pitch and yaw saved here)
         float turretPitch = 0, turretYaw = 0;
+        bool turretFiring = false;
         std::string weaponModel;
         int client = -1;
         float leanf = 0.0f; // the entity's lean and stance (Entity::leanf), replaced by the archived frame's

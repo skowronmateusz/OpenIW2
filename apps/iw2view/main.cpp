@@ -7070,7 +7070,11 @@ int main(int argc, char** argv) {
                         log::tracef("killcam", "kctrace turret t=%lld lerp=%.2f ent=%d followed=%d aim=%.3f,%.3f state=%.3f,%.3f\n",
                                     static_cast<long long>(world->timeMs()), double(lerpFrac), e->number, int(followed), double(tp), double(ty), // [server time]
                                     double(e->turret->pitch), double(e->turret->yaw));
-                    const assets::XPose tpose = assets::controlledPose(tm->parts, game::World::turretBoneControls(tm->parts, tp, ty, e->turret->drop));
+                    // Multiplayer: the gun's idle / fire animation under the controls, stepped on the render clock (the patch 1.3 MP
+                    // executable 0x4cc3d0, 0x4cfbb0; docs/spec/turrets.md "The gun's own animation").
+                    const std::optional<assets::XPose> tanim = world->turretDrawPose(*e, tm->parts, tp, ty, cgNowMs());
+                    const assets::XPose tpose =
+                        tanim ? *tanim : assets::controlledPose(tm->parts, game::World::turretBoneControls(tm->parts, tp, ty, e->turret->drop));
                     DrawItem it = base;
                     it.model = skinLod(e->number, m.asString(), m.asString(), *tm, tpose, entityLodDist);
                     if (it.model) items.push_back(it);
@@ -9717,19 +9721,14 @@ int main(int argc, char** argv) {
                     lastLine = line;
                 }
             } else cursorHint.reset();
-            if (world && cursorHintItem && !world->playerOnTurret() && hintFade >= 0.0f) {
+            // On a turret the hint is the gun's drop hint (its icon and dropHintString): the draw has no turret test.
+            if (world && cursorHintItem && hintFade >= 0.0f) {
                 const auto& uh = cursorHint.held();
-                std::string icon;
-                bool wide = false;
                 std::string text = uh.text;
                 if (text.empty() && uh.weapon.empty() && uh.hint == 3 && loc.find("PLATFORM_PICKUPHEALTH")) text = "PLATFORM_PICKUPHEALTH";
-                if (!uh.weapon.empty()) {
-                    const auto* wd = world->weapon(uh.weapon);
-                    icon = wd && wd->count("hudicon") && !wd->at("hudicon").empty() ? wd->at("hudicon") : "gfx/icons/hint_usable";
-                    wide = wd && wd->count("widelisticon") && wd->at("widelisticon") != "0";
-                } else if (uh.hint == 2) icon = "gfx/icons/hint_usable";
-                else if (uh.hint == 3) icon = "hint_health";
-                else if (uh.hint == 4) icon = "hint_friendly";
+                const game::CursorHintIcon hintIcon = game::cursorHintIcon(uh, uh.weapon.empty() ? nullptr : world->weapon(uh.weapon));
+                const std::string& icon = hintIcon.material;
+                const bool wide = hintIcon.wide;
                 if (!icon.empty()) {
                     const float rx = 320.0f, ry = 310.0f, rw = 40.0f, rh = 40.0f;
                     const float iw = (wide ? 2.0f : 1.0f) * rw;
@@ -10216,6 +10215,10 @@ int main(int argc, char** argv) {
                     Quad2D q{left43 + (320.0f - size * 0.5f) * sc, (240.0f - size * 0.5f) * sc, 0, 0};
                     q.x1 = q.x0 + size * sc;
                     q.y1 = q.y0 + size * sc;
+                    // The crosshair colour (the turret's 0x4bcf7c and the vehicle weapon's 0x4bd07f -> 0x4bce70; MP 0x4c8e1e ->
+                    // 0x4c8d50, the friendly case only): green on a friendly, single player red on an enemy.
+                    const std::array<float, 3> tint = game::crosshairRgb(world->playerCrosshairFlags(), !world->multiplayer());
+                    for (int k = 0; k < 3; ++k) q.rgba[k] = uint8_t(tint[size_t(k)] * 255.0f);
                     q.texture = materialTexture(reticle);
                     out.push_back(q);
                 }
@@ -10287,9 +10290,8 @@ int main(int argc, char** argv) {
                 // Colour (0x4bce70): pm_flags 0x100000 → (0.25, 1, 0.25); 0x200000 with cg_crosshairEnemyColor (1) →
                 // (1, 0.25, 0.25); else white.
                 const uint32_t chf = world ? world->playerCrosshairFlags() : 0;
-                const bool friendly = chf & 0x100000u, enemy = !friendly && (chf & 0x200000u);
-                const uint8_t lo = uint8_t(0.25f * 255.0f);
-                const uint8_t col[4] = {friendly ? lo : uint8_t(255), enemy ? lo : uint8_t(255), friendly || enemy ? lo : uint8_t(255),
+                const std::array<float, 3> tint = game::crosshairRgb(chf, !(world && world->multiplayer())); // MP 0x4c8d50: no enemy colour
+                const uint8_t col[4] = {uint8_t(tint[0] * 255.0f), uint8_t(tint[1] * 255.0f), uint8_t(tint[2] * 255.0f),
                                         uint8_t(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)};
                 auto pic = [&](float x, float y, float sz, const std::string& mat, int rot) {
                     Quad2D q{left43 + x * sc, y * sc, 0, 0};

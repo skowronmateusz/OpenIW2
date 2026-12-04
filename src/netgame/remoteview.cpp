@@ -564,6 +564,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
                     if (e->turret) {
                         e->turret->pitch = getF(es, 104);
                         e->turret->yaw = getF(es, 108);
+                        e->turret->firing = (getI(es, 8) & kEfTurretFiring) != 0; // its fire animation (World::turretDrawPose)
                     }
                 }
             if (m.mapNumber >= 0) models.push_back(m);

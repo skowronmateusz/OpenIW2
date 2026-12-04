@@ -424,10 +424,16 @@ void World::registerMpBuiltins() {
         const Vec3 a = c.arg(1).isVector() ? c.arg(1).asVector() : Vec3{0, 0, 0};
         // ClientSpawn first gets the client off a map turret (0x80f9139..0x80f9172), e.g. spawnIntermission's spawn of a gunner
         // at the end of the map; the spawn place below replaces the place the release puts the player back to.
+        // That release toggles the teleport bit as every turret release does (0x810b9a4 -> 0x810a708), the spawn keeps the bit
+        // (0x80f923f..0x80f9245) and toggles it once more (0x80f9352): the spawn of a client on a gun leaves the bit as it was.
         if (e == player_) {
-            if (playerOnTurret() && playerTurret_ && playerTurret_->turret && !playerTurret_->obj->removed) releasePlayerTurret(*playerTurret_);
+            if (playerOnTurret() && playerTurret_ && playerTurret_->turret && !playerTurret_->obj->removed) {
+                releasePlayerTurret(*playerTurret_);
+                ++mp_->clients[size_t(mpClientOf(*e))].teleports;
+            }
             turretRelease_.reset();
         } else {
+            if (mpClientOnTurret(mpClientOf(*e))) ++mp_->clients[size_t(mpClientOf(*e))].teleports;
             mpClientTurretRelease(size_t(mpClientOf(*e)));
         }
         e->obj->set("origin", Value(o));

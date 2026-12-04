@@ -76,6 +76,10 @@ struct MpClient {
     int shockDurationMs = 0;
     // Client spawns so far: ClientSpawn clears the whole player state, so the movement of the client restarts.
     int spawnCount = 0;
+    // Other toggles of the teleport bit of eFlags (mpTeleportBit): getting off a map turret puts the client back where it got
+    // on and toggles the bit (the 1.3 Linux dedicated server 0x810a708, at 0x810a775; getting on does not, 0x810c3de), also
+    // when the client spawn takes the client off the gun (0x80f9172).
+    int teleports = 0;
     // SetClientViewAngle (0x80f85d8) requests of the spawn and setPlayerAngles for this client: the angles and a count
     // of requests, which the network game turns into the client's delta_angles.
     std::array<float, 3> setViewAngles{};
@@ -120,7 +124,7 @@ struct MpClient {
 
 // The teleport bit of eFlags: every client spawn toggles it (docs/spec/mp.md "Client spawn"), so a client can tell a respawn
 // from a move.
-constexpr int mpTeleportBit(int spawnCount) { return (spawnCount & 1) ? 2 : 0; }
+constexpr int mpTeleportBit(int toggles) { return (toggles & 1) ? 2 : 0; }
 
 struct MpState {
     std::string gametype;

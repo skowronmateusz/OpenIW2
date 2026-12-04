@@ -42,6 +42,9 @@ struct TurretState {
     std::string loopSound;       // entity +6 (es.loopSound) as an alias, "" for none
     int loopHandle = -1;         // the started loop sound
     bool loopMuted = false;      // the loop is set but not started: the local client is in the killcam (openiw2)
+    bool firing = false;         // multiplayer: the entity's eFlags 0x40, set by a think of a client's gun that fired and cleared by
+                                 // every other think (the 1.3 Linux dedicated server 0x810b8b6, 0x810b91e, 0x810bee5); the
+                                 // clients play the gun's fire animation while it is set (World::turretDrawPose)
     int stopSounds = 0;          // stop fire sounds played (a network server sends each as the sound event 0xb3)
     bool inUse = false;          // entity +0x112
     script::ObjectPtr owner;     // entity +0xf4 while in use

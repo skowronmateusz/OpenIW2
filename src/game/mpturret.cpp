@@ -164,21 +164,14 @@ void World::mpRemoteTurretFire(Entity& turret, bool trace) {
 
 void World::mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop) {
     if (!mpRemote_ || !turret.turret || turret.obj->removed) return;
-    TurretState& ts = *turret.turret;
-    // The own turret plays the player variants as in single player (0x51b5c0 picks them for a client user). The 1.3 MP server
-    // sends loopFireSound / stopFireSound only, and no read of weapon def +0xb4 / +0xbc through the 1.3 MP def table was found
-    // (docs/spec/turrets.md "Multiplayer"). TODO(spec): whether the 1.3 MP gunner hears the player variants at all.
-    const bool own = playerOnTurret() && playerTurret_ == &turret;
-    auto variant = [&](const std::string& alias, const char* key, const char* playerKey) {
-        if (!own || alias.empty() || alias != weaponField(ts.weapon, key)) return alias;
-        const std::string p = weaponField(ts.weapon, playerKey);
-        return p.empty() ? alias : p;
-    };
+    // The sounds are the ones the server names, for the own turret too: the loop is the entity state's loopSound, played for
+    // every entity type alike (the patch 1.3 MP executable 0x4cc230 -> 0x4c0600, the configstring's alias), the stop sound the
+    // event 0xb3 (0x4e18c3), and the server sends loopFireSound / stopFireSound only (docs/spec/turrets.md "Multiplayer").
     if (!stop.empty()) {
         const Vec3 at = turret.obj->get("origin").asVector();
-        startSound(variant(stop, "stopFireSound", "stopFireSoundPlayer"), &at);
+        startSound(stop, &at);
     }
-    setTurretLoop(turret, variant(loop, "loopFireSound", "loopFireSoundPlayer"));
+    setTurretLoop(turret, loop);
 }
 
 void World::mpSetRemoteTurret(Entity* turret, uint32_t turretBits, int viewLocked) {

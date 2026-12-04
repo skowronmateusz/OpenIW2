@@ -770,6 +770,7 @@ void World::thinkTurret(Entity& t) {
         owner = nullptr;
     }
     if (owner && owner->isPlayer) return; // the player aims
+    ts.firing = false; // multiplayer: a gun without a client user has eFlags 0x40 off (0x810bee5)
     // A network client's turret sounds follow the server's entity state and events (mpSetRemoteTurretSound).
     if (!mpRemote_) turretFireSound(t, false);
     const bool ai = ts.flags & 1u, automatic = ts.flags & 2u;

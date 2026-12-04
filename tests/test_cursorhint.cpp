@@ -1,5 +1,8 @@
 // The held cursor hint (game::CursorHintFade) and the pickup prompt (game::pickupPrompt): no game data needed.
 #include "game/cursorhint.h"
+
+#include <array>
+#include <map>
 #include "game/pickupprompt.h"
 
 #include <iostream>
@@ -114,12 +117,42 @@ void testPrompt() {
     a.weapon = "colt_mp";
     CHECK(pickupPrompt(a).empty());
 }
+
+// The icon of a hint (0x4a9b50): the fixed icons by hint class, a weapon hint the weapon's hudIcon, twice as wide with wideListIcon.
+// A turret's use hint and the drop hint of a client on it are weapon hints of the turret weapon.
+void testIcon() {
+    using iw2::game::cursorHintIcon;
+    using H = iw2::game::CursorHintFade::Hint;
+    CHECK(cursorHintIcon(H{}, nullptr).material.empty());
+    CHECK(cursorHintIcon(H{2, "", ""}, nullptr).material == "gfx/icons/hint_usable" && !cursorHintIcon(H{2, "", ""}, nullptr).wide);
+    CHECK(cursorHintIcon(H{3, "", ""}, nullptr).material == "hint_health");
+    CHECK(cursorHintIcon(H{4, "", ""}, nullptr).material == "hint_friendly");
+    const std::map<std::string, std::string> gun = {{"hudicon", "icons/gun"}, {"widelisticon", "1"}};
+    const std::map<std::string, std::string> pistol = {{"hudicon", "icons/pistol"}, {"widelisticon", "0"}};
+    const std::map<std::string, std::string> bare = {{"hudicon", ""}};
+    const H drop{0, "gun_mp", "PLATFORM_HOLD_TO_DROP"}; // the drop hint on a turret: hint class 0, the weapon, the string
+    CHECK(drop.active());
+    CHECK(cursorHintIcon(drop, &gun).material == "icons/gun" && cursorHintIcon(drop, &gun).wide);
+    CHECK(cursorHintIcon(drop, &pistol).material == "icons/pistol" && !cursorHintIcon(drop, &pistol).wide);
+    CHECK(cursorHintIcon(drop, &bare).material == "gfx/icons/hint_usable" && !cursorHintIcon(drop, &bare).wide);
+    CHECK(cursorHintIcon(drop, nullptr).material == "gfx/icons/hint_usable");
+    // The crosshair colour (0x4bce70), the turret reticle's too: green on a friendly, red on an enemy, else white.
+    using iw2::game::crosshairRgb;
+    CHECK((crosshairRgb(0) == std::array<float, 3>{1.0f, 1.0f, 1.0f}));
+    CHECK((crosshairRgb(0x100000u) == std::array<float, 3>{0.25f, 1.0f, 0.25f}));
+    CHECK((crosshairRgb(0x200000u) == std::array<float, 3>{1.0f, 0.25f, 0.25f}));
+    CHECK((crosshairRgb(0x300000u) == std::array<float, 3>{0.25f, 1.0f, 0.25f}));
+    // The MP executable's colour function (0x4c8d50) has the friendly case only.
+    CHECK((crosshairRgb(0x200000u, false) == std::array<float, 3>{1.0f, 1.0f, 1.0f}));
+    CHECK((crosshairRgb(0x100000u, false) == std::array<float, 3>{0.25f, 1.0f, 0.25f}));
+}
 } // namespace
 
 int main() {
     testHold();
     testNewGame();
     testPrompt();
+    testIcon();
     if (failures) std::cerr << failures << " check(s) failed\n";
     else std::cout << "cursorhint: ok\n";
     return failures ? 1 : 0;

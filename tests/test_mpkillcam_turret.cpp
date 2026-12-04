@@ -254,6 +254,7 @@ void run(fs::Vfs& vfs) {
         startKillcam(*hostPlayer, *pg, delay);
         int hostIn = 0, viewerIn = 0, hostTurret = 0, viewerTurret = 0, hostTurretEnt = 0, viewerTurretEnt = 0;
         int hostEye = 0, viewerEye = 0;
+        int replayFiring = 0, liveFiring = 0; // the gun's eFlags 0x40 in the viewer's copy (the shown frame's) and on the server now
         float bodyEyeOff = 0.0f;
         auto dist = [](const game::Vec3& a, const game::Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
         for (int i = 0; i < 20 + 12 + 8; ++i) {
@@ -277,9 +278,16 @@ void run(fs::Vfs& vfs) {
                 viewerTurret += nv.active && nv.onTurret();
                 if (nv.active && nv.onTurret()) viewerEye += dist(view.mpKillcamViewOrigin(nv), eyeB) < 1.0f;
                 for (const auto& e : view.entities())
-                    if (e->number == nv.turretEntity && e->turret && e->turret->weapon == "30cal_stand_mp") ++viewerTurretEnt;
+                    if (e->number == nv.turretEntity && e->turret && e->turret->weapon == "30cal_stand_mp") {
+                        ++viewerTurretEnt;
+                        replayFiring += e->turret->firing;
+                    }
+                liveFiring += t->turret->firing;
             }
         }
+        // The replayed gun carries the fire bit of the frames it fired in (its fire animation), though it is idle now.
+        std::cout << "killcam X gun eFlags 0x40: replayed in " << replayFiring << " snapshots, live in " << liveFiring << "\n";
+        CHECK(replayFiring > 0 && liveFiring == 0);
         std::cout << "killcam X turret use: host " << hostTurret << "/" << hostTurretEnt << ", network " << viewerTurret << "/" << viewerTurretEnt << "\n";
         CHECK(hostTurret >= 15 && hostTurretEnt == hostTurret);
         CHECK(viewerTurret >= 15 && viewerTurretEnt == viewerTurret);
@@ -315,9 +323,14 @@ void run(fs::Vfs& vfs) {
         cg.buttons = game::Button::Attack;
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
-        int hostIn = 0, viewerIn = 0, turretShown = 0;
+        int hostIn = 0, viewerIn = 0, turretShown = 0, replayFiringY = 0, liveFiringY = 0;
         for (int i = 0; i < 22; ++i) {
             step();
+            if (const net::ClientSnapshot* ks = cv.net->latest(); i < 18 && ks && ks->valid && (getI(ks->ps, 12) & netgame::kPmfFollow)) {
+                for (const auto& e : view.entities())
+                    if (e->turret && e->mapIndex == t->mapIndex) replayFiringY += e->turret->firing;
+                liveFiringY += t->turret->firing;
+            }
             hostIn += g.host.mpLocalInKillcam();
             const net::ClientSnapshot* s = cv.net->latest();
             viewerIn += s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow);
@@ -330,6 +343,7 @@ void run(fs::Vfs& vfs) {
                 turretShown += rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view).onTurret();
         }
         CHECK(turretShown == 0);
+        CHECK(replayFiringY == 0 && liveFiringY > 0); // idle in the shown frames, firing now: no fire animation in the replay
         const int liveShots = t->turret->fireCount - liveShots0;
         std::cout << "killcam Y (turret idle then, " << liveShots << " live shots): host " << hostIn << " frames, " << hs.flashes
                   << " flashes, " << hs.loops << " loops; network " << viewerIn << " snapshots, " << vs.flashes << " flashes, " << vs.loops

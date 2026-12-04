@@ -46,6 +46,7 @@ struct ArchivedEntity {
     bool turret = false;
     std::string turretWeapon, turretLoop; // the turret weapon; the loop sound alias playing in that frame ("" none)
     float turretPitch = 0, turretYaw = 0; // the aim relative to the turret's angles
+    bool turretFiring = false;            // its eFlags 0x40 in that frame (TurretState::firing)
     int turretFires = 0, turretStops = 0; // shots and stop sounds so far (a change from the frame before is an event in this frame)
     int turretUser = -1;                  // the entity number of the gunner (-1 none)
 };

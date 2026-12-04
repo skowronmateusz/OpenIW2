@@ -168,7 +168,7 @@ void World::mpRecordClientViews() {
         cl.viewCur = {};
         Vec3 eye, angles;
         if (cl.state == MpClientState::Free || !cl.ent || !mpClientView(int(i), eye, angles)) continue;
-        cl.viewCur = {true, eye, angles, cl.spawnCount, timeMs_};
+        cl.viewCur = {true, eye, angles, cl.spawnCount + cl.teleports, timeMs_}; // every toggle of the teleport bit
     }
 }
 
@@ -177,7 +177,7 @@ bool World::mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles
     const MpClient& cl = mp_->clients[size_t(client)];
     if (cl.ent == player_ || !cl.viewCur.valid) return true;
     const MpClient::ViewSample &p = cl.viewPrev, &c = cl.viewCur;
-    // openiw2: no interpolation across a respawn (the teleport bit of the spawn) or a missing frame.
+    // openiw2: no interpolation across a toggle of the teleport bit (a respawn, getting off a turret) or a missing frame.
     if (!p.valid || p.spawnCount != c.spawnCount || c.timeMs - p.timeMs != kServerFrameMs) {
         eye = c.eye;
         angles = c.angles;

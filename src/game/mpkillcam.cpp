@@ -285,6 +285,7 @@ void World::mpKillcamEndFrame() {
             ae.turretLoop = ts.loopSound;
             ae.turretPitch = ts.pitch;
             ae.turretYaw = ts.yaw;
+            ae.turretFiring = ts.firing;
             ae.turretFires = ts.fireCount;
             ae.turretStops = ts.stopSounds;
             if (ts.inUse && ts.owner)
@@ -773,8 +774,10 @@ bool World::mpKillcamApply(float lerpFrac) {
             s.turretSwapped = true;
             s.turretPitch = e.turret->pitch;
             s.turretYaw = e.turret->yaw;
+            s.turretFiring = e.turret->firing;
             e.turret->pitch = ae->turretPitch;
             e.turret->yaw = ae->turretYaw;
+            e.turret->firing = ae->turretFiring;
         }
         e.obj->set("model", Value(ae->model));
         e.obj->set("$hidden", ae->hidden ? Value(int32_t(1)) : Value());
@@ -835,6 +838,7 @@ void World::mpKillcamRestore() {
         if (it->turretSwapped && e.turret) {
             e.turret->pitch = it->turretPitch;
             e.turret->yaw = it->turretYaw;
+            e.turret->firing = it->turretFiring;
         }
         e.obj->removed = it->removed;
         e.leanf = it->leanf;

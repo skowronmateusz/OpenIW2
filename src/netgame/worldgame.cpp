@@ -1111,7 +1111,7 @@ void WorldGame::writePlayerEntity(std::vector<uint8_t>& es, int client, const En
             putI(es, 116, wireNumber(*t));
         }
     }
-    if (client >= 0 && size_t(client) < w_->mpState().clients.size()) flags |= game::mpTeleportBit(w_->mpState().clients[size_t(client)].spawnCount);
+    if (client >= 0 && size_t(client) < w_->mpState().clients.size()) flags |= game::mpTeleportBit(w_->mpState().clients[size_t(client)].spawnCount + w_->mpState().clients[size_t(client)].teleports);
     putI(es, 8, flags);
     putI(es, 200, weaponNumber(e.obj->get("$weapon").toString()));
     // legsAnim (+204): the climb, mantle, jump or landing animation the server plays, which the client cannot tell from
@@ -1434,7 +1434,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         if (self >= 0 && size_t(self) < w_->mpState().clients.size() && (w_->mpState().clients[size_t(self)].buttons & 1u) && playing)
             ef |= kEfFiring;
         if (m.ps.pmType == 4) ef = 2;
-        else if (self >= 0 && size_t(self) < w_->mpState().clients.size()) ef |= game::mpTeleportBit(w_->mpState().clients[size_t(self)].spawnCount);
+        else if (self >= 0 && size_t(self) < w_->mpState().clients.size()) ef |= game::mpTeleportBit(w_->mpState().clients[size_t(self)].spawnCount + w_->mpState().clients[size_t(self)].teleports);
         // On a map turret (mount 0x810c3de, release 0x810ba83): the turret bits by the turret stance (0x100 prone,
         // 0x200 crouch, 0x300 stand), viewLockMode 1 (2 in a think that fired, 0x810b83f) and the turret's entity
         // number in viewLockEntity (1023 otherwise, below).
@@ -1810,6 +1810,8 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                 const bool known = !replay || (arch && arch->turret);
                 putF(es, 104, replay ? (known ? arch->turretPitch : 0.0f) : e->turret->pitch);
                 putF(es, 108, replay ? (known ? arch->turretYaw : 0.0f) : e->turret->yaw);
+                // eFlags 0x40 in a frame whose think fired (0x810b8b6, 0x810b91e): the clients play the gun's fire animation.
+                if (replay ? (known && arch->turretFiring) : e->turret->firing) putI(es, 8, getI(es.data(), 8) | kEfTurretFiring);
                 // The fire loop while the fire countdown runs (0x810b926: loopSound = loopFireSound's index).
                 if (replay ? (known && !arch->turretLoop.empty()) : !e->turret->loopSound.empty())
                     if (const int li = sounds_.index(weaponKey(*w_, e->turret->weapon, "loopfiresound")); li >= 0) putI(es, 132, li + 1);
@@ -2046,7 +2048,7 @@ void WorldGame::forwardToClients() {
         auto& [seen, ring] = turretRings_[e->number];
         const int count = e->turret->fireCount;
         if (count < seen) seen = count;
-        int user = 1022;  // TODO(spec): the parm without a gunner (the server reads the user's number)
+        int user = 1022;  // without a gunner the world's number (0x810a988..0x810a999; the 1.3 server's only caller has a client user)
         if (e->turret->inUse && e->turret->owner)
             for (const auto& u : w_->entities())
                 if (u->obj == e->turret->owner) user = u->number;

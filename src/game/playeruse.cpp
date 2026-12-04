@@ -563,6 +563,11 @@ void World::thinkPlayerTurret() {
     // sounds from the turret's entity state and events (mpSetRemoteTurretSound).
     if (mpRemote_) return;
     if (!playerOnTurret() || !playerTurret_) return;
+    // Multiplayer: the release of the turret think puts the user back and toggles the teleport bit of his eFlags (0x810b9a4 ->
+    // 0x810a708, at 0x810a775), so the clients do not interpolate him from the gun to that place.
+    const auto countTeleport = [this] {
+        if (const int c = mp_ && player_ ? mpClientOf(*player_) : -1; c >= 0) ++mp_->clients[size_t(c)].teleports;
+    };
     Entity& t = *playerTurret_;
     if (t.obj->removed || !t.turret) {
         // G_FreeEntity (0x4d7e60) runs 0x51da40 for an entity with turret info: a client user gets off through 0x51b3d0 (stance and
@@ -577,6 +582,7 @@ void World::thinkPlayerTurret() {
             player_->obj->set("origin", Value(r.origin));
             turretRelease_ = r;
             turretReleaseView(playerCmd_.viewAngles[1]);
+            countTeleport();
             ts.inUse = false;
             ts.owner.reset();
         }
@@ -592,6 +598,7 @@ void World::thinkPlayerTurret() {
     const bool mpNotPlaying = mp_ && player_->obj->get("sessionstate").isString() && player_->obj->get("sessionstate").toString() != "playing";
     if (playerUseState_ != 1 || !isAlive(*player_) || mpNotPlaying) {
         releasePlayerTurret(t);
+        countTeleport();
         return;
     }
     const Vec3 base = t.obj->get("angles").isVector() ? t.obj->get("angles").asVector() : Vec3{0, 0, 0};
@@ -614,6 +621,7 @@ void World::thinkPlayerTurret() {
         player_->obj->set("origin", Value(Vec3{to[0] - f[0] * 34.0f, to[1] - f[1] * 34.0f, po[2]}));
     }
     playerViewLocked_ = 1; // 0x51b2df
+    ts.firing = false;     // multiplayer: eFlags 0x40 of the turret, cleared by every think (0x810b8b6)
     ts.fireTimerMs -= 50;
     if (ts.fireTimerMs < 1) {
         ts.fireTimerMs = 0;
@@ -624,14 +632,15 @@ void World::thinkPlayerTurret() {
             ts.fireTimerMs = w && it != w->end() ? int(std::atof(it->second.c_str()) * 1000.0f) : 0;
             shootTurret(t);
             playerViewLocked_ = 2; // 0x51b287
+            ts.firing = mp_ != nullptr; // and set by a think that fired (0x810b91e): the clients' fire animation of the gun
         }
     }
-    // The player variants (loopFireSoundPlayer / stopFireSoundPlayer, the "local" channel: no position) belong to the gunner this
-    // process shows. A bot or a network client on the gun (the server's per-client think swaps it in as player_) sounds as
-    // the turret: loopFireSound / stopFireSound at the turret, so it attenuates with the distance (docs/spec/turrets.md
-    // "Multiplayer"). TODO(spec): whether the 1.3 MP gunner hears the player variants at all (see mpSetRemoteTurretSound).
-    const bool localGunner = !mp_ || (size_t(mp_->localClient) < mp_->clients.size() && mp_->clients[size_t(mp_->localClient)].ent == player_);
-    turretFireSound(t, localGunner);
+    // The player variants (loopFireSoundPlayer / stopFireSoundPlayer, the "local" channel: no position) are single player's
+    // (0x51b320 with a client owner). The multiplayer server's fire sound function reads only loopFireSound and stopFireSound
+    // (the 1.3 Linux dedicated server 0x810b926: turret info bytes +0x40 and +0x42; nothing in its turret code 0x810a708..
+    // 0x810c910 reads +0x41 / +0x43) and the client plays what the entity state names (docs/spec/turrets.md "Multiplayer"):
+    // every gun sounds at the gun, for its gunner too.
+    turretFireSound(t, !mp_);
 }
 
 // The client think's use part. ClientThink_real (…0x4e7eda) handles the press first: buttons old / new, then 0x5343d0

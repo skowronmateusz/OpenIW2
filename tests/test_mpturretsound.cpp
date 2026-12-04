@@ -1,6 +1,6 @@
-// Multiplayer mounted MG: the fire loop and the stop sound of a gunner that is not the local client (a bot, a network
-// client) are the turret's own loopFireSound / stopFireSound, played at the turret on a positional channel, so they
-// fade with the distance. Only the gunner this process shows plays the player variants (channel "local", no position)
+// Multiplayer mounted MG: the fire loop and the stop sound are the turret's own loopFireSound / stopFireSound, played at
+// the turret on a positional channel, so they fade with the distance: for a gunner that is not the local client (a bot,
+// a network client) and for the local gunner too. The player variants (channel "local", no position) are single player's
 // (docs/spec/turrets.md "Multiplayer"). Needs the game files (IW2_MAIN).
 
 #include "audio/sound.h"
@@ -113,15 +113,13 @@ void gunner(iw2::fs::Vfs& vfs, const iw2::audio::SoundAliases& al, bool local) {
         (isLoop ? loop : stop) = true;
         const bool plrVariant = p.alias.size() > 4 && p.alias.compare(p.alias.size() - 4, 4, "_plr") == 0;
         std::cout << (local ? "local" : "other") << " gunner: " << p.alias << (p.positioned ? " at the turret" : " 2d") << "\n";
-        CHECK(plrVariant == local);
-        if (!local) {
-            // At the turret, on a channel that attenuates: a listener farther than dist_max hears nothing.
-            CHECK(p.positioned && dist(p.at, o) < 1.0f);
-            std::mt19937 rng(1);
-            const iw2::audio::SoundAlias* sa = al.pick(p.alias, rng);
-            CHECK(sa && sa->channel != "local" && sa->distMax > sa->distMin && sa->distMax < 20000.0f);
-            CHECK(dist(o, p0->obj->get("origin").asVector()) > (sa ? sa->distMax : 1e9f) * 0.2f);
-        }
+        CHECK(!plrVariant);
+        // At the turret, on a channel that attenuates: a listener farther than dist_max hears nothing.
+        CHECK(p.positioned && dist(p.at, o) < 1.0f);
+        std::mt19937 rng(1);
+        const iw2::audio::SoundAlias* sa = al.pick(p.alias, rng);
+        CHECK(sa && sa->channel != "local" && sa->distMax > sa->distMin && sa->distMax < 20000.0f);
+        if (!local) CHECK(dist(o, p0->obj->get("origin").asVector()) > (sa ? sa->distMax : 1e9f) * 0.2f);
     }
     CHECK(loop && stop);
     CHECK(w.vm().errors().empty());

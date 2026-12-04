@@ -106,6 +106,7 @@ constexpr int kEfProne = 8;
 constexpr int kEfDead = 1;
 // A body whose death animation is still playing; its think clears the bit when the animation ends (docs/spec/net.md section 11).
 constexpr int kEfBodyNew = 0x80000;
+constexpr int kEfTurretFiring = 0x40; // a turret entity whose think fired in this frame (0x810b91e)
 constexpr int kEfHidden = 0x20;  // openiw2: a hidden script model (TODO(spec): the 1.3 server does not send those)
 constexpr int kEfFiring = 0x40;
 constexpr int kEfAiming = 0x40000;  // pm_flags 0x40 copied into the entity's eFlags (0x80dfec3..0x80dfef3)

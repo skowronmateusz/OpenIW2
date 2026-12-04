@@ -420,8 +420,9 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   the patch 1.3 MP executable 0x4d6390) tests the turret eFlags 0x300 and draws nothing then (docs/spec/mp-spectate.md),
   so no hand weapon, hands or view-weapon muzzle flash; the fov is the turret's and the crosshair is only the turret
   weapon's reticle, without a scope overlay (VAs in the patch 1.3 SP executable: CG_CalcFov 0x4ae8a8..0x4ae8b4, the
-  crosshair function 0x4bd760 -> 0x4bcef0; docs/spec/weapons.md). TODO(spec): the MP executable's copies of those two
-  are taken to behave the same (not located there).
+  crosshair function 0x4bd760 -> 0x4bcef0; docs/spec/weapons.md). The MP executable's copies: the fov 55 with a turret
+  bit at 0x4cf294..0x4cf2a0, the crosshair function 0x4c9500 -> the turret reticle 0x4c8da0 (docs/spec/turrets.md
+  "Multiplayer").
 - openiw2: the archived client keeps its turret bits, viewLockMode and the turret's entity number; the network killcam
   writes them into eFlags (+160), viewLockMode (+1424) and viewLockEntity (+1428, the turret's wire number) of the
   followed player state; both killcam views report the turret use, and the front end then draws no view weapon, the

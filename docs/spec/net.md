@@ -1334,8 +1334,8 @@ server's rule on the command's own time: the first command with attack after the
 while attack is held the shots follow every 50 · ceil(fireTime / 50) ms (the server's interval), a long command
 getting the shots of the frames it spans (at most four, the ring's size); a release keeps the timer, so a new press
 before it ran out waits. Each predicted shot is played at once as the turret's shot (flash, view shake, impact trace)
-and the fire loop (the weapon's loopFireSoundPlayer) runs until fireTime · 3 after the last predicted shot, then
-stopFireSoundPlayer plays. The server's shot events of that turret (section 11, drawn pair) stand for the predicted
+and the fire loop (the weapon's loopFireSound, docs/spec/turrets.md "Multiplayer") runs until fireTime · 3 after the last predicted shot, then
+stopFireSound plays. The server's shot events of that turret (section 11, drawn pair) stand for the predicted
 shots first and are not played again; one more than predicted is played; a predicted shot the server has not
 matched within 1000 ms of command time is given up. The bullets, their damage and the turret's aim for the other
 players stay the server's. Tests: tests/test_predictedturret.cpp (the rule), tests/test_mpturretview.cpp (a press
