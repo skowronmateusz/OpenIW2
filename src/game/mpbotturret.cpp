@@ -234,6 +234,7 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
     bool onTarget = false;
     const bool fighting = enemy && b.combat;
     float outside = 0;
+    Vec3 fireAt{}; // the point the gun would fire at this frame
     if (fighting || (b.enemy >= 0 && now - b.enemySeenMs < 3000)) {
         Vec3 at = b.enemyLastPos;
         at[2] += 40.0f;
@@ -245,6 +246,7 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
             ni.hurtMs = int(std::min<int64_t>(now - b.hurtMs, 100000));
             mpBotAimNoise(b, ni, 0.5f);
         }
+        fireAt = at;
         const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
         wantYaw = std::atan2(dy, dx) / kDeg;
         wantPitch = -std::atan2(dz, std::sqrt(dx * dx + dy * dy)) / kDeg;
@@ -260,7 +262,17 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
     const float err = std::fabs(wrap180(wantYaw - b.aim.yaw)) + std::fabs(wantPitch - b.aim.pitch); // of the angles the bot steers
     onTarget = fighting && outside <= 0 && now >= b.reactAtMs && err < 4.0f;
     // Bursts of 0.6..1.6 s with pauses by the skill; a lost enemy is fired at for a second more (the place it left).
-    const bool suppress = !fighting && b.combat && b.enemy >= 0 && now - b.enemySeenMs < 1000 && err < 4.0f;
+    bool suppress = !fighting && b.combat && b.enemy >= 0 && now - b.enemySeenMs < 1000 && err < 4.0f;
+    // The bullets leave from the muzzle, not from the bot's eye: attack only with a clear line from it to the point
+    // fired at (docs/spec/mp-bots.md "Turrets"). Traced only when attack would be held.
+    if ((onTarget || suppress) && now >= b.turretPauseUntilMs) {
+        Vec3 muzzle = eye;
+        if (!turretTag(*te, "tag_flash", muzzle)) muzzle = eye;
+        if (collision_->trace(muzzle, fireAt, {0, 0, 0}, {0, 0, 0}, Contents::SightMaskNoCharacters, te->number).fraction < 0.999f) {
+            onTarget = suppress = false;
+            ++b.stats.turretBlocked;
+        }
+    }
     if ((onTarget || suppress) && now >= b.turretPauseUntilMs) {
         if (now >= b.turretBurstUntilMs && b.turretBurstUntilMs != 0) {
             b.turretPauseUntilMs = now + sk.burstPauseMs + int(nextRand() % 300);

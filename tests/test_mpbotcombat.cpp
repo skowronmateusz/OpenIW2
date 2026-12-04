@@ -8,7 +8,8 @@
 //   test_mpbotcombat soak <map>      8 bots for IW2_BOT_SOAK_SECONDS (default 60) game seconds: no bot stuck
 //   test_mpbotcombat behaviour       the humanlike behaviour scenarios on mp_toujane (ammunition, melee, pickups, turrets,
 //                                    perception, aim), each a bot against a client that stands where the test puts it;
-//                                    giving way on mp_dawnville, the loft gun of mp_farmhouse
+//                                    giving way on mp_dawnville, the loft gun of mp_farmhouse (IW2_ONLY_SIGHT=1: only the sight
+//                                    scenario 23)
 //   test_mpbotcombat giveway | crevice | rockspots | hearing | turretloft   one of those scenarios (hearing: the more sounds of the fights)
 //   test_mpbotcombat stats <map> <gametype> <bots> <skill> <seconds> [scripted]   measurement run (docs/spec/mp-bots.md
 //                                    "Measurement"): bots against each other, with `scripted` also against a scripted player;
@@ -1364,6 +1365,7 @@ void turretLoftTest(iw2::fs::Vfs& vfs) {
 
 // The humanlike behaviour scenarios (docs/spec/mp-bots.md): one veteran bot and a dummy on mp_toujane.
 int behaviourTests(iw2::fs::Vfs& vfs) {
+    const bool onlySight = std::getenv("IW2_ONLY_SIGHT") != nullptr;
     struct Scene {
         Game g;
         Dummy d;
@@ -1402,6 +1404,7 @@ int behaviourTests(iw2::fs::Vfs& vfs) {
         std::string held() { return a->obj->get("$weapon").toString(); }
     };
 
+    if (!onlySight) {
     // 1. An empty pistol in the hand, the main weapon with an empty clip and a reserve, an enemy in sight at 550-800
     //    units: the bot takes the main weapon, reloads it and fires; it is not left standing with nothing to fight with.
     {
@@ -2294,6 +2297,125 @@ int behaviourTests(iw2::fs::Vfs& vfs) {
                 CHECK(st->shots >= 5);
                 CHECK(st->hits * 4 < st->shots); // the old counter took every bullet into the mate for a hit
             }
+        }
+    }
+    }
+    // 23. Sight (docs/spec/mp-bots.md "Turrets", "Perception"): a bot fires only at an enemy it can see. On foot, held at
+    //     its place facing an enemy 300-800 units away behind a wall, it does not fire and does no damage. On a gun that
+    //     has fired at an enemy in the open, it stops firing within the reaction window once the enemy stands where the
+    //     line from the gun's muzzle is blocked, and does no damage there.
+    {
+        Scene sc(vfs, 1);
+        sc.noGrenades();
+        World& w = sc.g.w;
+        V3 pa{}, pb{};
+        CHECK(nodePair(w, 300, 800, false, pa, pb));
+        w.mpBotSetGoal(sc.g.bots[0], pa, 64.0f);
+        const int shots0 = sc.stats().shots, hits0 = sc.stats().hits;
+        for (int f = 0; f < 20 * 5; ++f) {
+            place(sc.a, pa, pb);
+            iw2::game::MpBot* mb = w.mpBot(sc.g.bots[0]);
+            mb->yaw = std::atan2(pb[1] - pa[1], pb[0] - pa[0]) * 57.29578f, mb->pitch = 0;
+            sc.d.hold(pb, pa);
+            w.frame();
+        }
+        std::cout << "sight, on foot behind a wall: shots " << sc.stats().shots - shots0 << ", hits " << sc.stats().hits - hits0 << "\n";
+        CHECK(sc.stats().shots == shots0);
+        CHECK(sc.stats().hits == hits0);
+    }
+    {
+        Scene sc(vfs);
+        sc.noGrenades();
+        World& w = sc.g.w;
+        const NavGraph& nav = w.mpNav();
+        const auto& turrets = w.mpBotTurrets();
+        int ti = -1;
+        V3 enemyAt{}, hiddenAt{}, startAt{};
+        Entity* te = nullptr;
+        for (size_t i = 0; i < turrets.size() && ti < 0; ++i) {
+            const auto& t = turrets[i];
+            if (t.node < 0 || t.coverage < 12) continue;
+            te = nullptr;
+            for (const auto& e : w.entities())
+                if (e->number == t.entity) te = e.get();
+            V3 muzzle{};
+            if (!te || !w.debugTurretMuzzle(*te, muzzle)) continue;
+            auto clear = [&](const V3& q, float z) {
+                return w.collision().trace(muzzle, {q[0], q[1], q[2] + z}, {0, 0, 0}, {0, 0, 0}, iw2::game::Contents::SightMaskNoCharacters, t.entity).fraction >= 0.999f;
+            };
+            bool haveEnemy = false, haveHidden = false, haveStart = false;
+            for (size_t n = 0; n < nav.mainCount && !haveEnemy; n += 7) {
+                const V3 q = nav.nodes[n];
+                const float d = flat(q, t.origin);
+                if (d < 500 || d > 1500 || !iw2::game::botTurretCovers(t, q, -10) || !clear(q, 40) || !clear(q, 60)) continue;
+                enemyAt = q, haveEnemy = true;
+            }
+            // Inside the arcs, within 400 units of the open place, every line from the muzzle to the body blocked.
+            for (size_t n = 0; n < nav.mainCount && haveEnemy && !haveHidden; n += 3) {
+                const V3 q = nav.nodes[n];
+                const float d = flat(q, t.origin);
+                if (d < 300 || d > 1500 || flat(q, enemyAt) > 400 || !iw2::game::botTurretCovers(t, q, -10)) continue;
+                if (clear(q, 10) || clear(q, 30) || clear(q, 40) || clear(q, 50) || clear(q, 60)) continue;
+                hiddenAt = q, haveHidden = true;
+            }
+            for (int n : nav.within(t.usePos, 300.0f)) {
+                const V3 q = nav.nodes[size_t(n)];
+                if (flat(q, t.usePos) < 100 || std::fabs(q[2] - t.usePos[2]) > 20 || w.paths().findPath(n, t.node).empty()) continue;
+                if (w.collision().trace({q[0], q[1], q[2] + 60}, {enemyAt[0], enemyAt[1], enemyAt[2] + 60}, {0, 0, 0}, {0, 0, 0}, iw2::game::Contents::SightMaskNoCharacters, -1).fraction >= 0.999f) continue;
+                startAt = q, haveStart = true;
+                break;
+            }
+            if (haveEnemy && haveHidden && haveStart) ti = int(i);
+        }
+        CHECK(ti >= 0);
+        if (ti >= 0) {
+            const auto t = turrets[size_t(ti)];
+            place(sc.a, startAt, t.usePos);
+            w.frame();
+            w.mpBot(sc.g.bots[0])->turretCooldownMs = 0;
+            int f = 0;
+            for (; f < 20 * 25 && !w.mpClientOnTurret(sc.g.bots[0]); ++f) {
+                if (f % 20 == 5) w.clientFire(*sc.d.e, {enemyAt[0], enemyAt[1], enemyAt[2] + 60}, {0, 0, 1});
+                sc.d.hold(enemyAt, t.origin);
+                w.frame();
+            }
+            CHECK(w.mpClientOnTurret(sc.g.bots[0]));
+            for (f = 0; f < 20 * 10 && sc.stats().turretShots < 10; ++f) {
+                sc.d.hold(enemyAt, t.origin);
+                w.frame();
+            }
+            CHECK(sc.stats().turretShots >= 10); // fires at the enemy in the open
+            // Where the enemy goes: seen from the bot's eye but every line from the muzzle to its body blocked (the gun
+            // in a window, the enemy below the sill), else anywhere hidden from the muzzle.
+            const iw2::game::MpBot* mb = w.mpBot(sc.g.bots[0]);
+            const V3 eye{mb->ps.origin[0], mb->ps.origin[1], mb->ps.origin[2] + mb->ps.viewHeight};
+            V3 muzzle{};
+            w.debugTurretMuzzle(*te, muzzle);
+            auto clearFrom = [&](const V3& from, const V3& q, float z) {
+                return w.collision().trace(from, {q[0], q[1], q[2] + z}, {0, 0, 0}, {0, 0, 0}, iw2::game::Contents::SightMaskNoCharacters, t.entity).fraction >= 0.999f;
+            };
+            bool eyeOnly = false;
+            for (size_t n = 0; n < nav.mainCount && !eyeOnly; ++n) {
+                const V3 q = nav.nodes[n];
+                const float d = flat(q, t.origin);
+                if (d < 200 || d > 1500 || !iw2::game::botTurretCovers(t, q, -10)) continue;
+                bool blocked = true;
+                for (float z : {10.0f, 30.0f, 40.0f, 50.0f, 60.0f}) blocked = blocked && !clearFrom(muzzle, q, z);
+                if (blocked && clearFrom(eye, q, 45) && clearFrom(eye, q, 60) && clearFrom(eye, q, 20)) hiddenAt = q, eyeOnly = true;
+            }
+            const int shots0 = sc.stats().turretShots, hits0 = sc.stats().turretHits, blocked0 = sc.stats().turretBlocked;
+            int lateShots = 0;
+            for (f = 0; f < 20 * 4; ++f) {
+                const int before = sc.stats().turretShots;
+                sc.d.hold(hiddenAt, t.origin);
+                w.frame();
+                if (f >= 26) lateShots += sc.stats().turretShots - before; // after the second of fire at the place it left
+            }
+            std::cout << "sight, gun at an enemy hidden from its muzzle (" << (eyeOnly ? "seen from the eye" : "hidden from the eye too") << " at "
+                      << hiddenAt[0] << " " << hiddenAt[1] << " " << hiddenAt[2] << "): shots " << sc.stats().turretShots - shots0 << " (after 1.3 s "
+                      << lateShots << "), hits " << sc.stats().turretHits - hits0 << ", blocked frames " << sc.stats().turretBlocked - blocked0 << "\n";
+            CHECK(lateShots == 0);
+            CHECK(sc.stats().turretHits == hits0);
         }
     }
     giveWayTest(vfs);

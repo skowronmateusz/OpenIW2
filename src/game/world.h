@@ -1295,6 +1295,7 @@ public:
     Entity* debugFireBullet(const Vec3& start, const Vec3& end) { return fireBullet(*player_, start, end, 10, player_); }
     // Test hook: Bullet_Fire from any entity (its `weapon` field names the weapon, as for actors).
     Entity* debugFireBulletFrom(Entity& shooter, const Vec3& start, const Vec3& end) { return fireBullet(shooter, start, end, 10, &shooter); }
+    bool debugTurretMuzzle(Entity& turret, Vec3& pos) { return turretTag(turret, "tag_flash", pos); } // tests
     // Test hook: a vehicle's turret shot, Bullet_Fire with the turret weapon named (as fireturret passes it) and that weapon's damage.
     Entity* debugFireTurretBullet(Entity& vehicle, const Vec3& start, const Vec3& end, const std::string& weaponName) {
         return fireBullet(vehicle, start, end, weaponDamage(weaponName), &vehicle, weaponName);

@@ -232,6 +232,7 @@ struct MpBotStats {
     int weaponPickups = 0, ammoPickups = 0; // weapons taken with use, ammunition taken by walking over an item
     int melees = 0, meleeHits = 0;
     int turretMounts = 0, turretFrames = 0, turretShots = 0, turretHits = 0, turretKills = 0;
+    int turretBlocked = 0; // frames attack was not held on a gun because the line from its muzzle was blocked
     int acquired = 0;           // enemies noticed by sight
     int acquiredOutsideView = 0; // of those, outside the view the bot had then (its field of view at the current zoom)
     int retreats = 0;           // spells of falling back to cover when hurt

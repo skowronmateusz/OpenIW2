@@ -569,7 +569,11 @@ and has the rounds without pressing use; a bot whose main weapon has no round wa
   with nobody known the view sweeps slowly over three quarters of the arcs. The bot holds attack while the steered view
   is within 4° of the enemy and the reaction time has passed, in bursts of 0.6–1.6 s with the skill's pause (plus
   0–299 ms), and for a second more at the place an enemy just left. The gun fires along its barrel with its own spread
-  (the turret code's shot).
+  (the turret code's shot). The bot's eye is not where the bullets start: the gun's muzzle (`tag_flash`) sits ahead of
+  and below it, often at a window sill or the edge of a wall, so a line clear from the eye can be blocked from the muzzle.
+  Attack is held only while the line from the muzzle to the point the bot fires at (the aim point on the enemy, or the
+  place it left raised by 40 units) is clear with the sight mask without characters (the turret entity ignored); it is
+  traced only on frames where attack would be held. Without a `tag_flash` the eye is used.
 - **Getting off** (`botTurretLeave`; a press of use): hit from a direction more than 5° outside the arcs (flanked); health
   under 35; an enemy in sight where the gun cannot turn to for more than a second; nobody seen for the hold time (12–25
   s, a guard 30–60 s); on the gun for three hold times. The server puts the bot back where it got on.
@@ -577,7 +581,10 @@ and has the rounds without pressing use; a bot whose main weapon has no round wa
 Tests (`behaviour` scenarios 7, 8, 21): a bot near a turret that overlooks an enemy gets on with one press of use, fires 20
 shots within 10 s and hits, fires no hand weapon meanwhile, gets off within 3 frames of a bullet from outside the
 arcs and stands where it got on; alone on a gun it gets off after 11–27 s without a shot; at the foot of the ladder of
-the mp_farmhouse loft, knowing an enemy out where the loft gun overlooks, a bot climbs up and gets on that gun.
+the mp_farmhouse loft, knowing an enemy out where the loft gun overlooks, a bot climbs up and gets on that gun. Scenario
+23 (sight): a bot on a gun that has fired at an enemy in the open stops firing once its second of fire at the place the
+enemy left is over, when the enemy stands where every line from the muzzle is blocked, and does not hit it there; a bot on foot with an enemy behind a
+wall in its view does not fire.
 
 ### Cover
 
