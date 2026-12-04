@@ -241,6 +241,7 @@ void worldTests(const iw2::fs::Vfs& vfs) {
     World w(vfs, "mp_toujane", true);
     w.cvars["scr_dm_timelimit"] = "0";
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int c0 = w.mpConnect("player");
     w.mpBegin(c0);
     w.frame();

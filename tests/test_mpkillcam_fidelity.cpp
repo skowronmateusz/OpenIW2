@@ -61,6 +61,7 @@ struct Totals { int killcams = 0, frames = 0, prevFrames = 0, victimFrames = 0, 
 void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& tot) {
     World w(vfs, map, true);
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int me = w.mpConnect("victim");
     join(w, me);
     w.mpSetBotSkill(3); // veterans: the standing victim dies often
@@ -201,6 +202,7 @@ void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& 
 void ladders(iw2::fs::Vfs& vfs) {
     World w(vfs, "mp_toujane", true);
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int me = w.mpConnect("victim");
     join(w, me);
     int bots[3];

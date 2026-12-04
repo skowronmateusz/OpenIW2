@@ -141,6 +141,7 @@ void world(const fs::Vfs& vfs) {
     w.vm().setLoopGuardIterations(200000u);
     w.cvars["mapname"] = "mp_toujane";
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int local = w.mpConnect("host");
     w.mpBegin(local);
     w.frame();
@@ -246,6 +247,7 @@ void network(const fs::Vfs& vfs) {
     host.vm().setLoopGuardIterations(200000u);
     host.cvars["mapname"] = "mp_toujane";
     host.mpStart("dm");
+    (void)host.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int local = host.mpConnect("host");
     host.mpBegin(local);
     host.frame();

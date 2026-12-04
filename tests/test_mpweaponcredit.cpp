@@ -52,6 +52,7 @@ int main() {
     {
         World w(vfs, "mp_toujane", true);
         w.mpStart("dm");
+        (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
         const int c0 = w.mpConnect("local");
         w.mpBegin(c0);
         run(w, 1);
@@ -107,6 +108,7 @@ int main() {
     {
         World w(vfs, "mp_toujane", true);
         w.mpStart("dm");
+        (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
         const int c0 = w.mpConnect("victim");
         w.mpBegin(c0);
         run(w, 1);

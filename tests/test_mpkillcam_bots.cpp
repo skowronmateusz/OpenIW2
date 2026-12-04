@@ -38,6 +38,7 @@ void run(World& w, int frames) {
 void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
     World w(vfs, map, true);
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int me = w.mpConnect("victim");
     w.mpBegin(me);
     run(w, 1);
@@ -150,6 +151,7 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
 void allVictims(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
     World w(vfs, map, true);
     w.mpStart("dm");
+    (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
     const int me = w.mpConnect("player");
     w.mpBegin(me);
     run(w, 1);
@@ -237,6 +239,7 @@ int main() {
     for (int pick = 0; pick < 3; ++pick) {
         World w(vfs, "mp_toujane", true);
         w.mpStart("dm");
+        (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
         const int me = w.mpConnect("victim");
         w.mpBegin(me);
         run(w, 1);
@@ -289,6 +292,7 @@ int main() {
     { // a suicide: the dead yaw is the victim's own yaw
         World w(vfs, "mp_toujane", true);
         w.mpStart("dm");
+        (void)w.mpNav(); // the bots wait for the graph: made in wall-clock time, while these frames run faster
         const int me = w.mpConnect("victim");
         w.mpBegin(me);
         run(w, 1);

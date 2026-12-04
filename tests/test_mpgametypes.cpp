@@ -84,6 +84,9 @@ bool botGame(iw2::fs::Vfs& vfs, const char* gt, float seconds, Done done, const 
     w.vm().setLoopGuardIterations(200000u);
     w.mpSetBotSkill(2);
     w.mpStart(gt);
+    // The graph is made on a worker thread in wall-clock time while these frames run far faster than real time: without
+    // waiting, a cold cache leaves the bots standing by for the whole simulated game.
+    w.mpNav();
     w.mpConnect("player");
     w.mpBegin(0);
     w.frame();
@@ -112,6 +115,7 @@ int matrix(iw2::fs::Vfs& vfs) {
             World w(vfs, m, true);
             w.vm().setLoopGuardIterations(200000u);
             w.mpStart(gt);
+            w.mpNav(); // bots move only once the graph exists (see botGame)
             w.mpConnect("player");
             w.mpBegin(0);
             w.frame();
