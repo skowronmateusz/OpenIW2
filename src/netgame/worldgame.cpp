@@ -1329,14 +1329,28 @@ void WorldGame::writeKillcamPlayerState(std::vector<uint8_t>& ps, const KillcamF
     // The followed client's player state over the spectator's (0x80f6916): movement type normal, its movement flags
     // without 0x800000 and with the follow bit 0x400000 (here the stance and aim bits of the recorded view state), and its
     // client number (the copy takes the whole player state; docs/spec/mp-hud.md "The recorded view state"). The entity
-    // flags are the followed client's with the spectator's own bit 0x100000; they are not archived here (0).
+    // flags are the followed client's turret bits (below); its other entity flags are not archived here.
     putI(ps, 4, 0);
     int pmf = kPmfFollow;
     if (vs.viewHeightTarget <= 11) pmf |= kPmfProne;
     else if (vs.viewHeightTarget <= 40) pmf |= kPmfCrouch;
     if (vs.adsHeld) pmf |= kPmfAds;
     putI(ps, 12, pmf);
-    putI(ps, 160, 0);
+    // The turret side of the copy (docs/spec/mp-hud.md "A turret user in the killcam"): a client on a map turret in that
+    // frame keeps its turret bits in eFlags, its viewLockMode and the turret in viewLockEntity, so the client draws the
+    // turret view (no view weapon, the turret's fov and reticle) as for its own turret use.
+    int ef = 0, lockMode = 0, lockEnt = 1023;
+    if (c.turretBits & 0x300u)
+        for (const auto& e : w_->entities())
+            if (e->number == c.turretEntity && e->turret && !e->obj->removed) {
+                ef = int(c.turretBits & 0x300u);
+                lockMode = c.viewLocked;
+                lockEnt = wireNumber(*e);
+                break;
+            }
+    putI(ps, 160, ef);
+    putI(ps, 1424, lockMode);
+    putI(ps, 1428, lockEnt);
     putI(ps, 204, kc.client);
     for (int i = 0; i < 3; ++i) {
         putF(ps, 20 + 4 * i, c.origin[size_t(i)]);

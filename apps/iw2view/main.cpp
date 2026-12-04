@@ -7729,6 +7729,8 @@ int main(int argc, char** argv) {
             // The aim zoom (0x4ae7d9) from the recorded aim fraction and its direction.
             c.fovX43 = game::adsFov(80.0f, num("adsZoomFov") > 0 ? num("adsZoomFov") : 80.0f, num("adsZoomInFrac"), num("adsZoomOutFrac"),
                                     vs.adsFrac, vs.adsHeld);
+            // A followed turret user (eFlags 0x300 in the copied player state): the turret's fov (0x4ae8a8..0x4ae8b4).
+            c.fovX43 = game::playerViewFov(c.fovX43, v.onTurret());
             static const bool trace = std::getenv("IW2_KILLCAM_TRACE") != nullptr;
             if (trace)
                 log::tracef("killcam", "kctrace view t=%lld lerp=%.2f frame=%lld ft=%lld killer=%d eye=%.1f,%.1f,%.1f ang=%.1f,%.1f fire=%d fireAge=%d clip=%d ads=%.2f state=%d anim=%s/%d\n",
@@ -7740,7 +7742,7 @@ int main(int argc, char** argv) {
         // The killcam's scope overlay alpha (0x4bc8a0 on the copied player state): the followed weapon's overlay at the
         // recorded aim fraction; 0 without a killcam.
         auto killcamScopeAlpha = [&]() -> float {
-            if (!killcamRig.active) return 0.0f;
+            if (!killcamRig.active || killcamRig.view.onTurret()) return 0.0f; // on a turret 0x4bd760 draws no overlay
             const game::MpViewState& vs = killcamRig.view.view;
             const std::string& vw = vs.viewWeapon.empty() ? killcamRig.view.weapon : vs.viewWeapon;
             const std::string shader = killcamField(vw, "adsOverlayShader"), reticle = killcamField(vw, "adsOverlayReticle");
@@ -7752,7 +7754,9 @@ int main(int argc, char** argv) {
         auto addKillcamViewModel = [&](std::vector<DrawItem>& items, const Camera& c, const game::World::MpKillcamView& v) {
             const game::MpViewState& vs = v.view;
             const std::string& vw = vs.viewWeapon.empty() ? v.weapon : vs.viewWeapon;
-            if (!world->weapon(vw)) return;
+            // A followed turret user has no view weapon: the view weapon pass stops with eFlags 0x300 (0x4b6d40), as for the
+            // own turret use (docs/spec/mp-hud.md "A turret user in the killcam").
+            if (v.onTurret() || !world->weapon(vw)) return;
             KillcamRig& r = killcamRig;
             ViewWeaponSource s;
             s.field = [&, vw](const char* k) { return killcamField(vw, k); };
@@ -10275,14 +10279,21 @@ int main(int argc, char** argv) {
             // (cg_drawGun 1), and not in weapon states 1, 2, 5, 10, 11 (0x4bd110, cg_drawCrosshair 1).
             // The colours (0x4bce70, verified): see below. The sway projection (0x4bc6e0) is (0, 0) except with
             // cg_crosshairDynamic 1 or cg_drawGun 0, so nothing to draw by default.
-            const bool onTurretHud = world && world->playerOnTurret();
+            // In a killcam the copied player state's turret bits decide (the followed client's turret use, not the own one).
+            const bool killcamTurret = killcamRig.active && killcamRig.view.onTurret();
+            const bool onTurretHud = world && (killcamRig.active ? killcamTurret : world->playerOnTurret());
             const bool inVehicleHud = world && (world->playerPmFlags() & 0x20000) && !(world->playerPmFlags() & 0x80000);
             // Paused with cg_drawpaused set hides the turret reticle (0x4bcef0, 0x4bcf03..0x4bcf1b) and the hand crosshair (0x4bd110,
             // 0x4bd11c); the vehicle weapon reticle (0x4bd000) has no such test.
             const bool pausedHide = menuEnv.getCvar("cl_paused") == "1" && menuEnv.getCvar("cg_drawpaused") != "0";
             if ((onTurretHud && !pausedHide) || (inVehicleHud && !onTurretHud)) {
                 // 0x4bd000: the vehicle's weapon reticle, drawn unconditionally (the 0x4bd110 conditions are not checked there).
-                const std::string tw = onTurretHud ? world->playerTurretWeapon() : world->playerVehicleTurretWeapon();
+                std::string tw = onTurretHud ? world->playerTurretWeapon() : world->playerVehicleTurretWeapon();
+                if (killcamTurret) { // the followed client's turret (viewLockEntity)
+                    tw.clear();
+                    for (const auto& te : world->entities())
+                        if (te->number == killcamRig.view.turretEntity && te->turret) tw = te->turret->weapon;
+                }
                 const auto* td = tw.empty() ? nullptr : world->weapon(tw);
                 const std::string reticle = td && td->count("reticlecenter") ? td->at("reticlecenter") : std::string();
                 const float size = td && td->count("reticlecentersize") ? float(std::atof(td->at("reticlecentersize").c_str())) : 0.0f;
@@ -12641,7 +12652,7 @@ int main(int argc, char** argv) {
                         netgame::RemoteView::extrapolate(drawnPlayers, past);
                     world->mpSetRemotePlayers(std::move(drawnPlayers));
                     netFollow = netgame::RemoteView::followView(*snapA, *snapB, snapFrac, netFollowEye, netFollowAngles);
-                    netKillcam = remoteView.killcamView(*snapA, *snapB, snapFrac, netClient->configstrings, cgNowMs());
+                    netKillcam = remoteView.killcamView(*snapA, *snapB, snapFrac, netClient->configstrings, cgNowMs(), world.get());
                 } else {
                     netKillcam = {};
                 }

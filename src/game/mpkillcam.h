@@ -166,6 +166,11 @@ struct ArchivedClient {
     int damageEvent = 0, damageYaw = 0, damagePitch = 0, damageCount = 0, spawnCount = 0;
     MpViewState view;          // the recorded view state (the weapon field above is the same as view.weapon)
     int legsWire = 0;          // the legsAnim the server sent for the client in that frame (World::mpLegsAnimWire)
+    // The map turret the client used in that frame (docs/spec/mp-hud.md "A turret user in the killcam"): the turret bits
+    // of its eFlags (0x100 / 0x200 / 0x300, 0 off a turret), viewLockMode and the turret's entity number (-1 none).
+    uint32_t turretBits = 0;
+    int viewLocked = 0;
+    int turretEntity = -1;
     MpEventRing ring;          // the client's event ring at the end of the frame
 };
 

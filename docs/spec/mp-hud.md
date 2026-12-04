@@ -410,6 +410,21 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   for a turret's shot). TODO(spec): the ring's sequence at a killcam's start and end on the original's client (the
   entity's event sequence of the archived state against the live one; here both sides restart their played sequences).
 
+### A turret user in the killcam
+- The killcam's copy of the followed client's player state (0x80f6916) takes the whole state, eFlags with the turret bits
+  (0x100 / 0x200 / 0x300 by turret stance, set at mount 0x810c3de) and viewLockMode / viewLockEntity (ps +0x590 / +0x594)
+  included. The archive keeps them with the rest of the frame's player state.
+- The client draws a copied state with turret bits exactly as its own turret use: the MP view weapon function (VAs in
+  the patch 1.3 MP executable 0x4d6390) tests the turret eFlags 0x300 and draws nothing then (docs/spec/mp-spectate.md),
+  so no hand weapon, hands or view-weapon muzzle flash; the fov is the turret's and the crosshair is only the turret
+  weapon's reticle, without a scope overlay (VAs in the patch 1.3 SP executable: CG_CalcFov 0x4ae8a8..0x4ae8b4, the
+  crosshair function 0x4bd760 -> 0x4bcef0; docs/spec/weapons.md). TODO(spec): the MP executable's copies of those two
+  are taken to behave the same (not located there).
+- openiw2: the archived client keeps its turret bits, viewLockMode and the turret's entity number; the network killcam
+  writes them into eFlags (+160), viewLockMode (+1424) and viewLockEntity (+1428, the turret's wire number) of the
+  followed player state; both killcam views report the turret use, and the front end then draws no view weapon, the
+  turret fov and the turret's reticle.
+
 ### The dead view before the killcam
 Player death on the server (0x810175a) calls LookAtKiller (0x810160a) after the killed callback: the player state's
 dead yaw (an int) is the yaw (vectoyaw 0x80a4d5a: 0 for a zero vector, otherwise atan2 in degrees in [0, 360)) from the

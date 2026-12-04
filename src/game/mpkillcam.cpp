@@ -367,6 +367,7 @@ void World::mpKillcamEndFrame() {
         // not when a script or the bot selects the next one); a client without a record keeps the entity's.
         if (!ac.view.weapon.empty()) ac.weapon = ac.view.weapon;
         ac.ring = cl.events;
+        if (const Entity* t = mpClientTurretUse(int(i), ac.turretBits, ac.viewLocked)) ac.turretEntity = t->number; // 0x80f6916 copies eFlags too
         ac.shockIndex = cl.shockIndex;
         ac.shockStartMs = cl.shockStartMs;
         ac.shockDurationMs = cl.shockDurationMs;
@@ -696,6 +697,9 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
     v.lastShot = c.lastShot;
     v.view = c.view;
     v.ring = c.ring;
+    v.turretBits = c.turretBits;
+    v.viewLocked = c.viewLocked;
+    v.turretEntity = c.turretEntity;
     v.ads = c.view.adsHeld;
     v.lerpFrac = lerpFrac;
     // The view runs between frame n - 1 (lerpFrac 0) and frame n (lerpFrac 1). The client sees a shot of frame n when it

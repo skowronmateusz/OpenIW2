@@ -239,13 +239,28 @@ void run(fs::Vfs& vfs) {
         hs.flashes = vs.flashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
-        int hostIn = 0, viewerIn = 0;
+        int hostIn = 0, viewerIn = 0, hostTurret = 0, viewerTurret = 0, hostTurretEnt = 0, viewerTurretEnt = 0;
         for (int i = 0; i < 20 + 12 + 8; ++i) {
             step();
             hostIn += g.host.mpLocalInKillcam();
             const net::ClientSnapshot* s = cv.net->latest();
             viewerIn += s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow);
+            // The shown frames of the shots had the gunner on the turret: the killcam view carries the turret use (the
+            // turret's view, no view weapon), locally and in the followed player state the network client gets.
+            if (const auto hv = g.host.mpKillcamView(1.0f); hv.active && i < 20) {
+                hostTurret += hv.onTurret();
+                hostTurretEnt += hv.turretEntity == t->number;
+            }
+            if (i < 20 && s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow)) {
+                const auto nv = rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view);
+                viewerTurret += nv.active && nv.onTurret();
+                for (const auto& e : view.entities())
+                    if (e->number == nv.turretEntity && e->turret && e->turret->weapon == "30cal_stand_mp") ++viewerTurretEnt;
+            }
         }
+        std::cout << "killcam X turret use: host " << hostTurret << "/" << hostTurretEnt << ", network " << viewerTurret << "/" << viewerTurretEnt << "\n";
+        CHECK(hostTurret >= 15 && hostTurretEnt == hostTurret);
+        CHECK(viewerTurret >= 15 && viewerTurretEnt == viewerTurret);
         std::cout << "killcam X (turret fired then, idle now): host " << hostIn << " frames, " << hs.flashes << " flashes, " << hs.loops
                   << " loops, " << hs.stops << " stops; network " << viewerIn << " snapshots, " << vs.flashes << " flashes, " << vs.loops
                   << " loops, " << vs.stops << " stops\n";
@@ -271,13 +286,18 @@ void run(fs::Vfs& vfs) {
         cg.buttons = game::Button::Attack;
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
-        int hostIn = 0, viewerIn = 0;
+        int hostIn = 0, viewerIn = 0, turretShown = 0;
         for (int i = 0; i < 22; ++i) {
             step();
             hostIn += g.host.mpLocalInKillcam();
             const net::ClientSnapshot* s = cv.net->latest();
             viewerIn += s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow);
+            // Walking past the turret then: the hand weapon's view, not the turret's, although the live gunner is on it.
+            if (const auto hv = g.host.mpKillcamView(1.0f); hv.active && i < 18) turretShown += hv.onTurret();
+            if (i < 18 && s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow))
+                turretShown += rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view).onTurret();
         }
+        CHECK(turretShown == 0);
         const int liveShots = t->turret->fireCount - liveShots0;
         std::cout << "killcam Y (turret idle then, " << liveShots << " live shots): host " << hostIn << " frames, " << hs.flashes
                   << " flashes, " << hs.loops << " loops; network " << viewerIn << " snapshots, " << vs.flashes << " flashes, " << vs.loops

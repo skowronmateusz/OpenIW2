@@ -518,6 +518,12 @@ public:
         float lerpFrac = 1.0f;     // the fraction between the frame before and this one the view is drawn at
         MpViewState view;          // the recorded view state of the followed client (docs/spec/mp-hud.md "The recorded view state")
         MpEventRing ring;          // its event ring at the shown frame
+        // The followed client's turret use (eFlags 0x300 bits, viewLockMode, viewLockEntity as an entity number, -1 none):
+        // with any bit set the view is the turret's (no view weapon, the turret fov and reticle, no scope overlay).
+        uint32_t turretBits = 0;
+        int viewLocked = 0;
+        int turretEntity = -1;
+        bool onTurret() const { return (turretBits & 0x300u) != 0; }
     };
     MpKillcamView mpKillcamView(float lerpFrac) const; // the local client's
     // The killcam view of any spectating client (the network server builds that client's snapshot from it): inactive

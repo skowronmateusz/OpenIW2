@@ -231,7 +231,8 @@ void RemoteView::followEvents(game::World& w, const net::ClientSnapshot& snap, c
 }
 
 game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a, const net::ClientSnapshot& newer, float frac,
-                                                   const std::map<int, std::string>& cs, int64_t nowMs) const {
+                                                   const std::map<int, std::string>& cs, int64_t nowMs,
+                                                   const game::World* world) const {
     game::World::MpKillcamView v;
     float eye[3], ang[3];
     if (!followView(a, newer, frac, eye, ang)) return v;
@@ -284,6 +285,19 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
     if (&b == &newer && following(a) && a.serverTime < b.serverTime)
         v.view = game::lerpMpViewState(viewState(a), v.view, v.lerpFrac, int(b.serverTime - a.serverTime));
     v.ads = v.view.adsHeld;
+    // The followed client on a map turret (docs/spec/mp-hud.md "A turret user in the killcam"): the copied eFlags carry
+    // its turret bits, viewLockMode and viewLockEntity the turret.
+    if (const int ef = getI(b.ps, 160); ef & 0x300) {
+        v.turretBits = uint32_t(ef) & 0x300u;
+        v.viewLocked = getI(b.ps, 1424);
+        const int lockEnt = getI(b.ps, 1428);
+        if (world && lockEnt >= kFirstMapEntity && lockEnt < 1022)
+            for (const auto& e : world->entities())
+                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == lockEnt && e->turret) {
+                    v.turretEntity = e->number;
+                    break;
+                }
+    }
     v.ring.sequence = getI(b.ps, 164) & 0xff;
     for (int i = 0; i < 4; ++i) {
         v.ring.events[size_t(i)] = getI(b.ps, 168 + 4 * i);

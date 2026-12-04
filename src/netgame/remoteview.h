@@ -138,9 +138,11 @@ public:
     // filled from the followed player state between a and b): eye, angles, weapon, hands, clip, stock, health, the
     // recorded view state and event ring (docs/spec/mp-hud.md "The recorded view state"), the followed client's server
     // client number in `client` (the copied player state's clientNum), and the shots counted by followEvents (since the
-    // killcam started). nowMs: the client clock of the drawn frame. inactive without the follow bit in a and b.
+    // killcam started). nowMs: the client clock of the drawn frame. With `world`, a followed turret
+    // user's viewLockEntity is resolved to the turret's entity number there (turretEntity). inactive without the follow bit in a and b.
     game::World::MpKillcamView killcamView(const net::ClientSnapshot& a, const net::ClientSnapshot& b, float frac,
-                                           const std::map<int, std::string>& configstrings, int64_t nowMs) const;
+                                           const std::map<int, std::string>& configstrings, int64_t nowMs,
+                                           const game::World* world = nullptr) const;
     // The synced dvars of the gamestate (configstrings 142..237 names, values 96 later, docs/spec/net.md section 11):
     // name -> value ("" when the value has no configstring). The client sets them as its dvars (the serverinfo menu
     // reads ui_<gt>_scorelimit / ui_<gt>_timelimit from them).
