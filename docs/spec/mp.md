@@ -547,8 +547,17 @@ clients. VAs in the 1.3 Linux dedicated server (the MP executable has the same r
    with the persist flag); game init (0x810954c) gives every connected
    client a new, empty `pers` array (0x808efce) unless the restart persists. The `game` array keeps its contents over
    a persistent restart: `sd.gsc:285-298` only fills the round counters and the team scores when they are undefined
-   and `sd.gsc:1164` restarts with persist on. The team scores are cleared
-   by game init like at a map start; sd sets them again from `game`. The level's entities are built again by the game init. TODO(spec): where the `game` array is kept.
+   and `sd.gsc:1164` restarts with persist on. Without persist the shutdown frees it: 0x81094e8 calls the script
+   system's shutdown 0x8084522 with "complete" = (persist == 0), which hands it to 0x807fcc8; with "complete" set that
+   frees the variable at 0x8397528 and clears its id, otherwise it keeps it and only cleans its contents (0x807fbba).
+   The new level's scripts then see an empty `game` array, as at a map start. The persist flag is one global
+   (0x864e0d4, read at 0x808be85): `map_restart(persist)` and `exitLevel(persist)` (0x8116ba7..0x8116bc6) store it,
+   the restart that spawns the server anew (0x808bec1) and a rotation's gametype change (0x808c265) clear it; nothing
+   else resets it, so a console `fast_restart` after an sd round still persists. With the default empty rotation the
+   end of a match therefore restarts without persist (`dm.gsc:683` passes false): `game["state"]`, which `endMap`
+   sets to intermission (`dm.gsc:600`) and the connect reads (`dm.gsc:177`), is gone, and the clients get new `pers`
+   arrays (scores 0, team menu). The team scores are cleared
+   by game init like at a map start; sd sets them again from `game`. The level's entities are built again by the game init.
    Server side bookkeeping at the same step (0x808bf16..0x808bf6e): the snapshot flag bit 4 flips (0x8423088), the low
    nibble of the server id byte goes up by one modulo 16 and is written to `sv_serverid` (the high nibble, which
    tells a new map, stays), and the snapshot-side counters are cleared (0x809338e).
@@ -566,7 +575,7 @@ clients. VAs in the 1.3 Linux dedicated server (the MP executable has the same r
    connection, its clock and its level (it does not run the cgame init 0x4c0dd0 that clears the chat ring: the chat
    lines stay). Its snapshots go on with the restart flag flipped.
 Implemented in `World::mpFastRestart` (src/game/mpgametypes.cpp): the World is rebuilt in place from the map, keeping
-the cvars, the `game` array (plain values; entity references inside it become undefined), the client slots with their
+the cvars, with persist the `game` array (plain values; entity references inside it become undefined; without persist it starts empty), the persist flag itself, the client slots with their
 names, client cvars and (persist) `pers`, the log, the script and engine random sequences and the level time.
 Bots keep their controllers. Every `Entity*` taken before the restart is invalid afterwards (`World::mpRestarts()`
 counts the restarts). The restart runs at the end of the server frame, as the script's `map_restart` does, for both

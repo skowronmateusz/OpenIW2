@@ -650,9 +650,14 @@ void World::registerMpBuiltins() {
     });
     vm_.registerBuiltin("issplitscreen", [](CallContext&) { return Value(int32_t(0)); });
     // exitLevel (0x8116ab4): one-shot like map_restart (state 2: a later map_restart is "exitlevel already called").
-    vm_.registerBuiltin("exitlevel", [this](CallContext&) {
+    // It also stores its persist argument (0x8116ba7..0x8116bc6, the flag map_restart sets): the fast_restart of an
+    // empty rotation reads it (docs/spec/mp.md "Fast restart").
+    vm_.registerBuiltin("exitlevel", [this](CallContext& c) {
         if (!mp_->exitRequested) log::event("life", "exitlevel (the level ends)");
-        if (mp_->restartState == 0) mp_->restartState = 2;
+        if (mp_->restartState == 0) {
+            mp_->restartState = 2;
+            mp_->restartPersist = c.argc() > 0 && c.arg(0).truthy();
+        }
         mp_->exitRequested = true;
         return Value();
     });

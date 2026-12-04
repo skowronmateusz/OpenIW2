@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
             iw2::game::FogState fs; // what the front end does with the command
             CHECK(iw2::game::fogCommandApply(fs, fogAfter, w.timeMs()) && fs.consts(w.timeMs()).active && fs.consts(w.timeMs()).exponential);
         }
-        CHECK(w.vm().game()->get("iw2test_keep") == Value(int32_t(5)));
+        CHECK(!w.vm().game()->get("iw2test_keep").isDefined()); // no persist: the game array starts empty (0x807fcc8)
         CHECK(!w.vm().level()->get("iw2test_level").truthy()); // the level object is new
         CHECK(w.timeMs() >= before + 300);                      // three settling frames of 100 ms: the level time goes on
         CHECK(w.mpState().clients[0].name == "alpha" && w.mpState().clients[1].name == "bravo");

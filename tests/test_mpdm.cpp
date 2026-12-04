@@ -2,12 +2,14 @@
 // mp_dm_spawn, damage through CodeCallback_PlayerDamage, death, score / deaths, respawn, score limit, disconnect.
 // Needs the game files (IW2_MAIN).
 
+#include "game/maprotation.h"
 #include "game/mpscoreboard.h"
 #include "game/world.h"
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <string>
 
 namespace {
@@ -254,6 +256,36 @@ int main() {
     CHECK(logHas(w, "Q;0;"));
     CHECK(w.mpState().clients[1].state == iw2::game::MpClientState::Free);
     CHECK(p1->obj->removed);
+
+    // The end of the match with the default empty sv_mapRotation: map_rotate finds no map and runs fast_restart, with
+    // the persist flag exitLevel(false) stored (dm.gsc:683). Without persist the game array and every client's pers
+    // start empty (docs/spec/mp.md "Fast restart"), so the new level is played: game["state"] is not left at the
+    // intermission endMap set (dm.gsc:600, read by the connect at dm.gsc:177), scores are 0, and the client goes back
+    // through the team and weapon menus.
+    {
+        std::map<std::string, std::string> rot{{"sv_mapRotation", ""}, {"sv_mapRotationCurrent", ""}};
+        const auto r = iw2::game::mapRotate([&](const std::string& k) { return rot[k]; },
+                                            [&](const std::string& k, const std::string& v) { rot[k] = v; });
+        CHECK(r.kind == iw2::game::MapRotateResult::Kind::Restart);
+        CHECK(w.mpQueueFastRestart());
+        run(w, 1);
+        CHECK(w.mpRestarts() == 1);
+        CHECK(w.vm().game()->get("state").toString() == "playing");
+        CHECK(!w.vm().level()->get("mapended").truthy());
+        CHECK(!w.mpState().exitRequested);
+        Entity* q0 = w.mpClientEntity(c0);
+        CHECK(q0 && field(q0, "sessionstate") == "spectator");
+        CHECK(ifield(q0, "score") == 0);
+        const Value pers = q0->obj->get("pers");
+        CHECK(pers.isArray() && std::get<iw2::script::ArrayPtr>(pers.v)->get(iw2::script::ArrayKey{true, 0, "weapon"}) == nullptr); // the connect sets team spectator (dm.gsc:225)
+        w.mpMenuResponse(c0, "team_britishgerman", "allies");
+        run(w, 1);
+        w.mpMenuResponse(c0, "weapon_british", "thompson_mp");
+        run(w, 40);
+        CHECK(field(q0, "sessionstate") == "playing");
+        CHECK(!w.vm().level()->get("mapended").truthy());
+        CHECK(!w.mpState().exitRequested);
+    }
 
     if (!w.vm().errors().empty()) {
         printErrors(w);

@@ -362,8 +362,8 @@ Value plainCopy(const Value& v) {
 } // namespace
 
 // Fast restart (the fast_restart command, 0x808be3e, after map_restart): the level is rebuilt from the map as at a map
-// start, the clients stay connected. Kept: the cvars, the game array (sd.gsc:285-298 reads its round counters and team
-// scores back), the client slots with their names and, when persist was set, their pers arrays (else every client gets a
+// start, the clients stay connected. Kept: the cvars, with persist the game array (sd.gsc:285-298 reads its round counters
+// and team scores back; without persist it starts empty), the client slots with their names and, when persist was set, their pers arrays (else every client gets a
 // new one, 0x808efce). Then game init runs the gametype again, three server frames of 100 ms run, every client gets the
 // server command 'B' (persist: 'n'), is connected again (CodeCallback_PlayerConnect, 0x80f8e7a) and the active ones
 // begin (0x808f628). The level time goes on (docs/spec/mp.md "Fast restart").
@@ -429,7 +429,11 @@ void World::mpFastRestart() {
     vm_.setTime(timeMs_);
     meleeSeed_ = meleeSeed;
     *scriptRng_ = rng;
-    for (const auto& [k, v] : game) vm_.game()->set(k, v);
+    // Without persist the game shutdown frees the game array (0x8084522 -> 0x807fcc8 with "complete" set): the new
+    // level starts with an empty one, as at a map start (dm.gsc:600 would otherwise keep game["state"] at intermission).
+    if (persist)
+        for (const auto& [k, v] : game) vm_.game()->set(k, v);
+    mp_->restartPersist = persist; // a global of the engine: it stays until map_restart or exitLevel set it again
     mp_->log = log;
     mp_->prints = prints;
     mp_->restarts = restarts;
