@@ -33,6 +33,10 @@ bool botTurretCovers(const BotTurret& t, const std::array<float, 3>& p, float ma
     return std::fabs(wrap180(yaw - t.centreYaw)) <= t.halfArc + margin;
 }
 
+bool botTurretAtPlace(const std::array<float, 3>& usePos, const std::array<float, 3>& origin) {
+    return dist2(usePos, origin) <= 40.0f && std::fabs(origin[2] - usePos[2]) <= 18.0f;
+}
+
 BotTurretLeave botTurretLeave(const BotTurretIn& in) {
     if (in.flanked) return BotTurretLeave::Flanked;
     if (in.health < 35) return BotTurretLeave::Hurt;

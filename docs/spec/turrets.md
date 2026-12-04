@@ -495,7 +495,10 @@ openiw2 sends these fields from the per-client turret state (for a dedicated ser
 the World's own, from the World's player fields). The network front end (src/netgame/remoteview.cpp) maps
 viewLockEntity to its copy of the map turret and calls `World::mpSetRemoteTurret`: the local turret view, eye, HUD,
 view clamp (the arcs as when getting on) and jitter follow, the hand weapon is hidden, and the client World runs no
-turret think of its own. The prediction runs no command while the eFlags have a 0x300 bit (the server holds the
+turret think of its own, and none for its copies of the other turrets: every copy is aimed by angles2 of its entity state
+alone (`World::thinkTurret` returns in a network client's world; before, the copy of a gun another client was on counted
+as unmanned and was turned towards the drop pitch and yaw 0 after each snapshot, so that client's hands were drawn up to
+12 units off the grips; `tests/test_mpgunner.cpp`). The prediction runs no command while the eFlags have a 0x300 bit (the server holds the
 player behind the gun), and iw2view keeps sending its commands on the turret (angles and buttons only). A client on a
 dedicated server whose MP client is 0 runs its use through the World's player use with its usercmd. Test
 `tests/test_mpturretview.cpp` (listen and dedicated, UDP).

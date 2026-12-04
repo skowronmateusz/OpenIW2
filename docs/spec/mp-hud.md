@@ -424,6 +424,8 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   writes them into eFlags (+160), viewLockMode (+1424) and viewLockEntity (+1428, the turret's wire number) of the
   followed player state; both killcam views report the turret use, and the front end then draws no view weapon, the
   turret fov and the turret's reticle.
+- The view origin of such a state is the turret's `tag_player`, without view height or bob (docs/spec/mp-spectate.md
+  "The view of a turret user").
 
 ### The dead view before the killcam
 Player death on the server (0x810175a) calls LookAtKiller (0x810160a) after the killed callback: the player state's

@@ -562,9 +562,21 @@ and has the rounds without pressing use; a bot whose main weapon has no round wa
   that covers 25 samples or more. In a fight only against an enemy beyond 500 units, for a gun within 200 units that
   overlooks it. A bot without a round goes up to 1200 units for a gun (it has endless ammunition).
 - **Getting on.** The bot walks to the place, looks at the gun, and presses use for one frame when the use search of
-  its client offers the turret (behind the gun, on the ground, no grenade in the hand).
+  its client offers the turret (behind the gun, on the ground, no grenade in the hand) and the bot stands at the place
+  (`botTurretAtPlace`: within 40 units flat and 18 in height of it) and is neither on a ladder nor mantling (a link that
+  only starts at the place does not hold the press back; its jump is left out in that frame). The
+  use search offers a gun from anywhere behind it within reach, also from a wall top or sandbags beside it (the original
+  has no height test there, docs/spec/mp-players.md "The gunner's place"), and the release puts the user back where he
+  got on: a bot crossing the wall beside the upstairs MG42 of mp_carentan (−495 1895 175; a mantle link of the graph
+  leads over that wall, its top at 176) got on from the wall top, 32 units above the floor, and stood up there again
+  when it got off. In the frame of the use press the bot does not jump (a stuck-watch jump or a pending jump wish had
+  fallen on that frame: the bot then got on in the air and hung there, docs/spec/mp-players.md "Ladder and mantle move
+  types").
 - **On the gun** the turret code holds the bot where its turret pose puts it (docs/spec/mp-players.md "The gunner's place"), facing as the pose does; the bot's own movement, hand weapon and detours rest
-  and the stuck watches are off. Its view, kept inside the turret's arcs (the view clamp of the use), is steered as in
+  and the stuck watches are off. Its eye is the gun's `tag_player`, where a player on the gun sees from
+  (docs/spec/mp-spectate.md "The view of a turret user"; `World::mpTurretEye`): what it notices and the angles it
+  steers come from there, not from its body's origin raised by the view height, which is up to 16 units higher (25 for
+  a bot that hung in the air) and looked over sills and walls the gun cannot fire over. Its view, kept inside the turret's arcs (the view clamp of the use), is steered as in
   "Aim" at the enemy in sight, with half the hand's error; an enemy known in the last 3 s is looked at where it was;
   with nobody known the view sweeps slowly over three quarters of the arcs. The bot holds attack while the steered view
   is within 4° of the enemy and the reaction time has passed, in bursts of 0.6–1.6 s with the skill's pause (plus
@@ -585,6 +597,19 @@ the mp_farmhouse loft, knowing an enemy out where the loft gun overlooks, a bot 
 23 (sight): a bot on a gun that has fired at an enemy in the open stops firing once its second of fire at the place the
 enemy left is over, when the enemy stands where every line from the muzzle is blocked, and does not hit it there; a bot on foot with an enemy behind a
 wall in its view does not fire.
+`tests/test_mpturretmount.cpp` (ctest `mpturretmount_e2e`, mp_carentan as a dedicated server's world): on each of the
+three guns a bot with a jump wish pending gets on from the ground at the place, and for a sweep of 240 frames stands on
+the floor (within 2 units), 15–45 units below the gun's origin, in the stand stance with its legs in the turret
+animation, its eye at `tag_player`; from the wall top beside the upstairs MG42 it first walks down to the place; on that
+gun it fires at an enemy in the open and not once at it behind a wall; a network client that presses use and jump in
+one command, or use alone from that wall top, is put on the floor at the gun too.
+
+Where the guns of mp_carentan are (all `misc_turret`, stance stand, top and bottom arc 15°): the MG42 behind sandbags
+at 1718 1824 5 (yaw 233, arcs ±45°, floor 28 below the origin); the MG42 in the upstairs window at −495 1895 175
+(yaw 314, ±45°, floor 31 below; of the three it has the highest y, the sandbag MG42 the highest x, and the map's
+worldspawn sets no `northyaw`); the .30 cal at −139 −409 132
+(yaw 92, ±30°, floor 25 below). A bot and a plain client that get on from the same place end up at the same height on
+all three.
 
 ### Cover
 

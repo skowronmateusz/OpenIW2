@@ -715,7 +715,25 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
             v.angles[size_t(k)] = lerpAngle(p->viewAngles[size_t(k)], c.viewAngles[size_t(k)], lerpFrac);
         }
     if (p) v.view = lerpMpViewState(p->view, c.view, lerpFrac, int(cur->timeMs - prev->timeMs));
+    // The followed client's turret as it was aimed in the shown frame: the view origin is its tag_player
+    // (docs/spec/mp-spectate.md "The view of a turret user").
+    if (v.onTurret())
+        if (const ArchivedEntity* te = cur->find(c.turretEntity); te && te->turret) {
+            v.turretAimValid = true;
+            v.turretAim[0] = te->turretPitch;
+            v.turretAim[1] = te->turretYaw;
+            if (const ArchivedEntity* pe = prev ? prev->find(c.turretEntity) : nullptr; pe && pe->turret) {
+                v.turretAim[0] = lerpAngle(pe->turretPitch, te->turretPitch, lerpFrac);
+                v.turretAim[1] = lerpAngle(pe->turretYaw, te->turretYaw, lerpFrac);
+            }
+        }
     return v;
+}
+
+Vec3 World::mpKillcamViewOrigin(const MpKillcamView& v) {
+    Vec3 eye{};
+    if (v.onTurret() && mpTurretEye(v.turretEntity, v.turretAimValid ? v.turretAim : nullptr, eye)) return eye;
+    return v.eye;
 }
 
 bool World::mpKillcamApply(float lerpFrac) {

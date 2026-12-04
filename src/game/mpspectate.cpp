@@ -147,6 +147,14 @@ bool World::mpClientView(int client, Vec3& eye, Vec3& angles) {
     }
     eye = {o[0], o[1], o[2] + viewHeight};
     angles = {pitch, yaw, roll};
+    // On a map turret the view origin is the turret's tag_player, without the view height (docs/spec/mp-spectate.md
+    // "The view of a turret user").
+    uint32_t turretBits = 0;
+    int turretLock = 0;
+    if (const Entity* t = mpClientTurretUse(client, turretBits, turretLock)) {
+        Vec3 te{};
+        if (mpTurretEye(t->number, nullptr, te)) eye = te;
+    }
     return true;
 }
 

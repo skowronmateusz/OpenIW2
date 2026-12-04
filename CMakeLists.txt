@@ -1644,3 +1644,12 @@ if(NOT IW2_TIMEOUT_SCALE EQUAL 1)
     set_tests_properties(${t} PROPERTIES TIMEOUT ${_to})
   endforeach()
 endif()
+
+# Getting on a map machine gun: a bot or a client that leaves the ground in the frame it gets on is still put at the gun;
+# bots get on from the floor behind it and see from the gun (tests/test_mpturretmount.cpp, docs/spec/mp-bots.md "Turrets").
+add_executable(test_mpturretmount tests/test_mpturretmount.cpp)
+target_link_libraries(test_mpturretmount PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpturretmount_e2e COMMAND test_mpturretmount)
+  set_tests_properties(mpturretmount_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 900)
+endif()

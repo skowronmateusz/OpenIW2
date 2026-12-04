@@ -47,7 +47,9 @@ archive test (0x809a0b6); this port accepts an active client that is playing, ne
 
 ## Stop following (0x80ff252)
 
-`spectatorclient` and the target become -1. When the client was following, it is placed at the target's eye moved
+`spectatorclient` and the target become -1. When the client was following, it is placed at the target's eye (the
+server's view origin function 0x80f8916, called at 0x80ff2a2: with a 0x300 bit in eFlags the `tag_player` of the turret
+named by viewLockEntity, 0x80f892b..0x80f896d, else the origin raised by the view height, 0x80f89b9) moved
 40 units back along the view direction and 10 units up along the view's up vector, with an 8-unit box traced from the
 eye with mask 0x810011 (the trace end is used); its view gets the target's view angles with the pitch 15 degrees
 lower; the velocity and the following flags are cleared.
@@ -91,6 +93,37 @@ So a free spectator flies at 800 units/s by default and stops quickly when the k
   still carries a weapon. Only then come the other tests (a flag at 0x1513c40, cg_drawGun, the turret eFlags 0x300).
   Implemented: iw2view's network client hides the view weapon by the server's pm_type
   (`netgame::RemoteView::viewWeaponHidden`).
+
+### The view of a turret user
+
+VAs in the patch 1.3 MP executable. The view calculation (0x4cf98a..0x4cfb5a) starts from the cgame's player state: the
+view origin (0x1516608) is the state's origin (ps +0x14) and the view angles its view angles (ps +0xe8). Then it calls
+0x4cf5a0 (at 0x4cfb19), and after that the first-person offsets (0x4cee10; 0x4ce890 instead when the third-person
+flag 0x1513c40 is set).
+- 0x4cf5a0 does nothing unless the state's eFlags (ps +0xa0) have a 0x300 bit. With one, it takes the client entity
+  named by the state's viewLockEntity (ps +0x594), and when that entity has a model object, writes the world place of
+  its `tag_player` into the view origin (0x4cce70: the tag through the entity's drawn origin and angles, +0x1ec and
+  +0x1f8); without the tag it reports "Turret has no bone: tag_player" and the origin stays. With viewLockMode 2 (the
+  frame after a shot) and first person it adds a random pitch and yaw from the turret weapon's definition to the view
+  angles (the fire jitter of docs/spec/turrets.md).
+- The first-person offsets function returns at once with a 0x300 bit (0x4cee27..0x4cee2f), so on a turret nothing of it
+  is applied: not the view height (the add of ps +0xf8 at 0x4cef2d), not the bob.
+That player state (0x1513c44) is the one the snapshots fill: the interpolation used for a followed state copies the
+snapshot's whole (0x4de7e1 in 0x4de7c0), as the prediction does before it runs the commands (0x4debfa in 0x4deae0).
+So a state copied from another client on the server, a followed one or a killcam's, gives the same view: the eye of whoever is on the
+gun is the gun's `tag_player`, not the place of his body raised by the view height. The body stands behind and below
+that point (docs/spec/mp-players.md "The gunner's place").
+
+openiw2: `World::mpTurretEye` (tag_player of a turret at a given aim); the own turret view used it already. The killcam
+and the network follow view (`World::mpKillcamViewOrigin`, used by iw2view's killcam camera) and the local follow view
+(`World::mpClientView`) now take it for a followed turret user, and leave the bob out. Before, they put the camera at the
+followed body's origin plus its view height. Measured with a bot sweeping each of the 30 usable guns of the shipped maps,
+that was up to 16 units above the gun's `tag_player` (by the height of the floor below the gun) and 6 to 7 beside it,
+and up to 25 above and 29 beside it for a gunner hanging in the air (docs/spec/mp-players.md "Ladder and mantle move types"): the
+killcam of a kill from a machine gun looked down on the gun, as if the gunner stood higher than the gun. For the local killcam the
+turret's aim is the archived one of the shown frame (`MpKillcamView::turretAim`); a network client's copy of the turret
+is aimed by the snapshots it is shown. Test: `tests/test_mpkillcam_turret.cpp` (the view origin of the host's and the
+network client's killcam of a gunner is the turret's tag_player at the aim it had then; a walk past the gun keeps the eye).
 
 ## Dead view
 

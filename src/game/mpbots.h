@@ -164,6 +164,9 @@ struct BotTurret {
 };
 // Whether the point lies inside the turret's arcs (widened by `margin` degrees).
 bool botTurretCovers(const BotTurret& t, const std::array<float, 3>& p, float margin);
+// Whether a bot at `origin` stands at the place to use a turret from (`usePos`): within 40 units flat and 18 in height.
+// Only there it presses use, so that it gets on from the floor behind the gun (docs/spec/mp-bots.md "Turrets").
+bool botTurretAtPlace(const std::array<float, 3>& usePos, const std::array<float, 3>& origin);
 // When a bot gets off a turret.
 struct BotTurretIn {
     bool flanked = false;      // hit from a direction outside the arcs
@@ -233,6 +236,8 @@ struct MpBotStats {
     int melees = 0, meleeHits = 0;
     int turretMounts = 0, turretFrames = 0, turretShots = 0, turretHits = 0, turretKills = 0;
     int turretBlocked = 0; // frames attack was not held on a gun because the line from its muzzle was blocked
+    int turretUseHeld = 0; // frames the gun was offered but use not pressed: not at the place to use it from, or climbing / mantling
+    int turretJumpHeld = 0; // jump presses left out because use was pressed at a gun in that frame
     int acquired = 0;           // enemies noticed by sight
     int acquiredOutsideView = 0; // of those, outside the view the bot had then (its field of view at the current zoom)
     int retreats = 0;           // spells of falling back to cover when hurt

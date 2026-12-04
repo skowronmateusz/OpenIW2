@@ -202,7 +202,22 @@ void gunnerTest(const fs::Vfs& vfs, const std::string& weapon) {
     CHECK(vt && view.entityTagPosition(vt->number, "tag_weapon", vg) && view.entityTagPosition(pc.ent->number, "j_wrist_le", vl));
     const float vd = std::hypot(vl[0] - vg[0], vl[1] - vg[1], vl[2] - vg[2]);
     std::cout << weapon << ": the puppet's left hand " << vd << " from the grips\n";
-    CHECK(vd < 20.0f);
+    CHECK(vd < 8.0f); // the watcher's copy of the gun is aimed as the server's (it was 12 off while the copy ran its own think)
+    // The guns nobody is on: the watcher's copies hang as the server's do (aimed by the snapshots alone).
+    int idle = 0;
+    for (const auto& he : host.entities()) {
+        if (!he->turret || he->obj->removed || he.get() == t) continue;
+        for (const auto& ve : view.entities()) {
+            if (ve->mapIndex != he->mapIndex || !ve->turret) continue;
+            Vec3 hf{}, vf{};
+            CHECK(host.entityTagPosition(he->number, "tag_flash", hf) && view.entityTagPosition(ve->number, "tag_flash", vf));
+            const float d = std::hypot(hf[0] - vf[0], hf[1] - vf[1], hf[2] - vf[2]);
+            if (d >= 1.0f) std::cout << weapon << ": the idle gun " << he->number << " is drawn " << d << " off (server pitch " << he->turret->pitch << ", copy " << ve->turret->pitch << ")\n";
+            CHECK(d < 1.0f);
+            ++idle;
+        }
+    }
+    CHECK(idle == 2);
 }
 
 } // namespace

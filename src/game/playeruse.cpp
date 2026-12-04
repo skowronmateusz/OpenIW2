@@ -99,15 +99,23 @@ bool World::playerTurretAnglesFor(const Vec3& view, float& pitch, float& yaw) {
 }
 
 // tag_player with the turret bone controls (0x4ab0d0) at the given pitch and yaw instead of the stored think angles.
-// TODO(spec): [stays: the cgame view origin path is not read] whether the original cgame poses the eye per client frame (0x4e8b70 is the server side; the cgame view
-// origin path was not read).
+// The cgame takes the view origin from the turret entity's tag_player in every view calculation (VAs in the patch 1.3 MP
+// executable: 0x4cf5a0 from 0x4cfb19, docs/spec/mp-spectate.md "The view of a turret user").
+// TODO(spec): [stays: the turret entity's pose path of the cgame is not read] whether the own turret's drawn aim between
+// two snapshots follows the client's view angles or the snapshots' angles2; here the own turret is posed from the view.
 bool World::playerTurretEyeAt(float pitch, float yaw, Vec3& eye) {
     if (!playerTurret_ || playerTurret_->obj->removed || !playerTurret_->turret) return false;
-    TurretState& ts = *playerTurret_->turret;
+    const float aim[2] = {pitch, yaw};
+    return mpTurretEye(playerTurret_->number, aim, eye);
+}
+
+bool World::mpTurretEye(int turretEntity, const float* aim, Vec3& eye) {
+    Entity* t = entityByNumber(turretEntity);
+    if (!t || t->obj->removed || !t->turret) return false;
+    TurretState& ts = *t->turret;
     const float sp = ts.pitch, sy = ts.yaw;
-    ts.pitch = pitch;
-    ts.yaw = yaw;
-    const bool ok = turretTag(*playerTurret_, "tag_player", eye);
+    if (aim) ts.pitch = aim[0], ts.yaw = aim[1];
+    const bool ok = turretTag(*t, "tag_player", eye);
     ts.pitch = sp;
     ts.yaw = sy;
     return ok;

@@ -349,7 +349,10 @@ void World::mpPlayersFrame() {
         // The footsteps step chooses no move type just after a jump on a ladder, nor in the air while neither climbing nor
         // mantling (lnxded 0x80e58e9..0x80e58f8, 0x80e5a26..0x80e5a34): the animation that plays goes on. A network client's
         // puppet gets that from the server's legsAnim instead.
-        const bool airborne = !mpRemote_ && cl.animInput.onGround == 0 && cl.view.climb == 0 && !cl.view.mantling;
+        // On a map turret the step chooses the stance's idle before it looks at the ground at all (lnxded 0x80e57ff, ahead
+        // of the air test 0x80e58b8): a client that left the ground in the frame it got on (a jump with the use press) plays
+        // the turret animation like any other, and is then put at the gun by its pose ("The gunner's place").
+        const bool airborne = !mpRemote_ && !ctx.mounted && cl.animInput.onGround == 0 && cl.view.climb == 0 && !cl.view.mantling;
         const bool hold = !st.moveType.empty() && (ctx.holdMoveType || airborne);
         if (hold) ctx.moveType = st.moveType;
         // Events of this frame (docs/spec/mp-players.md, "Events"). An unforced one is refused while the legs or the torso

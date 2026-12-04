@@ -543,7 +543,14 @@ void World::mpBotFrame(MpBot& b) {
         e->obj->set("$weapontaken", Value());
         b.weapon.weaponTaken();
     }
-    const Vec3 eye{b.ps.origin[0], b.ps.origin[1], b.ps.origin[2] + b.ps.viewHeight};
+    Vec3 eye{b.ps.origin[0], b.ps.origin[1], b.ps.origin[2] + b.ps.viewHeight};
+    // On a turret the bot sees from where a player on it does: the turret's tag_player (docs/spec/mp-bots.md "Turrets").
+    if (onTurret) {
+        uint32_t bits = 0;
+        int lock = 0;
+        Vec3 te{};
+        if (const Entity* t = mpClientTurretUse(b.client, bits, lock); t && mpTurretEye(t->number, nullptr, te)) eye = te;
+    }
 
     // Perception (src/game/mpbotsense.cpp): what is inside the bot's view with a clear line, noticed after a while; sounds
     // and hits as believed places.
@@ -1034,8 +1041,13 @@ void World::mpBotFrame(MpBot& b) {
     const float maxTurn = sk.turnRate * kDt;
     const float yaw0 = b.yaw, pitch0 = b.pitch; // the view at the frame start: one turn step per frame, whatever sets the goal
     mpBotTurnView(b, wantYaw, wantPitch, enemy && engage && !throwing);
-    // At a turret the bot wants: use once the use search of its client offers it (behind the gun, on the ground).
-    if (b.detour.kind == BotDetour::Turret && cl.useEntity == b.detour.entity && !b.usePrev && b.ps.onGround) b.buttons |= 0x8u;
+    // At a turret the bot wants: use once the use search of its client offers it (behind the gun, on the ground) and the
+    // bot stands at the place to use it from (botTurretAtPlace), not on a wall or sandbags beside the gun on its way there.
+    if (b.detour.kind == BotDetour::Turret && cl.useEntity == b.detour.entity && !b.usePrev && b.ps.onGround) {
+        // A ladder / mantle link that only starts at the place does not hold the press back: the bot is still on the floor.
+        if (!b.ps.onLadder && !b.ps.mantling && botTurretAtPlace(b.detour.pos, b.ps.origin)) b.buttons |= 0x8u;
+        else ++b.stats.turretUseHeld;
+    }
 
     // Reload (botWeaponAction): the weapon state reloads an empty clip by itself; the reload button is pressed once for
     // a tactical reload and for an empty clip the state did not reload (prone and moving).
@@ -1315,7 +1327,12 @@ void World::mpBotFrame(MpBot& b) {
     const auto fr = botMoveInput(moveDir, b.yaw);
     in.forward = fr[0];
     in.right = fr[1];
-    // A jump is a press: held on one frame, released on the next.
+    // A jump is a press: held on one frame, released on the next. None in the frame the bot presses use at a turret: it
+    // gets on standing on the ground.
+    if (b.detour.kind == BotDetour::Turret && (b.buttons & 0x8u) && wantJump) {
+        if (!b.jumpLatch && b.ps.onGround && stance == Stance::Stand && b.ps.timeMs - b.ps.lastJumpMs > 550) ++b.stats.turretJumpHeld;
+        wantJump = false;
+    }
     in.jump = botJumpPress(wantJump, b.jumpLatch, b.jumpFails, b.ps) && stance == Stance::Stand;
     b.jumpLatch = in.jump;
     if (wantJump && !in.jump) {
@@ -1345,7 +1362,7 @@ void World::mpBotFrame(MpBot& b) {
         b.aim.offYaw = b.aim.offPitch = 0;
         in.forward = t.forward;
         in.right = 0;
-        in.jump = t.jump;
+        in.jump = t.jump && !(b.detour.kind == BotDetour::Turret && (b.buttons & 0x8u)); // no jump with the use at a gun
         in.stance = Stance::Stand;
         in.adsHeld = in.adsAllowed = false;
         b.jumpLatch = in.jump;

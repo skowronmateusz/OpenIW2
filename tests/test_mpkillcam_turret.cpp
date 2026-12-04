@@ -227,8 +227,19 @@ void run(fs::Vfs& vfs) {
     const int shotsB = t->turret->fireCount - shots0;
     std::cout << "turret shots in the shown window: " << shotsB << "\n";
     CHECK(shotsB >= 5);
-    // Phase C: idle again.
+    // The gun's aim while it fired, and the eye of a player on it then: its tag_player (docs/spec/mp-spectate.md "The view
+    // of a turret user").
+    const float aimB[2] = {t->turret->pitch, t->turret->yaw};
+    game::Vec3 eyeB{};
+    CHECK(g.host.mpTurretEye(t->number, aimB, eyeB));
+    // Phase C: idle again, the gun turned away from where it fired.
+    cg.yaw = ta[1] + 20.0f;
     for (int i = 0; i < 30; ++i) step();
+    {
+        game::Vec3 eyeLive{};
+        CHECK(g.host.mpTurretEye(t->number, nullptr, eyeLive));
+        CHECK(std::hypot(eyeLive[0] - eyeB[0], eyeLive[1] - eyeB[1]) > 3.0f); // the live gun's tag_player is elsewhere
+    }
     CHECK(hs.flashes >= shotsB); // the live shots were seen live
     CHECK(vs.flashes >= shotsB - 1);
 
@@ -240,6 +251,9 @@ void run(fs::Vfs& vfs) {
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
         int hostIn = 0, viewerIn = 0, hostTurret = 0, viewerTurret = 0, hostTurretEnt = 0, viewerTurretEnt = 0;
+        int hostEye = 0, viewerEye = 0;
+        float bodyEyeOff = 0.0f;
+        auto dist = [](const game::Vec3& a, const game::Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
         for (int i = 0; i < 20 + 12 + 8; ++i) {
             step();
             hostIn += g.host.mpLocalInKillcam();
@@ -250,10 +264,16 @@ void run(fs::Vfs& vfs) {
             if (const auto hv = g.host.mpKillcamView(1.0f); hv.active && i < 20) {
                 hostTurret += hv.onTurret();
                 hostTurretEnt += hv.turretEntity == t->number;
+                // The camera is at the gun's tag_player as the gun pointed then, not at the body's origin plus view height.
+                if (hv.onTurret()) {
+                    hostEye += hv.turretAimValid && dist(g.host.mpKillcamViewOrigin(hv), eyeB) < 1.0f;
+                    bodyEyeOff = std::max(bodyEyeOff, dist(hv.eye, eyeB));
+                }
             }
             if (i < 20 && s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow)) {
                 const auto nv = rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view);
                 viewerTurret += nv.active && nv.onTurret();
+                if (nv.active && nv.onTurret()) viewerEye += nv.turretAimValid && dist(view.mpKillcamViewOrigin(nv), eyeB) < 1.0f;
                 for (const auto& e : view.entities())
                     if (e->number == nv.turretEntity && e->turret && e->turret->weapon == "30cal_stand_mp") ++viewerTurretEnt;
             }
@@ -261,6 +281,11 @@ void run(fs::Vfs& vfs) {
         std::cout << "killcam X turret use: host " << hostTurret << "/" << hostTurretEnt << ", network " << viewerTurret << "/" << viewerTurretEnt << "\n";
         CHECK(hostTurret >= 15 && hostTurretEnt == hostTurret);
         CHECK(viewerTurret >= 15 && viewerTurretEnt == viewerTurret);
+        std::cout << "killcam X view origin at the gun's tag_player: host " << hostEye << "/" << hostTurret << ", network " << viewerEye << "/"
+                  << viewerTurret << "; the body's origin plus view height is " << bodyEyeOff << " away\n";
+        CHECK(hostEye == hostTurret);
+        CHECK(viewerEye == viewerTurret); // from the aim in the followed snapshots, whatever the client's own copy of the gun does between them
+        CHECK(bodyEyeOff > 5.0f);
         std::cout << "killcam X (turret fired then, idle now): host " << hostIn << " frames, " << hs.flashes << " flashes, " << hs.loops
                   << " loops, " << hs.stops << " stops; network " << viewerIn << " snapshots, " << vs.flashes << " flashes, " << vs.loops
                   << " loops, " << vs.stops << " stops\n";
@@ -293,7 +318,10 @@ void run(fs::Vfs& vfs) {
             const net::ClientSnapshot* s = cv.net->latest();
             viewerIn += s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow);
             // Walking past the turret then: the hand weapon's view, not the turret's, although the live gunner is on it.
-            if (const auto hv = g.host.mpKillcamView(1.0f); hv.active && i < 18) turretShown += hv.onTurret();
+            if (const auto hv = g.host.mpKillcamView(1.0f); hv.active && i < 18) {
+                turretShown += hv.onTurret();
+                CHECK(g.host.mpKillcamViewOrigin(hv) == hv.eye); // off a turret: the body's eye
+            }
             if (i < 18 && s && s->valid && (getI(s->ps, 12) & netgame::kPmfFollow))
                 turretShown += rv.killcamView(*s, *s, 1.0f, cv.net->configstrings, view.timeMs(), &view).onTurret();
         }

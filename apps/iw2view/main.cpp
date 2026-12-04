@@ -7709,8 +7709,16 @@ int main(int argc, char** argv) {
             c.pitch = v.angles[0];
             c.yaw = v.angles[1];
             c.roll = 0;
+            // A followed turret user: the view origin is the turret's tag_player (the turret aimed as in the shown frame),
+            // and the first-person offsets (view height, bob) are left out, as for the own turret use (VAs in the patch 1.3
+            // MP executable 0x4cf5a0, 0x4cee2c; docs/spec/mp-spectate.md "The view of a turret user").
+            const bool turretView = v.onTurret();
+            if (turretView) {
+                const game::Vec3 te = world->mpKillcamViewOrigin(v);
+                c.pos = {te[0], te[1], te[2]};
+            }
             // The view bob (0x4ae290): up by the bob wave, sideways along the right vector; the aim bob turns the view.
-            {
+            if (!turretView) {
                 const Vec3 rgt = c.right();
                 c.pos = c.pos + Vec3{0, 0, vb[0]} + rgt * vb[1];
             }
@@ -7718,14 +7726,16 @@ int main(int argc, char** argv) {
             c.yaw += r.recoil.viewKick()[1];
             const std::string ret = killcamField(vw, "adsOverlayReticle");
             const bool reticle = !ret.empty() && ret != "none";
-            if (vs.adsFrac != 0) { // scoped view bob (0x4ae210)
+            if (vs.adsFrac != 0 && !turretView) { // scoped view bob (0x4ae210)
                 const game::V3 svb = game::scopedViewBob(r.rawGunBobPrev, vs.adsFrac, reticle);
                 c.pitch += svb[0];
                 c.yaw += svb[1];
                 c.roll += svb[2];
             }
-            c.pitch += r.bobAngles[0]; // ADS view bob (0x4ae4a9)
-            c.yaw += r.bobAngles[1];
+            if (!turretView) {
+                c.pitch += r.bobAngles[0]; // ADS view bob (0x4ae4a9)
+                c.yaw += r.bobAngles[1];
+            }
             // The aim zoom (0x4ae7d9) from the recorded aim fraction and its direction.
             c.fovX43 = game::adsFov(80.0f, num("adsZoomFov") > 0 ? num("adsZoomFov") : 80.0f, num("adsZoomInFrac"), num("adsZoomOutFrac"),
                                     vs.adsFrac, vs.adsHeld);

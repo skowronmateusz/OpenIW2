@@ -523,9 +523,16 @@ public:
         uint32_t turretBits = 0;
         int viewLocked = 0;
         int turretEntity = -1;
+        // The turret's aim in the shown frame (pitch, yaw relative to its angles) when the view knows it (the archive's);
+        // otherwise the turret entity is aimed as drawn (a network client's copy, from the snapshots).
+        bool turretAimValid = false;
+        float turretAim[2] = {0, 0};
         bool onTurret() const { return (turretBits & 0x300u) != 0; }
     };
     MpKillcamView mpKillcamView(float lerpFrac) const; // the local client's
+    // The view origin of a killcam / follow view: the followed client's eye, or for a turret user the turret's tag_player
+    // with the gun aimed as in the shown frame (docs/spec/mp-spectate.md "The view of a turret user").
+    Vec3 mpKillcamViewOrigin(const MpKillcamView& v);
     // The killcam view of any spectating client (the network server builds that client's snapshot from it): inactive
     // when the client is not a spectator following a client with a positive archivetime.
     MpKillcamView mpKillcamViewFor(int spectator, float lerpFrac) const;
@@ -574,6 +581,10 @@ public:
     void mpStopFollow(int client);
     bool mpSpectateAllowed(int client, int bit) const;
     bool mpClientView(int client, Vec3& eye, Vec3& angles);
+    // The view origin of a client on a map turret (docs/spec/mp-spectate.md "The view of a turret user"): tag_player of
+    // the turret entity `turretEntity` with the gun at `aim` (pitch, yaw relative to the turret's angles; null: as the
+    // turret is aimed now). False without that turret or the tag.
+    bool mpTurretEye(int turretEntity, const float* aim, Vec3& eye);
     // Scoreboard (docs/spec/mp-scoreboard.md): the server command "b ..." for the current clients.
     std::string mpScoresCommand();
     // The place of a network client in the snapshots of the coming frame (docs/spec/net.md section 10 "Player positions

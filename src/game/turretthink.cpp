@@ -720,6 +720,10 @@ bool World::turretManualThink(Entity& t, Entity* gunner) {
 
 // Turret think for one turret (0x51d250).
 void World::thinkTurret(Entity& t) {
+    // A network client's copy of a turret is aimed by the server's entity state (angles2, docs/spec/turrets.md
+    // "Multiplayer"); it thinks nothing of its own. (Its think took a gun another client is on for an unmanned one and
+    // turned it towards the drop pitch between the snapshots.)
+    if (mpRemote_) return;
     TurretState& ts = *t.turret;
     ts.drop = 0.0f; // 0x51d279: e+0x78, set again by the turn (0x51b7a3)
     if (!ts.dropPitchDone) { // the first think (0x51ced0) computes the drop pitch

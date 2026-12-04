@@ -165,8 +165,19 @@ openiw2 applies the climb and the mantle types, the 300 ms hold after a jump on 
 server's clients carry their ground state in the recorded view state (`MpViewState::onGround`, from the movement of
 bots, network clients and the host alike), and while it is false and the client neither climbs nor mantles the driver
 keeps the move type it chose last. openiw2's movement sets the stance and its view height target together, so the
-stance-change exception never applies there. A client on a turret does not move, so the ground rule gives it the same
-idle.
+stance-change exception never applies there. The turret rule comes first, as in the list above: a client on a turret
+gets its stance's idle whatever its ground state says. openiw2 had applied the airborne hold to a mounted client too. A
+client whose last movement left the ground in the frame it got on (use and jump in one command; a bot whose jump fell
+on the frame of its use press) kept the animation it had, its legs never played the turret animation, and so the turret
+code never placed it ("The gunner's place"): it hung where it got on, 11.5 units above the floor (the first frame of a
+jump), without the gunner's pose, for as long as it stayed on the gun. Measured on all three guns of mp_carentan with a
+bot and with a network client. In free play before the fix (12 bots, dm, 10 minutes of mp_toujane) 4 of 17 uses of a
+gun began about 30 units above the floor beside the gun (in a jump or on the cover next to it: not told apart), and all four
+bots stayed there without the pose until they got off; on mp_carentan 2 of 14 uses began 31 and 32 units up (at the
+sandbag MG42 and from the wall top beside the upstairs MG42) and one bot at the .30 cal stayed without the pose. After
+it none of 25 uses (mp_toujane, mp_carentan) began off the floor or stayed without the pose, and a
+bot sent to each of the 30 map guns of the stock maps, with and without a jump wish in every frame, stood posed on
+the floor at its place on every frame. Test `tests/test_mpturretmount.cpp`.
 
 What reaches the other clients: the player state's legs and torso animations (ps +0x7c, ps +0x84) go into the
 entity state's legsAnim and torsoAnim (0x80dfe37..0x80dfe4c, the player state to entity state copy), so every client
@@ -288,6 +299,8 @@ its own copy of the body's animation, and then moves the client (0x51c53c..0x51c
   angles (0x42a790), and the entity is linked again (0x460be0). So the server's body, its hit boxes and the view stand
   where the animation has the hands on the gun's grips, on the ground below.
 - Until the legs play the turret animation (the first frames on the gun) nothing moves the client: he stays where he got on.
+  The use itself has no height or distance test beyond the use search's (docs/spec/controls.md): a client can get on from
+  any place the search offers the gun from, also from a wall top or sandbags beside it, and the release puts him back there.
 The client's drawing does the same with the entity it draws (0x4dc567..0x4dc6bb): the drawn origin (lerpOrigin, cent +0x1ec)
 and angles (lerpAngles, +0x1f8) become the pose's, and a point trace (0x4de690, mask 0x2810011, skipping the client) from
 the place at the turret's height down to the place keeps the body from being drawn through the world below the gun.
