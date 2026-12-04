@@ -5,6 +5,7 @@
 #include "game/mphud.h"
 #include "game/world.h"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -153,6 +154,36 @@ int main() {
     } else {
         std::cerr << "weapons for the pickup prompt test missing\n";
         ++failures;
+    }
+    // A puppet's legs follow its movement against its yaw (docs/spec/mp-players.md "Movement direction of bots and
+    // puppets"): forward, back-pedal and strafes play different run animations, not the forward run for all.
+    {
+        World::RemotePlayer r;
+        r.client = 6;
+        r.name = "runner";
+        r.origin = {0, 0, 0};
+        r.yaw = 90;
+        r.model = "xmodel/playerbody_american_normandy";
+        w.mpSetRemotePlayerWeapon(6, "thompson_mp");
+        std::string legs[4];
+        const std::array<float, 3> vel[4] = {{0, 190, 0}, {0, -150, 0}, {-150, 0, 0}, {150, 0, 0}}; // fwd, back, left, right
+        const char* const types[4] = {"run", "runbk", "run", "run"};
+        for (int d = 0; d < 4; ++d) {
+            r.velocity = vel[d];
+            for (int i = 0; i < 6; ++i) {
+                w.mpSetRemotePlayers({r});
+                if (i == 0) w.mpSetRemotePlayerWeapon(6, "thompson_mp");
+                w.frame();
+            }
+            const MpClient& pc = w.mpState().clients[6];
+            CHECK(pc.ent && pc.ent->anim);
+            if (!pc.ent || !pc.ent->anim) break;
+            CHECK(pc.anim.moveType == types[d]);
+            const auto& nodes = pc.ent->anim->tree().nodes();
+            if (pc.anim.legsNode > 0 && size_t(pc.anim.legsNode) < nodes.size()) legs[d] = nodes[size_t(pc.anim.legsNode)].name;
+            std::cout << "puppet legs " << types[d] << " dir " << d << ": " << legs[d] << "\n";
+        }
+        CHECK(!legs[0].empty() && legs[0] != legs[1] && legs[0] != legs[2] && legs[0] != legs[3] && legs[2] != legs[3]);
     }
     // Obituary names from the client info carried by the event, even with no puppet for the victim.
     MpObituary ob;

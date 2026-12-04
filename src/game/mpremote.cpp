@@ -89,6 +89,11 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
             pi->valid = true;
             pi->move.viewHeightTarget = p.viewHeight;
             pi->move.xySpeed = std::sqrt(p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1]);
+            // The entity state carries no command: the moves' signs from the velocity against the body's yaw
+            // (docs/spec/mp-players.md "Movement direction of bots and puppets").
+            const auto keys = paMoveSignsFromVelocity(p.velocity[0], p.velocity[1], p.yaw);
+            pi->move.forwardMove = keys[0];
+            pi->move.rightMove = keys[1];
             pi->serverLegsNode = p.legsAnim; // a climb, a mantle, a jump (docs/spec/mp-players.md "Ladder and mantle move types")
             pi->remoteTurretMapIndex = p.turretMapIndex;
             pi->remoteFiring = p.firing;

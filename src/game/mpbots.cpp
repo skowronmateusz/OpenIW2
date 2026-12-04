@@ -1469,8 +1469,12 @@ void World::mpBotFrame(MpBot& b) {
     cl.animInput.valid = true;
     cl.animInput.move.viewHeightTarget = int(b.ps.viewHeightTarget);
     cl.animInput.move.xySpeed = std::sqrt(b.ps.velocity[0] * b.ps.velocity[0] + b.ps.velocity[1] * b.ps.velocity[1]);
-    cl.animInput.move.forwardMove = in.forward;
-    cl.animInput.move.rightMove = in.right;
+    // The bot's move is a direction, not keys: a component a few degrees off the view (its aim error) would make every
+    // strafe a forward or backward move, so the animation takes the eight key directions (docs/spec/mp-players.md
+    // "Movement direction of bots and puppets").
+    const auto keys = paMoveSigns(in.forward, in.right);
+    cl.animInput.move.forwardMove = keys[0];
+    cl.animInput.move.rightMove = keys[1];
     cl.animInput.move.slow = b.ps.adsSlow || b.ps.lean != 0;
     cl.animInput.ads = b.ps.ads;
     mpSetViewState(b.client, mpViewStateOf(b.weapon, b.ps)); // the recorded view state (the killcam view of this bot), its ground and legs event

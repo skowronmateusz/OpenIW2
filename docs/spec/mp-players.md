@@ -92,9 +92,12 @@ Condition values for a client:
 - `weaponclass`: the weapon file's `weaponClass` key.
 - `movetype`: the current move type (below).
 - `weapon_position`: `ads` while aiming down the sights, else `hip`.
-- `strafing`: TODO(spec) (computed in the script player 0x4f9190, not decoded): this port uses `left` / `right` when
-  the command moves only sideways, else `not`; the file's own note says it is never left or right when moving
-  backwards (`playeranim.script:80`).
+- `strafing`: set by the footsteps step from the user command (MP 0x5187df..0x5188a5, condition index 8 through the
+  condition setter 0x4f9360): with a non-zero forward move it is `not` (diagonals included, forward or backward); with no
+  forward move and a non-zero right move it is `right` for a positive and `left` for a negative right move; with neither
+  the step leaves the condition as it was (this port sets `not`; the idle blocks do not test it). This matches the
+  file's own note that it is never left or right when moving backwards (`playeranim.script:80`). The run, walk and
+  crouched blocks of the COMBAT state pick sideways animations with it (for example `playeranim.script:306-310`).
 - `mounted`: `mg42` while the client uses a map turret (eFlags 0x300; lnxded 0x80d9afc..0x80d9b5d in the condition
   update 0x80d9a1c, which the movement runs every command); `firing`: the command's attack button (0x80d9b9f..0x80d9bfb).
   Only the mounted items of the move-type blocks test `firing` (`playeranim.script:102-108`).
@@ -118,6 +121,21 @@ idle becomes a flinch chosen by the hit's yaw (0x80e5672: 315..45 `flinch_forwar
 `flinch_backward`, else `flinch_right`), and a moving client uses the stumble types: `stumble_forward` / `stumble_backward`
 for run, `stumble_walk_*` for walk, `stumble_crouch_*` for crouch (types 31-40). Prone has no reaction. The movement scale from the
 timer (0x80e1f20) is 1 with the default `player_dmgtimer_minScale` of 0, so it is not implemented.
+
+## Movement direction of bots and puppets
+
+The move type's backward variants and the strafing condition come from the signs of the user command's forward and
+right moves (above). Two kinds of client have no key presses:
+- A bot moves along a direction, turned into forward / right components against its view yaw. While it strafes around
+  an enemy its view carries an aim error of a few degrees, so the raw forward component is almost never zero and every
+  strafe would play the forward or backward run. The bot's animation input takes the eight key directions instead: a
+  component counts (as its sign) when it is at least tan(22.5 deg) of the larger one, else it is zero. The physical move
+  keeps the raw direction. This is a port rule (the original has no bots).
+- A network client's puppet: the entity state carries no command (the server sends legsAnim only for the climb, mantle,
+  jump and landing animations, "Animation numbers on the wire"). The puppet's forward / right signs come from its
+  horizontal velocity (pos.trDelta) against the entity's yaw with the same eight-direction rule, so a back-pedal plays
+  the backward type and a sideways run the strafing animations. TODO(spec): the original client plays the server's
+  legs animation from the entity state for every move type; this port chooses the move type on the client.
 
 ## Aiming and the walk of a puppet
 

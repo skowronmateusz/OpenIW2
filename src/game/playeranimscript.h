@@ -2,6 +2,7 @@
 // (docs/spec/mp-players.md). Implemented from the spec.
 #pragma once
 
+#include <array>
 #include <map>
 #include <string>
 #include <string_view>
@@ -103,7 +104,14 @@ bool paServerOnlyMoveType(const std::string& moveType);
 // from the movement"): `scale` is the measured speed over the animation's move speed, `ladder` an animation of the
 // climbup / climbdown blocks.
 float paMoveRate(float scale, float moveSpeed, bool ladder);
-// TODO(spec): the strafing value (docs/spec/mp-players.md).
+// The strafing condition (MP 0x5187df..0x5188a5, docs/spec/mp-players.md): `left` / `right` when the command moves only
+// sideways, else `not`.
 std::string paStrafing(const PaMovement& m);
+// The forward / right signs (-1, 0, 1) of a movement given by its forward and right components, in eight directions like
+// a player's movement keys: a component counts when it is at least tan(22.5 deg) of the larger one (docs/spec/mp-players.md
+// "Movement direction of bots and puppets").
+std::array<float, 2> paMoveSigns(float forward, float right);
+// The same from a horizontal velocity and the body's yaw in degrees (a network client's puppet).
+std::array<float, 2> paMoveSignsFromVelocity(float vx, float vy, float yawDeg);
 
 } // namespace iw2::game

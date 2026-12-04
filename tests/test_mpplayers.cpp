@@ -2,6 +2,7 @@
 // type from the movement, and in a DM world with a bot: the composed model, the animation on the multiplayer tree, the
 // weapon in the hands, the events, and the body left at a death. The world part needs the game files (IW2_MAIN).
 
+#include "game/mpbots.h"
 #include "game/playeranimscript.h"
 #include "game/world.h"
 
@@ -172,6 +173,36 @@ void moveTypeTests() {
     CHECK(paStrafing(m) == "left");
     m.rightMove = 1;
     CHECK(paStrafing(m) == "right");
+
+    // Movement direction of bots and puppets: eight key directions from a direction or a velocity.
+    using A = std::array<float, 2>;
+    CHECK((paMoveSigns(0, 0) == A{0, 0}));
+    CHECK((paMoveSigns(1, 0.05f) == A{1, 0}));       // forward with a little aim error
+    CHECK((paMoveSigns(0.08f, -1) == A{0, -1}));     // a strafe left a few degrees off the view
+    CHECK((paMoveSigns(-0.6f, 0.8f) == A{-1, 1}));   // backing off while strafing right
+    CHECK((paMoveSigns(-1, -0.1f) == A{-1, 0}));
+    // A bot strafing around its enemy with its view 5 degrees off: a pure strafe, not a forward move.
+    for (float strafe : {1.0f, -1.0f}) {
+        const float yaw = 30.0f, aim = yaw + 5.0f, k = 0.017453293f;
+        const std::array<float, 2> toEnemy{std::cos(aim * k), std::sin(aim * k)};
+        const std::array<float, 2> dir{toEnemy[1] * strafe, -toEnemy[0] * strafe};
+        const auto in = botMoveInput(dir, yaw);
+        CHECK(in[0] != 0.0f); // the raw move has a forward part
+        PaMovement b;
+        b.xySpeed = 150;
+        const auto keys = paMoveSigns(in[0], in[1]);
+        b.forwardMove = keys[0], b.rightMove = keys[1];
+        CHECK(paMoveType(b) == "run");
+        CHECK(paStrafing(b) == (strafe > 0 ? "right" : "left"));
+        b.forwardMove = in[0], b.rightMove = in[1];
+        CHECK(paStrafing(b) == "not"); // what the raw move gave
+    }
+    // A puppet's velocity against its yaw 90: north is forward, south back, east right, west left.
+    CHECK((paMoveSignsFromVelocity(0, 150, 90) == A{1, 0}));
+    CHECK((paMoveSignsFromVelocity(0, -150, 90) == A{-1, 0}));
+    CHECK((paMoveSignsFromVelocity(120, 0, 90) == A{0, 1}));
+    CHECK((paMoveSignsFromVelocity(-120, 3, 90) == A{0, -1}));
+    CHECK((paMoveSignsFromVelocity(-100, -100, 90) == A{-1, -1}));
 }
 
 void shippedScriptTests(const iw2::fs::Vfs& vfs) {

@@ -297,4 +297,18 @@ std::string paStrafing(const PaMovement& m) {
     return m.rightMove > 0 ? "right" : "left";
 }
 
+std::array<float, 2> paMoveSigns(float forward, float right) {
+    const float m = std::max(std::fabs(forward), std::fabs(right));
+    if (!(m > 1e-4f)) return {0, 0};
+    const float k = 0.41421356f * m; // tan(22.5 deg)
+    auto sgn = [k](float c) { return std::fabs(c) < k ? 0.0f : c > 0 ? 1.0f : -1.0f; };
+    return {sgn(forward), sgn(right)};
+}
+
+std::array<float, 2> paMoveSignsFromVelocity(float vx, float vy, float yawDeg) {
+    const float y = yawDeg * 0.017453293f;
+    const float c = std::cos(y), s = std::sin(y);
+    return paMoveSigns(vx * c + vy * s, vx * s - vy * c); // the right axis of yaw is (sin, -cos)
+}
+
 } // namespace iw2::game
