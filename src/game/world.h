@@ -1045,6 +1045,9 @@ public:
     // or the spawn count in stats[5] changed; MP cgame 0x4df9f1..0x4dfafc). The new damageEvent is no new damage, and the front
     // end's respawn reset is due (takeDamageFeedbackReset).
     void mpRemoteIdentityChanged(int event);
+    // A network client's in-place restart (server command B / n): the next snapshot's damage counter is a new baseline, not
+    // new damage (the restarted server's player state starts its counter again; docs/spec/mp.md "Fast restart").
+    void mpRemoteRestarted() { remoteDamageEvent_ = -1; }
     // The multiplayer client's respawn reset of the damage feedback (MP 0x4e0190: kicks, kick time and direction icons cleared): true
     // once after a spawn of the own client or a change of identity of a network client's player state.
     bool takeDamageFeedbackReset() { return std::exchange(damageFeedbackReset_, false); }

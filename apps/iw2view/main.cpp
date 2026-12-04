@@ -8819,7 +8819,10 @@ int main(int argc, char** argv) {
         };
         auto menuCommand = [&](const std::string& name, const std::string& arg) {
             if (name == "popupclose") {
-                if (const ui::Menu* t = frontStack.top()) frontStack.close(t->name);
+                if (const ui::Menu* t = frontStack.top()) {
+                    if (netClient) log::Event("menu") << "server close " << t->name;
+                    frontStack.close(t->name);
+                }
                 return;
             }
             const int idx = std::atoi(arg.c_str());
@@ -8836,6 +8839,7 @@ int main(int argc, char** argv) {
             if (!scriptMenus.find(menuName)) scriptMenus.loadFile(std::string(world->multiplayer() ? "ui_mp" : "ui") + "/scriptmenus/" + menuName + ".menu");
             menuMx = 320.0f, menuMy = 240.0f;
             if (!frontStack.open(menuName)) std::cerr << "warning: script menu " << menuName << " not found\n";
+            else if (netClient) log::Event("menu") << "server open " << menuName;
         };
         // MP togglemenu (client 0x4107b0, also ESC in a running level): every menu is closed (0x53adc0), then the script main
         // menu the server named with setClientCvar g_scriptMainMenu (the client keeps it in its own buffer, 0x4d1b3e) opens;
@@ -12590,7 +12594,13 @@ int main(int argc, char** argv) {
                         } else menuCommand("popupopen", tok[1]);
                     }
                     else if (letter == 'a') netgame::NetWeaponSelection::serverCommand(tok, netClient->configstrings, weaponSelect); // 0x4d1bd5
-                    else if (letter == 'B' || letter == 'n') netRestartCommand = letter; // the server restarted the level in place (cgame 0x4d0f40)
+                    else if (letter == 'B' || letter == 'n') {
+                        // The server restarted the level in place (cgame 0x4d0f40). Its menu close belongs here, in the order of
+                        // the commands: the gametype's connect opens the team menu with a later command of the same message, which
+                        // a close at the end of the frame would shut again (the player stayed a spectator without a menu).
+                        netRestartCommand = letter;
+                        if (letter == 'B') menuCommand("popupclose", "");
+                    }
                     else if (letter == 'u') menuCommand("popupclose", ""); // TODO(spec): the close-menu letter
                     else if (letter == 'v' && tok.size() >= 3) menuEnv.setCvar(tok[1], tok[2]);
                     else if (letter == 's' && tok.size() >= 2) { // playLocalSound: sound index, configstring 590 + index
@@ -14068,15 +14078,18 @@ int main(int argc, char** argv) {
                 static std::pair<int, int> seenRestarts{0, 0}; // (world generation, restart count): a new World may reuse the old one's address
                 // A network client learns of it by the server command B / n (the persist flavour), which the server sends to every client.
                 const bool netRestart = netRestartCommand != 0;
-                const bool netRestartPersist = netRestartCommand == 'n';
                 netRestartCommand = 0;
                 if (world->multiplayer() && ((seenRestarts.first == worldGeneration && seenRestarts.second != world->mpRestarts()) || netRestart)) {
                     std::cout << "fast restart " << world->mpRestarts() << " of " << currentMap << "\n";
                     if (netClient) log::Event("life") << "map_restart " << (netRestart ? "(server command) " : "") << world->mpRestarts() << " of " << currentMap; // a local server logs its own
-                    // The cgame's restart (0x4d0f40) closes the open script menus unless the restart keeps the players' state; the gametype's
-                    // connect opens the team menu again.
-                    if (netRestart && !netRestartPersist) menuCommand("popupclose", "");
+                    // The cgame's restart (0x4d0f40) closes the open script menus unless the restart keeps the players' state: a network
+                    // client does that where the command comes in (above), before the connect's team menu.
                     resetLevelBoundState(); // the same reset as a level change: the old level's data is gone or about to be
+                    // The damage counters seen so far stay seen: the reset's 0 against the World's counter of the match before would be
+                    // taken as new damage (the red flash and the view kick right after the restart).
+                    if (netRestart) world->mpRemoteRestarted();
+                    lastDamageEvent = world->playerDamageFeedback().event;
+                    binocDamageEvent = world->playerDamageFeedback().event;
                 }
                 seenRestarts = {worldGeneration, world->mpRestarts()};
                 // map_rotate runs once per exitLevel (per world generation and restart: a new World may reuse the old one's address,

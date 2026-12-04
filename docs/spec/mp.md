@@ -587,7 +587,14 @@ iw2view's host and a network client reset the same client state on a restart, th
 also runs for what belongs to a level: the entity interpolation caches (origins, animation states, turret and tread values),
 the player's shadow body (its animation state points into the old level's animation data), the effects with their bolts and
 cached tags, the view weapon and the weapon selection, the killcam, the predicted weapon, the damage and landing events, and
-(without persist) the open script menu. A level instance has a number (`World::instanceId()`, new for every World built, also
+(without persist) the open script menu. The menu close of a network client is done where `B` comes in, in the order of the
+server commands: the connect that follows opens the team menu (`dm.gsc:213-224` for a client without a team) with a later command
+of the same message, so a close at the end of the client frame would shut that menu again and leave the player a spectator
+with no menu. The damage counter of the feedback (docs/spec/ui.md "Damage feedback") is not set back to 0 by the reset: the
+client takes the counter it already has as seen, and the first snapshot after `B` gives the network client's new baseline
+(the restarted server's player state starts its counter again), so the restart is no damage frame (no red flash, no view
+kick). openiw2: the original's cgame compares the counter of each new player state with the previous snapshot's, which
+a restart does not empty; TODO(spec): whether the original's restart can show a damage frame at all. A level instance has a number (`World::instanceId()`, new for every World built, also
 the one a restart builds in the same object): client data that points into a level is keyed by it, never by the World's
 address, so a body or cache built for the old level cannot be reached from the new one; the caches also tie themselves to the
 instance on every use (`ClientLevelCaches::bind`), whatever the order of the restart's detection and the frame's work. The old
