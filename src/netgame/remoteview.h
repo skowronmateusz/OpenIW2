@@ -109,7 +109,11 @@ public:
     void apply(game::World& w, const net::ClientSnapshot& snap, const std::map<int, std::string>& configstrings,
                int self, int64_t worldTimeMs, PredictedAmmo* predicted = nullptr);
     // Other players' weapons and their entity events (docs/spec/net.md section 13): each new event of a player's event ring
-    // is played once (World::mpRemotePlayerEvent). Call once per received snapshot.
+    // is played once (World::mpRemotePlayerEvent). Call with the newer snapshot of the drawn pair (the cgame checks a
+    // snapshot's events when it becomes the next one of the drawn pair, MP 0x4dfc4e -> 0x4e1a90): the shots, reloads and
+    // steps of the others are then paced by the drawn time, as their bodies are, not by the arrival of the snapshots
+    // (a burst of late snapshots does not play its events at once). A snapshot that is not newer than the last one
+    // given plays nothing.
     void playerEvents(game::World& w, const net::ClientSnapshot& snap, const std::map<int, std::string>& configstrings, int self);
     // The damage feedback of the player states of `snaps` (oldest first; those already seen are skipped): the server
     // clears damageCount in every frame without damage, so only the snapshots of the damage's own frame carry it, and

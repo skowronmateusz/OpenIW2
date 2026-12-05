@@ -92,13 +92,23 @@ public:
     int reliableAcknowledged() const { return reliableAcknowledged_; }
 
     // Client clock (docs/spec/net.md section 10, "Client time"): the client's server time now = real time + the
-    // time delta, never earlier than the last value given. It is the serverTime of a user command created now and
-    // the time the other entities are drawn at, so the server's antilag (docs/spec/mp-hud.md "Antilag") sees what
-    // the player saw. Marks the clock as extrapolating when it reaches the newest snapshot's time - 5 ms.
+    // time delta, never earlier than the last value given. It is the serverTime of a user command created now and,
+    // but for the draw lag (drawTime below), the time the other entities are drawn at, so the server's antilag
+    // (docs/spec/mp-hud.md "Antilag") sees what the player saw. Marks the clock as extrapolating when it reaches the
+    // newest snapshot's time - 5 ms.
     int commandTime(int64_t nowMs) const;
-    int renderTime(int64_t nowMs) const { return commandTime(nowMs); }
     // The part of the last client time below the millisecond (the even clock; 0 with the plain rule).
     double timeFraction() const { return clock_.fraction(); }
+    // The drawn time (docs/spec/net.md section 10 "Drawn time"): the time everything taken from the snapshots is
+    // drawn at (the other players, missiles, turrets, the followed view). The client time above with its part below
+    // the millisecond and subMs (the part of the frame's real time below the millisecond); on a path that leaves the
+    // client without snapshots for a while it stops kExtrapolateMs past the newest one and then closes its lag behind
+    // the client time gradually instead of leaping. Once per drawn frame, with a time that does not go back.
+    double drawTime(int64_t nowMs, double subMs = 0.0) const;
+    // The same in whole milliseconds.
+    int renderTime(int64_t nowMs) const { return static_cast<int>(drawTime(nowMs)); }
+    // How far the drawn time lies behind the client time, ms.
+    double drawLagMs() const { return clock_.drawLag(); }
     // Past the newest snapshot (docs/spec/net.md section 10 "Past the newest snapshot"): how far the drawn time t lies
     // past it, at most kExtrapolateMs (0 when it is not past it).
     static constexpr int kExtrapolateMs = 30;

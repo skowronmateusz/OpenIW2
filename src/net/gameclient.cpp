@@ -43,6 +43,8 @@ GameClient::GameClient() {
     if (std::getenv("IW2_CLOCK_PLAIN")) clock_ = ClientClock{0, 0};
     if (const char* e = std::getenv("IW2_SNAPS")) snaps = std::atoi(e); // docs/debug-flags.md
     if (const char* spread = std::getenv("IW2_CLOCK_SPREAD")) clock_.spreadMs = std::atoi(spread); // docs/debug-flags.md
+    if (const char* gap = std::getenv("IW2_CLOCK_STRETCHGAP")) clock_.stretchGapMs = std::atoi(gap); // docs/debug-flags.md
+    if (const char* lag = std::getenv("IW2_CLOCK_DRAWLAG")) clock_.maxDrawLagMs = std::atoi(lag);     // docs/debug-flags.md
 }
 GameClient::~GameClient() = default;
 
@@ -100,6 +102,12 @@ int GameClient::commandTime(int64_t nowMs) const {
     // gamestate), as the original client's cleared state does.
     if (!latest_.valid) return clock_.floor();
     return clock_.time(nowMs, latest_.serverTime);
+}
+
+double GameClient::drawTime(int64_t nowMs, double subMs) const {
+    const int t = commandTime(nowMs);
+    if (!latest_.valid) return static_cast<double>(t);
+    return clock_.draw(subMs, latest_.serverTime, kExtrapolateMs);
 }
 
 void GameClient::adjustTimeDelta(int& delta, bool& extrapolated, int& clientTimeFloor, int snapTime, int oldSnapTime,

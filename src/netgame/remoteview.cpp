@@ -119,8 +119,9 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
 }
 
 void RemoteView::playerEvents(game::World& w, const net::ClientSnapshot& snap, const std::map<int, std::string>& cs, int self) {
-    if (!snap.valid || snap.messageNum == lastEventSnapshot_) return;
-    lastEventSnapshot_ = snap.messageNum;
+    // Only a snapshot newer than the last one checked (as turretEvents): the caller hands the drawn pair's newer
+    // snapshot, and an older ring would play its last events again.
+    if (!snap.valid || !newerSnapshot(snap.messageNum, lastEventSnapshot_, eventSeq_)) return;
     // A killcam starting or ending swaps the puppets' rings between the live and the archived ones (docs/spec/mp-hud.md
     // "The recorded view state"): the first rings of the other side are a new start, not missed events.
     const bool follow = following(snap);

@@ -335,6 +335,7 @@ void dm(fs::Vfs& vfs) {
         view.playSound = [&](const std::string& a, const game::Vec3* o, float*, int) { viewSounds.push_back({a, o != nullptr}); return 0; };
         g.host.playSound = [&](const std::string& a, const game::Vec3* o, float*, int) { hostSounds.push_back({a, o != nullptr}); return 0; };
         bool ringStep = false;
+        net::ClientSnapshot midRun, lastRun;
         for (int i = 0; i < 80; ++i) {
             g.cmds[0].forwardmove = 127;
             if (i % 40 == 0) g.cmds[0].angles[1] = angleShort(float(i * 4.5f));
@@ -348,7 +349,22 @@ void dm(fs::Vfs& vfs) {
                     }
                 view.mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 1.0f, b));
                 rv.playerEvents(view, *snap, g.clients[1]->configstrings, b);
+                if (i == 50) midRun = *snap;
+                lastRun = *snap;
             }
+        }
+        // The events are those of the snapshot given, each once, in the snapshots' order (the front end gives the
+        // drawn pair's newer snapshot, docs/spec/net.md section 13): the same snapshot again plays nothing, and neither
+        // does an older one (its ring's last events would play again; they did before the order was checked).
+        {
+            CHECK(midRun.valid && lastRun.valid && lastRun.messageNum > midRun.messageNum);
+            const size_t played = viewSounds.size();
+            rv.playerEvents(view, lastRun, g.clients[1]->configstrings, b);
+            CHECK(viewSounds.size() == played);
+            rv.playerEvents(view, midRun, g.clients[1]->configstrings, b);
+            CHECK(viewSounds.size() == played);
+            rv.playerEvents(view, lastRun, g.clients[1]->configstrings, b);
+            CHECK(viewSounds.size() == played);
         }
         g.cmds[0].forwardmove = 0;
         auto heard = [](const std::vector<std::pair<std::string, bool>>& v, const std::string& prefix) {

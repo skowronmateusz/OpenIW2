@@ -324,10 +324,20 @@ and angles (lerpAngles, +0x1f8) become the pose's, and a point trace (0x4de690, 
 the place at the turret's height down to the place keeps the body from being drawn through the world below the gun.
 openiw2: `World::mpTurretPlace` (server and drawn variant), called by the turret think of a multiplayer client
 (`World::thinkPlayerTurret`, the origin and the angles) and after the pose in `World::mpPlayersFrame` (the angles on the host,
-which the bots' and network clients' moves set from the view; the origin and angles of a network client's puppet). A client
+which the bots' and network clients' moves set from the view). A network client's puppet is not placed by the client: it is
+drawn at the origin and the angles of its entity state, which are the server's pose place (the rule above, run in the
+server's turret think) and are drawn between the snapshots like every player's. The client poses its own copy of the body
+once per world frame (50 ms), not once per drawn frame as the original does; placed from that pose in the world frames
+(as openiw2 did before) and drawn at the entity state's origin in the frames between, the body jumped between the two
+places every 50 ms while they differed: in the frames in which a client gets on a gun and the server's origin is still on
+its way there (measured 16 units apart, 0.4 % of all drawn frames of the moving players of a 12-bot game with a step of
+more than twice their speed, none after). Placed from the pose in every drawn frame instead, a gunner who sweeps the
+gun turned in steps (measured in the same game: 378 drawn frames in 55 s in which his yaw step changed by more than 3
+degrees, against 2 at the entity state's place). A client
 without a body animation (no multiplayer tree, headless tools) is held 34 units behind the gun as in single player.
 Test `tests/test_mpgunner.cpp` (a bot on a sandbag MG42 and on a .30 cal of mp_carentan: hands at the grips, behind the gun,
-on the ground, hit at the head; the watcher's puppet at the server's place).
+on the ground, hit at the head; the watcher's puppet at the server's place, its hands at the grips of the watcher's copy of
+the gun, and left at its entity state's place by a world frame).
 
 The stance of a gunner is the turret's: the movement takes it from the eFlags turret bits (docs/spec/pmove.md "Stance requests", case 3),
 so a client that lay down before it got on, or asks for prone on it, is drawn and hit standing behind a standing gun, at the gun, not

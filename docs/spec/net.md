@@ -690,7 +690,9 @@ to 0.9 % with the fraction). The even clock below adds its own part below the mi
   openiw2 raised such a command to the previous + 1 ms before, so while the clock was held (an average step
   towards a lower target) the commands ran ahead of it and the server ran the player in slow motion.
 - User commands carry that same clientTime as `serverTime` (never decreasing; equal times are possible), so the server's antilag rewind
-  (docs/spec/mp-hud.md "Antilag") puts the other players where this client saw them when it fired.
+  (docs/spec/mp-hud.md "Antilag") puts the other players where this client saw them when it fired. openiw2 draws
+  what comes from the snapshots at the drawn time ("Drawn time" below), which is this time except for a moment after
+  the snapshots stopped coming; the commands keep the clock's time.
 
 ### Client time: the even clock
 
@@ -730,15 +732,23 @@ The even clock keeps the 1.3 rule's reset and replaces the rest (`ClientClock`, 
   of at most 40 ms (`spreadMs`) stay within. The target delta is `best - interval - cover - 3 ms`: the clock runs one
   interval behind the arrivals, plus the path's usual jitter, plus a margin. The few snapshots later than `cover` are
   drawn past the newest snapshot for a moment ("Past the newest snapshot" below).
-- Late stretches. A delay over 40 ms is not jitter: it counts only while the window holds two separate stretches
-  (200 ms or more apart) of such snapshots, and then `cover` is the largest delay of the window, at most 100 ms
-  (`maxBehindMs`). A single late burst, or the first snapshots of a level, do not move the clock (the plain rule
+- Late stretches. A delay over 40 ms is not jitter: it counts only on a path that keeps having such snapshots, and
+  then `cover` is the largest delay of the window, at most 100 ms (`maxBehindMs`). A stretch is a run of late
+  snapshots. A path keeps having them when the window holds two stretches 200 ms or more apart, or three
+  (`orderStretches`) that follow each other sooner and are told apart by order: 50 ms (`stretchGapMs`) or more after
+  the last late snapshot, with a snapshot that was not late in between (what a radio held back while it was off its
+  channel arrives at once, the oldest first, and the last of it is not late; its next stay off the channel is
+  another stretch). A single late burst, or the first snapshots of a level, do not move the clock (the plain rule
   stepped half way back and forward again). 40 ms is above what a client's own frames add when only read times are
-  known (up to 17 ms at 60 frames a second, 33 ms at 30).
+  known (up to 17 ms at 60 frames a second, 33 ms at 30). The order rule is for the scan storms measured under
+  "Drawn time" below (dark stretches of 100 to 158 ms with 17 to 40 ms between them for 2.7 s): counted only 200 ms
+  apart such a storm is one stretch, the cover never engaged, and the clock ran past the newest snapshot in every
+  dark stretch.
 - Slew. The delta is a fraction and moves towards the target while the clock is read, by `difference / 250 ms` per
   millisecond, at most 10 % slower or 5 % faster than real time. Nothing is stepped: the clock never stands or leaps,
-  and its time moves by the frame's real length in every frame. The drawn time is that time with its part below the
-  millisecond (and the frame's own, "Client time" above); the commands carry the whole milliseconds.
+  and its time moves by the frame's real length in every frame. The drawn time ("Drawn time" below) is that time
+  with its part below the millisecond (and the frame's own, "Client time" above) while the snapshots keep coming;
+  the commands carry the whole milliseconds.
 - Reset. As in the 1.3 rule, decided with the snapshot's own arrival: more than 500 ms from where this snapshot alone
   would put the clock (`offset - interval - 3`) sets the delta there, empties the window and puts the clock floor at
   the snapshot's time.
@@ -748,9 +758,11 @@ The even clock keeps the 1.3 rule's reset and replaces the rest (`ClientClock`, 
 gives 6 to 9; a client at 30 frames a second with read times and with arrival times, 82 and 53 ms behind the newest
 snapshot at most; jitter of 0 to 12 ms; one lost snapshot. `burstyClockTests`: 220 ms dark out of every 520 ms, the
 plain rule stands in 24 and leaps in 5 of 750 frames and is past the newest snapshot in 112, the even clock without
-the 100 ms limit in none; one dark stretch; a client frame of one second; spikes of 85 ms) and tests/test_mplag.cpp
+the 100 ms limit in none; one dark stretch; a client frame of one second; spikes of 85 ms. `stormClockTests`: the
+scan storms, see "Drawn time") and tests/test_mplag.cpp
 profiles `radio` and `spike` (the same paths between a real server and two clients; `radio` fails when the command
 clock stands or leaps in a frame, `spike` when the watching client draws the walking one held and then moved at once).
+`IW2_CLOCK_STRETCHGAP=<ms>` sets `stretchGapMs` (a value out of reach gives the rule of stretches 200 ms apart only).
 
 Measured with tests/test_mplag.cpp (a real server, two clients at 125 frames a second, 20 snapshots a second, 30 s per
 run; "seen" is the time between the walking client drawing himself at a place and the other client drawing him there,
@@ -780,7 +792,8 @@ client draws its result later by the window. So both are limited now: the window
 `spike` and `radio` relay profiles still pass and the clock never stands or leaps; the 220 ms dark stretches out of
 every 520 ms are only partly smoothed: the clock runs past the newest snapshot in 130 of 750 frames there (112 with
 the plain rule, none without the limit) and the hold covers 100 of the 220 ms. Against the same server, the client
-with the limit drew the others 73 ms before the newest snapshot.
+with the limit drew the others 73 ms before the newest snapshot. Since the drawn time ("Drawn time" below) the lag
+behind the clock comes on top of the window's 100 ms while a path keeps stopping the drawn time, 150 ms at most.
 
 The figures of this and the next two paragraphs were measured with the earlier form of the clock (the 1.3 rule fed
 through a delay window with the same 1500 ms, 40 ms and 100 ms, its steps spread over time); they are what the 40 ms
@@ -804,12 +817,95 @@ path itself while its ping had spikes up to 96 ms, with the 40 ms limit: 69 of 1
 1 step, drawn 97 ms before the newest snapshot (the wired client 38 ms as before). On the quiet radio path the limit
 changes nothing (134 s: both clients drawn 36 ms before the newest snapshot, no step).
 
+### Drawn time
+
+openiw2 (`ClientClock::draw`, `GameClient::drawTime`; no 1.3 counterpart). The clock above is the command time. What
+is drawn from the snapshots (the other players, the trajectories, the followed view, the entity events of the drawn
+pair) is drawn at the drawn time:
+- It is the clock's time (with the parts below the millisecond) while the snapshots keep coming.
+- It never passes the newest snapshot's time + 30 ms (`GameClient::kExtrapolateMs`, "Past the newest snapshot"
+  below): nothing is known past that, so it stops there while the clock runs on. The difference is the draw lag.
+- When snapshots come again it does not leap to the clock. It goes on from where it stood and closes the lag by a
+  tenth of the clock time that passes (`drawCatchRate`: everything drawn runs 10 % faster for ten times the lag),
+  and it never goes back. Drawn at the clock, a player who was held is moved in one frame by all he walked meanwhile.
+- The lag is at most 150 ms (`maxDrawLagMs`): with snapshots that stay away longer the drawn time follows the clock
+  that far behind, so nothing drawn waits longer than that. A set clock (the first snapshot of a level, a reset)
+  starts without a lag.
+- The commands carry the clock's time, not the drawn time: the own movement and its prediction do not depend on the
+  lag. While there is a lag the server's antilag rewind ("Antilag", docs/spec/mp-hud.md) puts the others where
+  they were at the command's time, which is ahead of where this client draws them by lag x their speed (15 units at
+  100 ms and a 150 units/s walk; at most 150 ms). That is the same mismatch a held player has without the lag (he
+  is drawn where he was up to the whole dark stretch ago). After one stop it lasts ten times the lag. On a path
+  that keeps stopping the drawn time (dark stretches longer than the cover and the 30 ms, one after the other) the
+  lag stays for as long as that goes on: in the `radio` profile below the drawn time lies 151 ms before the newest
+  snapshot instead of 103. So what is drawn from the snapshots can be up to the cover (100 ms) plus the lag
+  (150 ms) behind the least delayed snapshots, and the last 150 ms of that are not covered by the antilag.
+`IW2_CLOCK_DRAWLAG=0` draws at the clock as before (the limit of the lag set to 0).
+
+Measured (a dedicated server on a wired Mac, the client on Wi-Fi in the same LAN, mp_carentan dm with 12 bots, the
+client watching at 120 frames a second with 60 snapshots a second, 62 s): the client's radio left its channel in
+storms, every 13.9 s about 17 times in a row for 100 to 158 ms with 17 to 40 ms between (a ping from the client to the
+server or to the gateway showed 3 ms and, in the same rhythm, 40 to 140 ms for about 2.5 s; from the server to the
+gateway 0 to 1 ms). 29 % of the frames lay within 400 ms of an arrival gap over 60 ms. In those frames the moving
+players stood in 14.5 % of the frames and moved by more than twice their speed in 4.3 %; their speed was more than
+30 % off in 23.7 % (outside those stretches: 0.02 %, 0.16 % and 1.1 %, as on a listen server). The server's frames
+were on time (late by 2 ms at most).
+The same storms through the relay of tests/test_mplag.cpp (profile `scanreal`) in front of a real client, 56 s, the
+frames within the late stretches (24 % of all):
+
+| | stood | step over twice the speed | speed off by over 30 % | yaw step change, 99 % |
+|---|---|---|---|---|
+| drawn at the clock, stretches 200 ms apart | 16.4 % | 6.0 % | 27.6 % | 21.6 deg |
+| stretches by order, drawn time | 1.3 % | 0.3 % | 4.8 % | 5.0 deg |
+
+The draw lag was 4.1 ms on the average over the run (over 1 ms in 11 % of the frames, 97 ms at most); the drawn time
+lay 19 ms before the newest snapshot at the median and 112 ms in one frame of twenty (the cover of the late stretches,
+which lasts for the window after a storm). What still stands: the part of a dark stretch that the cover (100 ms) and
+the 30 ms do not bridge. Outside the storms the clock changed nothing (0.05 to 0.06 % stood in both runs). On a quiet
+path between the same two machines the lag was 0 in every frame of 56 s. (The storms themselves were gone from the
+radio path when the change was ready, so the path itself was measured only before; the relay run drawn at the clock
+reproduces its figures: 16.4 against 14.5 % stood, 6.0 against 4.3 % stepped.)
+What the order rule costs on paths without storms, from a simulation of the clock alone (60 snapshots a second, 120
+frames a second, 60 s; "behind" is the drawn time behind the server's time on the average, "stood" and "leapt" count
+the frames of 6900 in which the drawn time did so):
+
+| path | before: behind / stood / leapt | now: behind / stood / leapt |
+|---|---|---|
+| the scan storms | 30 ms / 579 / 77 | 55 ms / 81 / 0 |
+| jitter 0..5 ms | 25 / 0 / 0 | 25 / 0 / 0 |
+| 40 ms, jitter +-10, 2 % held 15..35 ms more | 51 / 0 / 0 | 52 / 0 / 0 |
+| jitter 0..60 ms, even | 64 / 0 / 0 (past the newest snapshot in 1061) | 80 / 0 / 0 (in none) |
+| delays with an exponential spread, 33 ms on the average, 200 at most | 87 / 1548 / 316 | 135 / 236 / 0 |
+| the same with 60 ms on the average | 123 / 3352 / 492 | 169 / 511 / 0 |
+
+So a path whose delays vary by more than 40 ms again and again (the last three rows) is drawn up to 50 ms later than
+before: single late snapshots a few times a second now count as stretches, where they had to be 200 ms apart. No
+relay profile covers such a path; the price was accepted for what it removes (the stops and leaps of the same rows).
+
+The existing relay profiles, 10 s each, before and after ("seen" median; the drawn time before the newest snapshot):
+`wan` 139 to 146 ms and 20 ms before, 135 to 145 ms and 22 ms after; `spike` 195 and 82 before, 199 to 202 and 85 to 90 after;
+`loopback` 37 and 15, 39 and 14. `radio` (220 ms dark out of 520): the walking player stood in 202 of 724 drawn frames
+and stepped in 43 before, 159 of 761 and 29 after, drawn 151 ms before the newest snapshot instead of 103 (the lag
+added to the cover); what is left there is his own commands arriving in bursts.
+Tests: tests/test_net_gameclient.cpp (`stormClockTests`: the storms above at 60 snapshots a second and 8 ms frames, 60
+s; drawn at the clock with stretches 200 ms apart the drawn time stands in 598 frames of 7187 and leaps in 77, by
+order alone in 277 and 39, the drawn time in 79 and none, its largest step 8.8 ms, the lag 6.6 ms on the average and
+106 ms at most; the lag closed 2 s after a storm; two dark stretches in a row leave the cover alone, three take it
+to the limit; snapshots late by a random time, 33 ms on the average: drawn at the clock 19 leaps in 60 s, the drawn
+time none and never back; one dark stretch; snapshots that stop for good: held at + 30 ms,
+then 150 ms behind the clock; a restart clears it. `pastNewestTest`: the drawn time stops at + 30 ms while the
+command time goes on) and tests/test_mplag.cpp profile `scan` (ctest `mplag_scan`, 20 s: the storms every 6 s on
+the watching client's path between a real server and two clients: fails when the watcher draws the walking player with a step that makes up for
+held frames more than once per 10 s, or without a move in more than 6 % of the frames; drawn at the clock it stood
+in 16 to 20 % and stepped 9 to 21 times in 10 to 20 s).
+
 ### Past the newest snapshot
 
 openiw2 (no 1.3 counterpart; "Client time" above: the 1.3 client holds a player where the newest snapshot has him).
 While the drawn time lies past the newest snapshot (a snapshot later than the clock's `cover`, a lost one), the other
 players are drawn on along the velocity their entity carries (pos.trDelta), for at most 30 ms
-(`GameClient::kExtrapolateMs`); after that they are held as before. The next snapshot continues from there when the
+(`GameClient::kExtrapolateMs`); the drawn time stops there ("Drawn time" above), so after that they are held. The
+next snapshot continues from there when the
 player kept his velocity; when he turned or stopped, the drawn place is off by at most the distance he covers in that
 time (5.7 units at 190 units/s) for the frames until the snapshot comes. A dead player and the followed view of a
 spectator are not moved. The commands carry the clock's time as always, and the server's antilag rewind takes the
@@ -849,8 +945,10 @@ by the size of his late stretches and runs them on an even schedule.
   value lies more than 40 ms below the highest one of the 500 ms before it (not of the whole window as on the client:
   the command times follow the client's clock, which slides by tens of milliseconds over seconds after the first
   snapshot of a level or when it moves behind a path's late stretches, and that is not a delay of the path). Two separate
-  stretches of late packets (200 ms or more apart) within 1500 ms make the path bursty; the window is looked at once
-  per server frame. Packets read after a pause of more than 30 ms between two socket reads (a long frame of the
+  stretches of late packets (200 ms or more apart) within 1500 ms make the path bursty, and so do three stretches
+  told apart by order (50 ms or more after the last late packet, with a packet that was not late in between: the
+  rule of the client's clock, "Client time: the even clock" above, for the same scan storms); the window is looked
+  at once per server frame. Packets read after a pause of more than 30 ms between two socket reads (a long frame of the
   server itself) are left out. The receive time of a packet that came during a poll's wait is its arrival (the time
   of the wait's start plus the time to the read minus the packet's age from the socket's receive timestamp,
   `net::packetArrivalMs`); one that was waiting already gets the poll's time. Before, every packet of a poll got the
@@ -889,6 +987,21 @@ was measured; a listen server reads its socket once per drawn frame, so a host b
 every packet out (the 30 ms rule) and never holds.
 A long frame of the client itself is no late packet: the packet after it carries a command with the client's time of
 the moment it was sent, so nothing is held (`playoutTests`: 300 ms without a packet, twice).
+Scan storms on the walking client's path (tests/test_mplag.cpp profile `scana`, 20 s, a storm every 6 s; the watcher's
+path even; two to four runs each): with the stretches counted 200 ms apart the server held nothing in the storms,
+and the watcher drew the walking player without a move in 16 to 30 % of the frames and with a step in 4 to 8 % (13 to
+16 units at most); by order the hold starts with the third dark stretch of each storm: 3 to 5 % without a move, 2 to
+3 % with a step (6 to 8 units at most).
+What is left is the part of the dark stretches over the 100 ms of the hold. `playoutTests` has the same storms: of
+550 server frames the player got next to nothing in 161 and more than two frames' commands in 85 without the order
+rule, in 44 and 16 with it.
+The player in the storms pays for it with later answers to his own commands, not with corrections of his view
+(measured: a real client that walks and turns for 64 s in a 12-bot game through the relay's `scanreal` storms, 27 % of
+its frames in late stretches): without the order rule the server held nothing, the newest command of the client was
+23 / 122 / 168 ms ahead of the last one the server had answered (p50 / p95 / p99) and the prediction replayed 3 / 15 /
+20 commands per frame; with it 31 % of the snapshots were sent with a hold (100 ms at most), the answers were 25 /
+180 / 240 ms behind and 3 / 22 / 29 commands were replayed. The view was corrected by more than 1 unit once
+without the rule (4.7 units) and twice with it (5.8 and 3.6 units).
 Tests: tests/test_net_server.cpp (`playoutTests`: 85 ms
 dark out of every 500 ms, the last command run moves on by 0 to 104 ms per server frame on arrival and by 48 to 56 ms
 with the hold; an even path never holds, nor one whose client clock slides by 60 ms in 2 s; the hold runs down when
@@ -953,7 +1066,8 @@ A snapshot goes to every active client after each game frame (the message pass f
 server time, so their serverTimes are spaced by the frame, 50 ms at sv_fps 20, and a late server frame yields one
 snapshot with the caught-up time, never two with the same time). A client that asks for more gets snapshots between the frames
 ("Snapshot rate" below). openiw2 sends a message every second to a client
-whose host stopped stepping its world (its pending server commands). `TODO(spec)`: the `snaps` / rate limits.
+whose host stopped stepping its world (its pending server commands). The `snaps` and rate limits of a client that
+is not on the LAN are in section 4a ("Cadence").
 
 ### Snapshot rate
 
@@ -1764,6 +1878,19 @@ grenade suicide, 0xc6 obituary (as used in section 11). A player's events travel
 (`eventSequence` +164, `events[4]` +168, `eventParms[4]` +184, as in the Quake III entity state): openiw2 sends fire
 (0x9e / 0xa0) for every player that shoots (host, bots, network players) and for network players also melee swipe and
 fire, throw and suicide; the parameter is the weapon byte above (`TODO(spec)`: the original's parameters).
+The network client plays the other players' rings from the newer snapshot of the drawn pair (`RemoteView::playerEvents`;
+the cgame's event check runs when a snapshot becomes the next one of the drawn pair, section 11, MP 0x4dfc4e ->
+0x4e1a90), so their shots, reloads and steps are paced by the drawn time as their bodies are. Before, they were played
+from the newest snapshot when it arrived: a burst of late snapshots played its events at once, ahead of the drawn
+bodies. A snapshot not newer than the last one checked plays nothing (an older ring would play its last four events
+again), a much older number (a new connection) starts the rings afresh; tests/test_mpnetcombat.cpp. The temporary
+event entities (bullet hits, explosions, script sounds, obituaries) are still played from the newest snapshot when it
+arrives (`RemoteView::apply`), ahead of the drawn time by one snapshot interval, the clock's cover and the draw lag
+(17 to 20 ms on an even path with 60 snapshots a second; a shot's impact is then shown that much before its sound
+and flash, in a storm up to the cover plus the lag). The original checks them in the same routine as the rings.
+openiw2 leaves them where they are for now: played from the drawn pair they would have to be collected from every
+snapshot the pair passes (an event entity lives for a few snapshots and the pair can step over them in a long
+frame), which the newest-snapshot path does not need.
 The weapon's state changes add their events too, for every player (host, bots, network players): reload 0x96 / 0x97 on
 entering the reload state (0x97 for a bullet weapon with an empty clip), 0x98 / 0x99 on entering the reload start / end
 states of a segmented reload, 0xa1 on entering the rechamber state (the bolt of the bolt-action rifles after each shot),

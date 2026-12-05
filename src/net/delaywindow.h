@@ -15,6 +15,11 @@ public:
     int windowMs = 1500;
     int spreadMs = 40; // a message this much later than the window's least delayed one is late
     int gapMs = 200;   // late messages this far apart are separate stretches
+    // ... and so are late messages this far apart with a message that was not late between them (what a radio held
+    // back while it was off its channel arrives at once and the last of it is not late; its next stay off the channel
+    // is another stretch, however soon it follows; docs/spec/net.md section 10 "Client time: the even clock").
+    int stretchGapMs = 50;
+    int orderStretches = 3; // that many of those make a path that keeps delivering late (two of the gapMs kind do)
 
     void clear() { offsets_.clear(); }
     // offset = the message's own time - its receive time: only differences count, a lower value is a later message.
@@ -37,19 +42,24 @@ public:
         for (const auto& o : offsets_) w = std::min(w, o.second);
         return w;
     }
-    // A path that keeps delivering late: the window holds two separate stretches of late messages. A single late
-    // burst (or ordinary jitter below spreadMs) is not one.
+    // A path that keeps delivering late: the window holds two separate stretches of late messages gapMs apart, or
+    // orderStretches of them told apart by order. A single late burst (or ordinary jitter below spreadMs) is not one.
     bool bursty() const {
         if (windowMs <= 0 || offsets_.empty()) return false;
         const int limit = best() - spreadMs;
-        int stretches = 0;
+        int apart = 0, inOrder = 0;
         int64_t lastLate = INT64_MIN / 2;
+        bool inTimeSince = false;
         for (const auto& o : offsets_)
             if (o.second < limit) {
-                if (o.first - lastLate >= gapMs) ++stretches;
+                if (o.first - lastLate >= gapMs) ++apart, ++inOrder;
+                else if (inTimeSince && o.first - lastLate >= stretchGapMs) ++inOrder;
                 lastLate = o.first;
+                inTimeSince = false;
+            } else {
+                inTimeSince = true;
             }
-        return stretches >= 2;
+        return apart >= 2 || inOrder >= orderStretches;
     }
 
     // The same against a moving reference, for a sender whose own clock is adjusted while it runs (a client's command
@@ -64,8 +74,9 @@ public:
         Stats st;
         if (offsets_.empty()) return st;
         std::deque<std::pair<int64_t, int>> lead; // candidates for the reference: offsets falling towards the back
-        int stretches = 0;
+        int apart = 0, inOrder = 0;
         int64_t lastLate = INT64_MIN / 2;
+        bool inTimeSince = false;
         for (const auto& o : offsets_) {
             while (!lead.empty() && lead.front().first <= o.first - referenceMs) lead.pop_front();
             while (!lead.empty() && lead.back().second <= o.second) lead.pop_back();
@@ -73,13 +84,17 @@ public:
             const int late = lead.front().second - o.second;
             st.lateness = std::max(st.lateness, late);
             if (late > spreadMs) {
-                if (o.first - lastLate >= gapMs) ++stretches;
+                if (o.first - lastLate >= gapMs) ++apart, ++inOrder;
+                else if (inTimeSince && o.first - lastLate >= stretchGapMs) ++inOrder;
                 lastLate = o.first;
+                inTimeSince = false;
+            } else {
+                inTimeSince = true;
             }
         }
         while (lead.size() > 1 && lead.front().first <= atMs - referenceMs) lead.pop_front();
         st.reference = lead.front().second;
-        st.bursty = windowMs > 0 && stretches >= 2;
+        st.bursty = windowMs > 0 && (apart >= 2 || inOrder >= orderStretches);
         return st;
     }
 

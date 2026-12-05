@@ -58,6 +58,7 @@ bool ClientClock::evenSnapshot(int snapTime, int oldSnapTime, bool first, int64_
         time_ = static_cast<double>(snapTime);
         floor_ = snapTime;
         extrapolated_ = false;
+        drawLag_ = 0, drawClock_ = drawn_ = -1;
         return true;
     }
     // A snapshot the client itself read late (a long frame) says nothing about the path.
@@ -75,6 +76,7 @@ bool ClientClock::evenSnapshot(int snapTime, int oldSnapTime, bool first, int64_
             time_ = static_cast<double>(snapTime);
             floor_ = snapTime;
             extrapolated_ = false;
+            drawLag_ = 0, drawClock_ = drawn_ = -1;
             return true;
         }
     }
@@ -95,24 +97,31 @@ bool ClientClock::evenSnapshot(int snapTime, int oldSnapTime, bool first, int64_
     }
     // How much later than that the others came. The clock runs behind by the delay that coverPercent of them stayed
     // within (ordinary jitter; the few beyond it are drawn past the newest snapshot for a moment). Delays over
-    // spreadMs count only on a path that keeps having them (two stretches 200 ms or more apart in the window): then
-    // the largest one, up to maxBehindMs.
+    // spreadMs count only on a path that keeps having them: then the largest one, up to maxBehindMs. A stretch is a
+    // run of late snapshots. Two stretches 200 ms or more apart in the window are such a path. So are orderStretches
+    // (three) stretches that follow each other sooner: stretchGapMs or more after the last late snapshot, with a
+    // snapshot that was not late in between (what a radio held back while it was off its channel arrives at once,
+    // the oldest first, and the last of it is not late; its next stay off the channel is another stretch).
     std::vector<int> small;
-    int large = 0, stretches = 0;
+    int large = 0, apart = 0, inOrder = 0; // late stretches 200 ms apart; and those told apart by order as well
     int64_t lastLargeAt = -1;
+    bool intimeSince = false;
     for (const Arrival& a : arrivals_) {
         const int late = best - a.offset;
         if (late <= spreadMs) {
             small.push_back(late);
+            intimeSince = true;
             continue;
         }
         large = std::max(large, late);
-        if (lastLargeAt < 0 || a.atMs - lastLargeAt >= 200) ++stretches;
+        if (lastLargeAt < 0 || a.atMs - lastLargeAt >= 200) ++apart, ++inOrder;
+        else if (intimeSince && a.atMs - lastLargeAt >= stretchGapMs) ++inOrder;
         lastLargeAt = a.atMs;
+        intimeSince = false;
     }
     std::sort(small.begin(), small.end());
     int cover = small.empty() ? 0 : small[std::min(small.size() - 1, small.size() * static_cast<size_t>(coverPercent) / 100)];
-    if (stretches >= 2) cover = std::max(cover, std::min(large, maxBehindMs));
+    if (apart >= 2 || inOrder >= orderStretches) cover = std::max(cover, std::min(large, maxBehindMs));
     cover_ = cover;
     interval_ = nominal;
     target_ = static_cast<double>(best - nominal - cover - safetyMs);
@@ -157,9 +166,35 @@ bool ClientClock::snapshot(int snapTime, int oldSnapTime, bool first, int64_t no
         delta_ = snapTime - static_cast<int>(nowMs);
         floor_ = snapTime;
         extrapolated_ = false;
+        drawLag_ = 0, drawClock_ = drawn_ = -1;
         return true;
     }
-    return adjust(delta_, extrapolated_, floor_, snapTime, oldSnapTime, nowMs);
+    const bool set = adjust(delta_, extrapolated_, floor_, snapTime, oldSnapTime, nowMs);
+    if (set) drawLag_ = 0, drawClock_ = drawn_ = -1;
+    return set;
+}
+
+double ClientClock::draw(double subMs, int newestSnapTime, int holdPastMs) {
+    const double clock = (windowMs > 0 ? time_ : static_cast<double>(floor_)) + subMs;
+    // No snapshot, the first frame after the clock was set, or a clock that went back: the drawn time is the clock.
+    if (newestSnapTime < 0 || drawClock_ < 0 || clock < drawClock_ - 1.0) {
+        drawLag_ = 0;
+        drawClock_ = drawn_ = clock;
+        return clock;
+    }
+    // The lag closes by a share of the clock time that passed since the last frame.
+    drawLag_ = std::max(0.0, drawLag_ - drawCatchRate * std::max(0.0, clock - drawClock_));
+    drawClock_ = clock;
+    double t = clock - drawLag_;
+    // Nothing is known past the newest snapshot + holdPastMs: the drawn time stops there and keeps what it is short of
+    // the clock as its lag.
+    if (const double limit = static_cast<double>(newestSnapTime) + holdPastMs; t > limit) t = limit;
+    // A lag that long (the snapshots stayed away for good, or came back much later) is given up at once.
+    if (clock - t > maxDrawLagMs) t = clock - maxDrawLagMs;
+    if (t < drawn_) t = std::min(drawn_, clock); // never back (the part below the millisecond of a standing clock)
+    drawLag_ = clock - t;
+    drawn_ = t;
+    return t;
 }
 
 int ClientClock::time(int64_t nowMs, int newestSnapTime) {

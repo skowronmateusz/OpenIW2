@@ -16,7 +16,13 @@
 // with short spikes: both directions held for 85 ms out of every 500 ms, below the 100 ms at which the 1.3 clock rule
 // steps) fails when B draws the walking A held and then moved at once (A walks about one unit per frame here: more than
 // kMaxDrawnJumps frames with a step over kDrawnJump units, or more than one frame in a hundred without a move;
-// IW2_CLOCK_PLAIN=1 and IW2_CMD_PLAIN=1 give the original's behaviour, which fails). The server's NETTRACE
+// IW2_CLOCK_PLAIN=1 and IW2_CMD_PLAIN=1 give the original's behaviour, which fails). "scan" (a LAN peer whose Wi-Fi
+// radio scans: every 6 s a storm of 17 dark stretches of 100-158 ms with 17-40 ms open between them, on B's path
+// only; not in the default set, ctest runs it as mplag_scan for 20 s) fails when B draws the walking A with a step
+// that makes up for held frames (more than one per 10 s) or without a move in more than kMaxScanStandPercent of the
+// frames; "scana" (the storms on A's path: the server's
+// command hold), "scanboth" and "scanreal" (both paths; storms every 13.9 s as measured) are for measurements and the
+// relay mode. The server's NETTRACE
 // counters (docs/debug-flags.md) are printed. The evenness checks (loopback, spike) leave out the second after each
 // stall of the machine (this process or the server descheduled, see kStallMs): on a busy machine they measured it.
 //
@@ -68,6 +74,7 @@ constexpr float kMaxSnap = 4.0f;
 constexpr float kDrawnJump = 2.5f; // B draws A moved by more than this in one frame of 8 ms (twice the walk; scaled for a
                                    // longer frame of a busy machine)
 constexpr int kMaxDrawnJumps = 3;  // profile spike, per 10 s
+constexpr int kMaxScanStandPercent = 6;  // profile scan: frames in which B draws the walking A without a move
 
 // A stall of the machine: a loop iteration of this process (it aims at its frame time, 8 ms) or a game frame of the
 // server (IW2_NET_TRACE=2 `NETTRACE frame ... late=`) that came more than kStallMs late. This process runs both clients
@@ -198,6 +205,10 @@ struct Profile {
     double blackout = 0;       // per datagram: a stretch of 80-180 ms in this direction loses everything
     bool hold = false;         // the stretch holds the datagrams back instead (a radio that stops sending for a while)
     int darkPeriodMs = 0, darkMs = 0; // both directions held for darkMs out of every darkPeriodMs (a radio off its channel)
+    // A radio that scans (measured on a Wi-Fi client, docs/spec/net.md section 10 "Client time: the even clock"): every
+    // stormPeriodMs it leaves its channel stormCycles times in a row, for 100 to 158 ms each, with 17 to 40 ms on the
+    // channel in between; both directions are held meanwhile. stormLink: the client whose path it is (-1: every client).
+    int stormPeriodMs = 0, stormCycles = 0, stormLink = -1;
 };
 
 struct Relay {
@@ -224,6 +235,30 @@ struct Relay {
     int64_t darkUntil[2] = {};
     int blackouts = 0;
     int sent = 0, lost = 0, reordered = 0;
+    // The scan storms: the times off the channel, made ahead of the clock from their own generator (so they do not
+    // depend on the datagrams), and how many storms began.
+    std::mt19937 stormRng{4711u};
+    std::deque<std::pair<int64_t, int64_t>> stormDark; // [from, to)
+    int64_t stormNext = -1;
+    int storms = 0;
+    int64_t stormHeldUntil(size_t link, int64_t now) {
+        if (prof.stormPeriodMs <= 0 || (prof.stormLink >= 0 && size_t(prof.stormLink) != link)) return 0;
+        if (stormNext < 0) stormNext = now + 2500; // the first one after the clients are in
+        while (stormNext <= now + 1000) {
+            int64_t x = stormNext;
+            for (int i = 0; i < prof.stormCycles; ++i) {
+                const int64_t d = 100 + int64_t(stormRng() % 59u);
+                stormDark.emplace_back(x, x + d);
+                x += d + 17 + int64_t(stormRng() % 24u);
+            }
+            stormNext += prof.stormPeriodMs;
+            ++storms;
+        }
+        while (!stormDark.empty() && stormDark.front().second <= now - 1000) stormDark.pop_front();
+        for (const auto& d : stormDark)
+            if (now >= d.first && now < d.second) return d.second;
+        return 0;
+    }
 
     Relay(const Profile& p, uint32_t seed, uint16_t serverPort) : prof(p), rng(seed) {
         server.ip = 0x7f000001;
@@ -260,6 +295,7 @@ struct Relay {
         int64_t at = std::max(now + delay(now), fifo);
         if (prof.hold) at = std::max(at, dark);
         if (prof.darkPeriodMs > 0 && now % prof.darkPeriodMs < prof.darkMs) at = std::max(at, now - now % prof.darkPeriodMs + prof.darkMs);
+        at = std::max(at, stormHeldUntil(link, now));
         if (uni() < prof.reorder) {
             at += 15 + int(uni() * 20);
             ++reordered;
@@ -755,7 +791,8 @@ struct Run {
         } else {
             const net::ClientSnapshot *a = nullptr, *b = nullptr;
             float frac = 0;
-            if (!c.gc->interpolation(double(c.gc->renderTime(netNow)) + c.gc->timeFraction(), a, b, frac)) return;
+            const double drawT = c.gc->drawTime(netNow); // docs/spec/net.md section 10 "Drawn time"
+            if (!c.gc->interpolation(drawT, a, b, frac)) return;
             const int aNum = netgame::RemoteView::worldSlot(clients[0]->gc->clientNum, c.gc->clientNum);
             if (newSnap && measuring && now - dirChangeMs > 900 && clients[0]->menuStack.empty())
                 for (const auto& p : netgame::RemoteView::players(*last, *last, 0.0f, c.gc->clientNum, c.gc->configstrings)) {
@@ -823,7 +860,7 @@ struct Run {
                 }
             }
             auto drawn = netgame::RemoteView::players(*a, *b, frac, c.gc->clientNum, c.gc->configstrings);
-            netgame::RemoteView::extrapolate(drawn, c.gc->pastNewestMs(double(c.gc->renderTime(netNow)) + c.gc->timeFraction()));
+            netgame::RemoteView::extrapolate(drawn, c.gc->pastNewestMs(drawT));
             for (const auto& p : drawn) {
                 if (p.client != aNum || p.dead || p.hidden) continue;
                 const game::Vec o{p.origin[0], p.origin[1], p.origin[2]};
@@ -844,7 +881,7 @@ struct Run {
                         const float jump = kDrawnJump * float(std::max(dt, 8)) / 8.0f;
                         if (step > jump && step < 200.0f) ++st.drawnJumps;
                         if (step < 200.0f) st.drawnMax = std::max(st.drawnMax, step);
-                        st.drawnLead.push_back(last->serverTime - c.gc->renderTime(netNow));
+                        st.drawnLead.push_back(last->serverTime - int(drawT));
                         // How long ago A drew himself where B draws him now (the whole path: A's commands, the server,
                         // the snapshot, B's clock), on a straight leg.
                         if (now - dirChangeMs > 1500 && step > 0.3f) {
@@ -1071,6 +1108,25 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
         }
     }
     const bool drawnJudged = s.drawnFrames >= int(150 * seconds / 10.0) || s.drawnSkipped == 0;
+    // Scan storms on B's path (docs/spec/net.md section 10 "Drawn time"): B draws the walking A without a step that
+    // makes up for a held frame, and holds him in few frames (the dark stretches are longer than what the clock's
+    // late-stretch cover and the 30 ms past the newest snapshot bridge; drawn at the clock, with the stretches counted
+    // only 200 ms apart, A stood in about 15 % of the frames and leapt after each: IW2_CLOCK_STRETCHGAP=100000000
+    // IW2_CLOCK_DRAWLAG=0 fails here).
+    // (A's spawn decides how much of his walk is free of walls: the scan check asks for fewer frames than spike's.)
+    const bool scanJudged = s.drawnFrames >= int(100 * seconds / 10.0) || s.drawnSkipped == 0;
+    if (prof.name == "scan" && !scanJudged) {
+        std::printf("%s: too few drawn frames away from the machine's stalls: B's drawing of A is not judged in this run\n", prof.name.c_str());
+        notJudged = true;
+    }
+    if (prof.name == "scan" && scanJudged && s.drawnFrames < int(100 * seconds / 10.0)) {
+        std::printf("FAIL %s: too few frames in which B draws the walking A\n", prof.name.c_str());
+        ok = false;
+    }
+    if (prof.name == "scan" && scanJudged && (s.drawnJumps > int(seconds / 10.0) || s.drawnStands * 100 > s.drawnFrames * kMaxScanStandPercent)) {
+        std::printf("FAIL %s: B draws A held and then moved at once in the scan storms\n", prof.name.c_str());
+        ok = false;
+    }
     if (prof.name == "spike" && !drawnJudged) {
         std::printf("%s: too few drawn frames away from the machine's stalls: B's drawing of A is not judged in this run\n", prof.name.c_str());
         notJudged = true;
@@ -1130,7 +1186,9 @@ int main() {
     vfs.mountDirectory(mainDir);
     gStart = nowMs();
     const double seconds = std::getenv("IW2_LAG_SECONDS") ? std::atof(std::getenv("IW2_LAG_SECONDS")) : 10.0;
-    const std::vector<Profile> profiles = {{"loopback", 0, 0, 0, 0.0, 0.0}, {"wan", 40, 45, 10, 0.015, 0.02}, {"wifi", 1, 20, 10, 0.005, 0.0}, {"wifigood", 2, 6, 5, 0.002, 0.0}, {"wifiburst", 2, 25, 15, 0.01, 0.0, 0.004}, {"wifistall", 2, 25, 15, 0.0, 0.0, 0.004, true}, {"radio", 2, 6, 2, 0.0, 0.0, 0.0, false, 520, 220}, {"spike", 2, 4, 2, 0.0, 0.0, 0.0, false, 500, 85}};
+    const std::vector<Profile> profiles = {{"loopback", 0, 0, 0, 0.0, 0.0}, {"wan", 40, 45, 10, 0.015, 0.02}, {"wifi", 1, 20, 10, 0.005, 0.0}, {"wifigood", 2, 6, 5, 0.002, 0.0}, {"wifiburst", 2, 25, 15, 0.01, 0.0, 0.004}, {"wifistall", 2, 25, 15, 0.0, 0.0, 0.004, true}, {"radio", 2, 6, 2, 0.0, 0.0, 0.0, false, 520, 220}, {"spike", 2, 4, 2, 0.0, 0.0, 0.0, false, 500, 85},
+                                           {"scan", 1, 3, 1, 0.0, 0.0, 0.0, false, 0, 0, 6000, 17, 1}, {"scana", 1, 3, 1, 0.0, 0.0, 0.0, false, 0, 0, 6000, 17, 0}, {"scanboth", 1, 3, 1, 0.0, 0.0, 0.0, false, 0, 0, 6000, 17, -1},
+                                           {"scanreal", 1, 3, 1, 0.0, 0.0, 0.0, false, 0, 0, 13900, 17, -1}};
     const char* only = std::getenv("IW2_LAG_PROFILE");
     // IW2_LAG_RELAY=[<server address>:]<server port>: only the relay with the profile (default wifiburst), for real
     // clients (they connect to 127.0.0.1 and the printed port); the server is local unless an address is given.

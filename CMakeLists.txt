@@ -1492,6 +1492,10 @@ if(IW2_TEST_MAIN)
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>")
   # The weapon selection through the same path, with the rate limits of an internet client: A changes its weapon
   # every 150 / 400 ms; the selection must change only by the presses (docs/spec/net.md section 10 "Weapon selection").
+  # The watching client's path with Wi-Fi scan storms (docs/spec/net.md section 10 "Drawn time").
+  add_test(NAME mplag_scan COMMAND test_mplag)
+  set_tests_properties(mplag_scan PROPERTIES TIMEOUT 240 ENVIRONMENT
+    "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=scan;IW2_LAG_SECONDS=20")
   add_test(NAME mplag_weapon COMMAND test_mplag)
   set_tests_properties(mplag_weapon PROPERTIES TIMEOUT 240 ENVIRONMENT
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=wan;IW2_LAG_ASWITCH=150;IW2_LAG_SECONDS=12;IW2_NET_WAN=1")

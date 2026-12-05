@@ -195,6 +195,27 @@ void gunnerTest(const fs::Vfs& vfs, const std::string& weapon) {
     CHECK(flat(po, ho) < 4.0f && std::fabs(po[2] - ho[2]) < 4.0f);
     CHECK(yawDiff(pyaw, hyaw) < 5.0f);
     CHECK(pc.anim.legsNode == aim || pc.anim.legsNode == fire);
+    // The puppet stays where its entity state has it, in the world frames as well (the server's pose place; this client's
+    // own pose does not place it again): with an entity state that is still on its way to the gun (the server's
+    // snapshots of the frame the bot got on), the body is drawn there before and after a world frame. It was moved to
+    // this client's pose place in the world frames only, so it jumped between the two places every 50 ms.
+    {
+        auto players = netgame::RemoteView::players(snap, snap, 0.0f, watcher, cs);
+        bool found = false;
+        for (auto& p : players)
+            if (p.client == slot) p.origin[0] += 16.0f, p.origin[1] -= 9.0f, p.yaw += 8.0f, found = true;
+        CHECK(found);
+        view.mpSetRemotePlayers(players);
+        const Vec3 before = originOf(pc.ent);
+        const float yawBefore = pc.ent->obj->get("angles").asVector()[1];
+        CHECK(flat(before, po) > 15.0f);
+        view.frame();
+        const Vec3 after = originOf(pc.ent);
+        CHECK(flat(after, before) < 0.01f && std::fabs(after[2] - before[2]) < 0.01f);
+        CHECK(yawDiff(pc.ent->obj->get("angles").asVector()[1], yawBefore) < 0.01f);
+        CHECK(pc.anim.legsNode == aim || pc.anim.legsNode == fire); // still posed on the gun
+        view.mpSetRemotePlayers(netgame::RemoteView::players(snap, snap, 0.0f, watcher, cs));
+    }
     Entity* vt = nullptr; // the watcher's copy of the gun
     for (const auto& e : view.entities())
         if (e->mapIndex == t->mapIndex && e->turret) vt = e.get();

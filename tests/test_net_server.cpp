@@ -149,7 +149,81 @@ PlayoutRun runPlayout(bool playout, int periodMs, int darkMs, int fromMs, int to
     return r;
 }
 
+// The same through scan storms (docs/spec/net.md section 10 "Commands on a bursty path", the late stretches told apart
+// by order): every 6 s a storm of 17 dark stretches of 100..158 ms with 17..40 ms open between them. Counted from
+// fromMs on: the frames in which the player got nothing or less than a fifth of a frame's commands, those in which he
+// got more than two frames' worth at once, and the frames with a hold.
+struct StormPlayout {
+    int frames = 0, starved = 0, bursts = 0, held = 0, maxHold = 0, ran = 0, sent = 0;
+    bool holdingAtEnd = false;
+};
+StormPlayout runPlayoutStorm(int stretchGapMs, int toMs, int lastStormMs) {
+    StormPlayout r;
+    CommandPlayout p;
+    p.window.stretchGapMs = stretchGapMs;
+    std::vector<std::pair<int, int>> dark;
+    uint32_t seed = 7;
+    auto rnd = [&](int a, int b) { seed = seed * 1664525u + 1013904223u; return a + int((seed >> 8) % uint32_t(b - a + 1)); };
+    for (int t = 3000; t <= lastStormMs; t += 6000) {
+        int x = t;
+        for (int i = 0; i < 17; ++i) {
+            const int d = rnd(100, 158);
+            dark.push_back({x, x + d});
+            x += d + rnd(17, 40);
+        }
+    }
+    std::vector<std::pair<int, int>> path; // (arrival, command time), in order
+    for (int t = 0; t < toMs; t += 8) {
+        int at = t + 2;
+        for (const auto& d : dark)
+            if (at >= d.first && at < d.second) at = d.second;
+        path.emplace_back(at, t - 60);
+    }
+    r.sent = int(path.size());
+    size_t next = 0;
+    int lastRun = -61, lastAtFrame = -61;
+    for (int now = 0; now < toMs; now += 5) {
+        for (; next < path.size() && path[next].first <= now; ++next) {
+            UserCmd c;
+            c.serverTime = path[next].second;
+            p.packet(now, c.serverTime);
+            if (p.holding()) p.push(c);
+            else lastRun = c.serverTime, ++r.ran;
+        }
+        if (now % 50 == 0) {
+            for (const UserCmd& c : p.due(now)) lastRun = c.serverTime, ++r.ran;
+            if (now >= 2500) {
+                ++r.frames;
+                if (lastRun - lastAtFrame < 10) ++r.starved;
+                if (lastRun - lastAtFrame > 100) ++r.bursts;
+                if (p.holdMs() > 0) ++r.held;
+                r.maxHold = std::max(r.maxHold, p.holdMs());
+            }
+            lastAtFrame = lastRun;
+        }
+    }
+    r.holdingAtEnd = p.holding();
+    r.ran += int(p.flush().size());
+    return r;
+}
+
 void playoutTests() {
+    // Scan storms: counted only 200 ms apart (stretchGapMs out of reach) a storm is one late stretch and nothing is
+    // held, so the player gets nothing in some frames and the backlog in the next; told apart by order, the third
+    // dark stretch of a storm starts the hold and far fewer frames starve or run a backlog. After the last storm the
+    // hold runs down.
+    {
+        const StormPlayout apart = runPlayoutStorm(1 << 30, 30000, 30000);
+        const StormPlayout order = runPlayoutStorm(50, 30000, 30000);
+        std::printf("commands through scan storms: %d frames; 200 ms apart: %d starved, %d backlogs, %d held; by order: %d starved, %d backlogs, %d held (hold up to %d ms)\n",
+                    apart.frames, apart.starved, apart.bursts, apart.held, order.starved, order.bursts, order.held, order.maxHold);
+        CHECK(apart.ran == apart.sent && order.ran == order.sent);
+        CHECK(apart.held == 0 && apart.starved >= 20 && apart.bursts >= 20);
+        CHECK(order.held > 100 && order.maxHold > 60 && order.maxHold <= 100);
+        CHECK(order.starved * 2 < apart.starved && order.bursts * 2 < apart.bursts);
+        const StormPlayout after = runPlayoutStorm(50, 16000, 9000);
+        CHECK(!after.holdingAtEnd && after.ran == after.sent);
+    }
     // An even path: the commands never wait, with the playout or without.
     const PlayoutRun even = runPlayout(true, 0, 0, 1000, 8000);
     CHECK(even.held == 0 && !even.holdingAtEnd && even.ran == even.sent);

@@ -422,6 +422,185 @@ void evenClockTests() {
     }
 }
 
+// The drawn time on a path with scan storms (docs/spec/net.md section 10 "Client time: the even clock", the late
+// stretches, and "Drawn time"): 60 snapshots a second, 3 ms on the way; every periodMs a storm of `cycles` dark
+// stretches of 100..158 ms with 17..40 ms open between them (a Wi-Fi radio that leaves its channel to scan, as
+// measured), frames every 8 ms. drawLag false draws at the clock, held 30 ms past the newest snapshot (the rule
+// before the drawn time).
+struct StormRun {
+    int frames = 0, held = 0, leaps = 0, back = 0; // the drawn time stood (under a quarter of the frame), leapt (over 2 frames), went back
+    int clockPast = 0;                             // frames with the clock past the newest snapshot
+    double lagMax = 0, lagSum = 0, stepMax = 0;    // drawn time behind the clock; the largest step of a frame
+    double lagEnd = 0;                             // the lag at the end of the run
+    int coverMax = 0;
+};
+StormRun runStorm(ClientClock clock, bool drawLag, int periodMs, int cycles, int totalMs, int tailMs = 0) {
+    std::vector<std::pair<int, int>> dark;
+    uint32_t seed = 7;
+    auto rnd = [&](int a, int b) { seed = seed * 1664525u + 1013904223u; return a + int((seed >> 8) % uint32_t(b - a + 1)); };
+    for (int t = 3000; t < totalMs - tailMs; t += periodMs) {
+        int x = t;
+        for (int i = 0; i < cycles; ++i) {
+            const int d = rnd(100, 158);
+            dark.push_back({x, x + d});
+            x += d + rnd(17, 40);
+        }
+    }
+    StormRun r;
+    int next = 0, newest = -1, prevSnap = 0;
+    double prevDrawn = -1;
+    for (int now = 0; now < totalMs; now += 8) {
+        for (;; ++next) {
+            int at = next * 50 / 3 + 3;
+            for (const auto& d : dark)
+                if (at >= d.first && at < d.second) at = d.second;
+            if (at > now) break;
+            const int st = 1000 + next * 50 / 3;
+            clock.snapshot(st, prevSnap, next == 0, at);
+            prevSnap = newest = st;
+        }
+        if (newest < 0) continue;
+        const double c = double(clock.time(now, newest)) + clock.fraction();
+        const double drawn = drawLag ? clock.draw(0.0, newest, 30) : std::min(c, double(newest) + 30.0);
+        if (drawLag) CHECK(clock.draw(0.0, newest, 30) == drawn);  // the same frame again: the same time
+        if (now >= 2500 && prevDrawn >= 0) {
+            ++r.frames;
+            const double step = drawn - prevDrawn;
+            if (c > newest) ++r.clockPast;
+            if (step < 2.0) ++r.held;
+            if (step > 16.0) ++r.leaps;
+            if (step < -1e-9) ++r.back;
+            r.stepMax = std::max(r.stepMax, step);
+            r.lagMax = std::max(r.lagMax, c - drawn), r.lagSum += c - drawn;
+            r.coverMax = std::max(r.coverMax, clock.coverMs());
+        }
+        r.lagEnd = c - drawn;
+        prevDrawn = drawn;
+    }
+    return r;
+}
+
+void stormClockTests() {
+    // The measured case: a storm of 17 dark stretches every 13.9 s, 60 s. With the late stretches counted only when
+    // 200 ms apart (stretchGapMs out of reach: the rule before) a storm is one stretch, the clock stays close behind
+    // the newest snapshot and passes it in every dark stretch; what is drawn at the clock stands and leaps.
+    ClientClock byTime;
+    byTime.stretchGapMs = 1 << 30;
+    const StormRun before = runStorm(byTime, false, 13900, 17, 60000);
+    const StormRun order = runStorm(ClientClock{}, false, 13900, 17, 60000);
+    const StormRun ours = runStorm(ClientClock{}, true, 13900, 17, 60000);
+    std::printf("scan storms, drawn at the clock, stretches 200 ms apart: %d frames, %d held, %d leaps, clock past the newest snapshot %d\n",
+                before.frames, before.held, before.leaps, before.clockPast);
+    std::printf("scan storms, drawn at the clock, stretches by order: %d held, %d leaps, clock past the newest snapshot %d, cover up to %d ms\n",
+                order.held, order.leaps, order.clockPast, order.coverMax);
+    std::printf("scan storms, drawn time: %d held, %d leaps, %d back, largest step %.2f ms, lag mean %.1f max %.1f ms\n", ours.held,
+                ours.leaps, ours.back, ours.stepMax, ours.lagSum / std::max(ours.frames, 1), ours.lagMax);
+    CHECK(before.frames > 7000 && before.held > 300 && before.leaps > 40);
+    // By order the third dark stretch of a storm makes it a path that keeps delivering late: the cover goes to the
+    // limit, the clock passes the newest snapshot in fewer frames and what is drawn at it stands in half as many.
+    CHECK(before.coverMax <= 40 && order.coverMax >= 90);
+    CHECK(order.clockPast * 3 < before.clockPast * 2);
+    CHECK(order.held * 2 < before.held);
+    // The drawn time: no leap and no step back at all, the largest step of an 8 ms frame is the frame at the clock's
+    // fastest rate plus the catch-up share; far fewer frames stand; the lag stays within its limit and is small on
+    // the average.
+    CHECK(ours.leaps == 0 && ours.back == 0);
+    CHECK(ours.stepMax <= 8.0 * 1.05 * 1.10 + 1.0);
+    CHECK(ours.held * 4 < before.held);
+    CHECK(ours.lagMax <= 150.0 + 1e-6);
+    CHECK(ours.lagSum / std::max(ours.frames, 1) < 15.0);
+    // Two seconds after the last storm the lag is closed: the drawn time is the clock again.
+    const StormRun tail = runStorm(ClientClock{}, true, 13900, 17, 20000, 14000);
+    CHECK(tail.lagMax > 20.0 && tail.lagEnd == 0.0);
+    // The count that makes a path one that keeps delivering late: two dark stretches in a row leave the cover where
+    // the spread of the arrivals put it, the third one takes it to the late stretches.
+    const StormRun two = runStorm(ClientClock{}, false, 1 << 30, 2, 10000);
+    const StormRun three = runStorm(ClientClock{}, false, 1 << 30, 3, 10000);
+    std::printf("dark stretches in a row: two cover up to %d ms, three %d ms\n", two.coverMax, three.coverMax);
+    CHECK(two.coverMax <= 40 && three.coverMax >= 90);
+    // Arrivals late by a random time (exponential, 33 ms on the average, in order), 60 s: drawn at the clock with
+    // the late stretches counted 200 ms apart the time leaps; the drawn time never goes back, never leaps and stands
+    // no more often.
+    {
+        struct Run { int frames = 0, held = 0, leaps = 0, back = 0; double lagSum = 0; };
+        auto run = [](ClientClock c, bool drawLag) {
+            Run r;
+            uint32_t seed = 11;
+            auto late = [&] {
+                seed = seed * 1664525u + 1013904223u;
+                return int(-33.0 * std::log((double((seed >> 8) & 0xffff) + 1.0) / 65537.0));
+            };
+            int next = 0, newest = -1, prevSnap = 0, nextAt = 3;
+            double prevDrawn = -1;
+            for (int now = 0; now < 60000; now += 8) {
+                for (; nextAt <= now; ++next) {
+                    const int st = 1000 + next * 50;
+                    c.snapshot(st, prevSnap, next == 0, nextAt);
+                    prevSnap = newest = st;
+                    nextAt = std::max(nextAt, (next + 1) * 50 + 3 + late());
+                }
+                if (newest < 0) continue;
+                const double clk = double(c.time(now, newest)) + c.fraction();
+                const double drawn = drawLag ? c.draw(0.0, newest, 30) : std::min(clk, double(newest) + 30.0);
+                if (now >= 2500 && prevDrawn >= 0) {
+                    ++r.frames, r.lagSum += clk - drawn;
+                    if (drawn - prevDrawn < 2.0) ++r.held;
+                    if (drawn - prevDrawn > 16.0) ++r.leaps;
+                    if (drawn - prevDrawn < -1e-9) ++r.back;
+                }
+                prevDrawn = drawn;
+            }
+            return r;
+        };
+        const Run old = run(byTime, false), now = run(ClientClock{}, true);
+        std::printf("random lateness: %d frames; drawn at the clock, stretches 200 ms apart: %d held, %d leaps; drawn time: %d held, "
+                    "%d leaps, %d back, lag mean %.1f ms\n", now.frames, old.held, old.leaps, now.held, now.leaps, now.back,
+                    now.lagSum / std::max(now.frames, 1));
+        CHECK(now.frames > 7000 && old.leaps >= 10);
+        CHECK(now.leaps == 0 && now.back == 0 && now.held <= old.held);
+    }
+    // An even path: the drawn time is the clock in every frame.
+    const StormRun even = runStorm(ClientClock{}, true, 13900, 0, 10000);
+    CHECK(even.frames > 900 && even.lagMax == 0.0 && even.held == 0 && even.leaps == 0 && even.clockPast == 0);
+    // One dark stretch of 130 ms on an even path (cycles 1, once): the drawn time stands for the part of it that the
+    // 30 ms do not cover and then goes on without a leap; the clock itself would leap.
+    const StormRun oneClock = runStorm(ClientClock{}, false, 1 << 30, 1, 10000);
+    const StormRun one = runStorm(ClientClock{}, true, 1 << 30, 1, 10000);
+    std::printf("one dark stretch: drawn at the clock %d held / %d leaps; drawn time %d held / %d leaps, lag max %.1f ms, at the end %.1f\n",
+                oneClock.held, oneClock.leaps, one.held, one.leaps, one.lagMax, one.lagEnd);
+    CHECK(oneClock.leaps >= 1 && one.leaps == 0 && one.back == 0);
+    CHECK(one.held <= oneClock.held + 1 && one.lagEnd == 0.0);
+    // The limit of the lag: with snapshots that stop for good the drawn time stays 30 ms past the newest one until
+    // the lag reaches maxDrawLagMs, then follows the clock that far behind (nothing drawn waits longer than that).
+    {
+        ClientClock c;
+        int prevSnap = 0, st = 1000;
+        for (int now = 0; now < 3000; now += 8) {
+            for (; (st - 1000) + 3 <= now; st += 50) {
+                c.snapshot(st, prevSnap, st == 1000, st - 1000 + 3);
+                prevSnap = st;
+            }
+            c.time(now, prevSnap);
+            CHECK(c.draw(0.0, prevSnap, 30) <= prevSnap + 30.0);
+        }
+        CHECK(c.drawLag() == 0.0);
+        double last = c.draw(0.0, prevSnap, 30);
+        bool stood = false, followed = false;
+        for (int now = 3000; now < 3600; now += 8) {
+            const double clk = double(c.time(now, prevSnap)) + c.fraction();
+            const double d = c.draw(0.0, prevSnap, 30);
+            CHECK(d >= last && c.drawLag() <= 150.0 + 1e-6);
+            if (d == prevSnap + 30.0 && clk > d + 20) stood = true;
+            if (d > prevSnap + 60.0) { followed = true; CHECK(std::fabs(clk - d - 150.0) < 1e-6); }
+            last = d;
+        }
+        CHECK(stood && followed);
+        // A gamestate (restart) clears the lag.
+        c.restart();
+        CHECK(c.drawLag() == 0.0);
+    }
+}
+
 void burstyClockTests() {
     // A steady path: both clocks sit one interval + 5 ms behind the newest snapshot and never stand or leap.
     for (const ClientClock& c : {ClientClock{0, 0}, ClientClock{}}) {
@@ -482,6 +661,7 @@ void burstyClockTests() {
     CHECK(oursSpike.starved == 0 && oursSpike.holds == 0 && oursSpike.leaps == 0);
     CHECK(oursSpike.lagMax <= 85 + 50 + 70);
     evenClockTests();
+    stormClockTests();
 }
 
 // The time delta rule of the 1.3 client (docs/spec/net.md section 10 "Client time").
@@ -633,27 +813,32 @@ void smoothnessTest() {
     CHECK(samples > 1000);
     CHECK(subMsChecks > 500);
     CHECK(backwards == 0);
-    CHECK(big <= samples / 100);  // a held frame (the clock ran into a late snapshot) is caught up at once
+    CHECK(big == 0);  // a held frame (the drawn time ran into a late snapshot) is not caught up in one step
     CHECK(good >= samples * 9 / 10);
-    // pastNewestTest (docs/spec/net.md section 10 "Past the newest snapshot"): no snapshot arrives any more; the time
-    // past the newest one grows with the clock up to 30 ms, and the players move on along their velocity that long.
+    // pastNewestTest (docs/spec/net.md section 10 "Past the newest snapshot" and "Drawn time"): no snapshot arrives any
+    // more; the drawn time moves on up to 30 ms past the newest one and stops there (the players move on along their
+    // velocity that long), while the command time keeps the clock's pace.
     {
         const ClientSnapshot* newest = c.latest();
         CHECK(newest != nullptr);
         float last = 0;
         bool grew = false, capped = false;
+        const int cmdStart = c.commandTime(now);
         for (int i = 0; i < 20 && newest; ++i) {
             now += 8;
-            const double t = double(c.renderTime(now)) + c.timeFraction();
+            const double t = c.drawTime(now, c.timeFraction());
             const float past = c.pastNewestMs(t);
             CHECK(past >= last && past <= float(GameClient::kExtrapolateMs));
+            CHECK(t <= double(newest->serverTime) + GameClient::kExtrapolateMs + 1e-6);
             if (t <= double(newest->serverTime)) CHECK(past == 0);
-            else CHECK(std::fabs(past - float(std::min(t - double(newest->serverTime), 30.0))) < 1e-3f);
+            else CHECK(std::fabs(past - float(t - double(newest->serverTime))) < 1e-3f);
             grew = grew || (past > 0 && past < 30);
-            capped = capped || (past == 30 && t > double(newest->serverTime) + 40);
+            capped = capped || (past == 30 && c.commandTime(now) > newest->serverTime + 40 && c.drawLagMs() > 10);
             last = past;
         }
         CHECK(grew && capped);
+        CHECK(c.commandTime(now) - cmdStart >= 150);  // 160 ms passed: the command clock did not wait
+        CHECK(c.drawLagMs() <= 150.0);
         std::vector<game::World::RemotePlayer> players(2);
         players[0].origin = {10, 20, 30};
         players[0].velocity = {200, -100, 0};
@@ -883,7 +1068,7 @@ int main() {
             std::cout << "alpha " << fa.origin[0] << " " << fa.origin[1] << " " << fa.origin[2] << "\n";
             CHECK(fa.origin[0] > 3);
         }
-        CHECK(b.renderTime(nowMs()) == b.commandTime(nowMs()));  // commands carry the drawn time (antilag)
+        CHECK(b.renderTime(nowMs()) == b.commandTime(nowMs()));  // an even path: no draw lag, the drawn time is the command time
         CHECK(b.snapshots > 10 && b.deltaSnapshots > 0);
     }
 

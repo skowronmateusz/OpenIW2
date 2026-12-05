@@ -444,13 +444,13 @@ void World::mpPlayersFrame() {
         if (ctx.mounted && st.legsTurretAnim)
             if (Entity* t = mpTurretOf(int(ci))) {
                 mpTurretPose(*e, *t, st.legsNode);
-                // The posed body faces as its pose does (MP 0x4dc6e6, the server 0x51c6e6). A network client also draws it at
-                // the pose's place (0x4dc616); the server's place is the turret think's (World::thinkPlayerTurret).
+                // The posed body faces as its pose does (MP 0x4dc6e6, the server 0x51c6e6); the server's place is the turret
+                // think's (World::thinkPlayerTurret). A network client's puppet keeps the place and the angles of its entity
+                // state in every drawn frame: they are the server's pose place (the same rule, run in its turret think), and
+                // placed here as well, once per world frame from this client's own pose, the body jumped between the two
+                // while they differed (docs/spec/mp-players.md "The gunner's place").
                 Vec3 o{}, a{};
-                if (mpTurretPlace(*e, *t, st.legsNode, false, 0.0f, o, a)) {
-                    if (mpRemote_) e->obj->set("origin", Value(o));
-                    e->obj->set("angles", Value(a));
-                }
+                if (!mpRemote_ && mpTurretPlace(*e, *t, st.legsNode, false, 0.0f, o, a)) e->obj->set("angles", Value(a));
             }
         // The animation rate from the movement (docs/spec/mp-players.md "Animation rate from the movement", MP 0x4f9d80):
         // the legs' and the torso's animation play at the body's speed over the animation's move speed, sampled once per

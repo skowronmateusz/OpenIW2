@@ -6179,6 +6179,7 @@ int main(int argc, char** argv) {
     // snapshot pair was taken at; the swapchain wait and the whole length of the previous frame.
     uint64_t netTraceFrameUs = 0, netTracePrevWaitUs = 0, netTracePrevFrameUs = 0;
     int64_t netTraceClock = 0;
+    double netDrawnTime = 0; // the drawn time of the network client's frame (GameClient::drawTime)
     // Network killcam: the followed client's view between the drawn snapshots (RemoteView::killcamView), for the view
     // model and the HUD as in the local killcam.
     game::World::MpKillcamView netKillcam;
@@ -12374,6 +12375,7 @@ int main(int argc, char** argv) {
                 if (++profReports >= 2) running = false;
             }
             const uint64_t profFrameStart = SDL_GetTicksNS();
+            netTraceFrameUs = profFrameStart / 1000; // IW2_NET_TRACE: the frame's start, in a local game as well
             // Network client (docs/spec/net.md section 10): packets, server commands, the other players from the snapshots.
             if (listenWanted && world && world->multiplayer() && !world->mpRemote()) {
                 if (!listenServer) {
@@ -12467,14 +12469,19 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
-                netTraceFrameUs = profFrameStart / 1000;
-                netTraceClock = netClient->renderTime(nowNet);
+                // The drawn time of this frame (docs/spec/net.md section 10 "Drawn time"), with the frame's part below the
+                // millisecond; it does not go back by that part while the clock stands (a reset of the clock, by more, does).
+                {
+                    const double t = netClient->drawTime(nowNet, nowNetSubMs);
+                    netDrawnTime = t < netDrawnTime && t > netDrawnTime - 1.0 ? netDrawnTime : t;
+                }
+                netTraceClock = int64_t(netDrawnTime);
                 if (static const bool frameTrace = std::getenv("IW2_FRAME_TRACE") != nullptr; frameTrace) {
                     const net::ClientSnapshot *ta = nullptr, *tb = nullptr;
                     float tf = 0;
-                    const bool have = netClient->interpolation(int(netTraceClock), ta, tb, tf);
-                    log::tracef("frame", "frametrace us=%llu now=%lld clock=%lld a=%d b=%d frac=%.3f newest=%d got=%d delta=%d ext=%d prevwait=%llu prevframe=%llu\n",
-                                static_cast<unsigned long long>(netTraceFrameUs), static_cast<long long>(nowNet), static_cast<long long>(netTraceClock),
+                    const bool have = netClient->interpolation(netDrawnTime, ta, tb, tf);
+                    log::tracef("frame", "frametrace us=%llu now=%lld clock=%d draw=%.2f a=%d b=%d frac=%.3f newest=%d got=%d delta=%d ext=%d prevwait=%llu prevframe=%llu\n",
+                                static_cast<unsigned long long>(netTraceFrameUs), static_cast<long long>(nowNet), netClient->commandTime(nowNet), netDrawnTime,
                                 have ? ta->serverTime : -1, have ? tb->serverTime : -1, double(tf), netClient->latest() ? netClient->latest()->serverTime : -1,
                                 netClient->snapshots - snapshotsBefore, netClient->timeDelta(), int(netClient->extrapolating()),
                                 static_cast<unsigned long long>(netTracePrevWaitUs), static_cast<unsigned long long>(netTracePrevFrameUs));
@@ -12577,13 +12584,6 @@ int main(int argc, char** argv) {
                 const net::ClientSnapshot *snapA = nullptr, *snapB = nullptr;
                 float snapFrac = 0;
                 // Self: the client number of the gamestate (the server's MP client number, docs/spec/net.md section 11).
-                // The drawn time with the frame's sub-millisecond part; it does not go back by that part while the clock
-                // stands (a reset of the clock, by more, does).
-                static double netDrawnTime = 0;
-                {
-                    const double t = double(netClient->renderTime(nowNet)) + netClient->timeFraction() + nowNetSubMs;
-                    netDrawnTime = t < netDrawnTime && t > netDrawnTime - 1.0 ? netDrawnTime : t;
-                }
                 if (netClient->interpolation(netDrawnTime, snapA, snapB, snapFrac)) {
                     auto drawnPlayers = netgame::RemoteView::players(*snapA, *snapB, snapFrac, netClient->clientNum, netClient->configstrings);
                     // Past the newest snapshot the players move on along their velocity for a moment (docs/spec/net.md section 10).
@@ -12597,7 +12597,7 @@ int main(int argc, char** argv) {
                 }
                 if (const net::ClientSnapshot* last = netClient->latest()) {
                     // The server times of the snapshot move to the client clock: clock at the snapshot's time.
-                    const int64_t clockOffset = game::heldClockOffset(netClockOffset, cgNowMs() - netClient->renderTime(nowNet));
+                    const int64_t clockOffset = game::heldClockOffset(netClockOffset, cgNowMs() - netClient->commandTime(nowNet));
                     remoteView.damageFeedback(*world, netClient->snapshotsFrom(-1e18)); // every snapshot since the last frame, in order
                     remoteView.apply(*world, *last, netClient->configstrings, netClient->clientNum, last->serverTime + clockOffset,
                                      &netPredictedWeapon.ammo);
@@ -12605,15 +12605,16 @@ int main(int argc, char** argv) {
                     // section 11 "Trajectories"); evaluated from the older snapshot of the pair, as the cgame does.
                     // ... a part of a game frame behind the players when the snapshots come more often than the frames.
                     if (snapA && snapB) {
-                        const int trajTime = netClient->renderTime(nowNet) - netgame::RemoteView::trajectoryDelayMs(netClient->snapshotIntervalMs());
+                        const int trajTime = int(netDrawnTime) - netgame::RemoteView::trajectoryDelayMs(netClient->snapshotIntervalMs());
                         const auto trajSnaps = netClient->snapshotsFrom(trajTime);
                         netgame::RemoteView::placeTrajectories(*world, trajSnaps, trajTime);
                         remoteView.missileEvents(*world, trajSnaps); // bounce sounds where the drawn grenade is
                     }
                     // Map turrets: shots, stop sounds and the fire loop at the drawn pair's newer snapshot (docs/spec/turrets.md).
                     if (snapB) remoteView.turretEvents(*world, *snapB, netClient->configstrings, &netPredictedTurret);
-                    // Other players' shots, reloads and throws: sounds, impacts, animations (docs/spec/net.md section 13).
-                    remoteView.playerEvents(*world, *last, netClient->configstrings, netClient->clientNum);
+                    // Other players' shots, reloads and throws: sounds, impacts, animations (docs/spec/net.md section 13),
+                    // at the drawn pair's newer snapshot as the turrets' (paced by the drawn time, not by the arrivals).
+                    if (snapB) remoteView.playerEvents(*world, *snapB, netClient->configstrings, netClient->clientNum);
                     // The followed client's shots in a killcam (the player state's event ring).
                     remoteView.followEvents(*world, *last, netClient->configstrings, cgNowMs());
                     // Debug: IW2_KILLCAM_TRACE=1, one line per snapshot with the bodies and the own puppet a network client holds.
@@ -13314,8 +13315,8 @@ int main(int argc, char** argv) {
                         const net::UserCmd* lc = netClient->lastCommand();
                         const net::ClientSnapshot *ia = nullptr, *ib = nullptr;
                         float ifrac = 0;
-                        const int rtime = netClient->renderTime(netDrawNowMs);
-                        const bool interp = netClient->interpolation(rtime, ia, ib, ifrac);
+                        const int rtime = int(netDrawnTime);
+                        const bool interp = netClient->interpolation(netDrawnTime, ia, ib, ifrac);
                         const std::vector<net::UserCmd> replay = netClient->commandsAfter(sf.commandTime);
                         log::tracef("pred", "predtrace rt=%lld dt=%lld now=%lld cmd=%d snap=%d msg=%d ack=%d srv=%.2f,%.2f,%.2f pred=%.2f,%.2f,%.2f "
                                     "miss=%.2f draw=%.2f,%.2f,%.2f render=%d frac=%.2f replay=%d first=%d fwd=%d snaps=%d dropped=%d yaw=%.1f pitch=%.1f%s\n",
