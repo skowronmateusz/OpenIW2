@@ -6,7 +6,9 @@
 // beyond its level time + 200 ms do not run (a jump pressed only in them is lost, docs/spec/net.md "Command steps").
 // Needs the game files (IW2_MAIN).
 
+#include "assets/d3dbsp.h"
 #include "game/clientinput.h"
+#include "game/collision.h"
 #include "game/mpbots.h"
 #include "game/world.h"
 #include "net/playerstate.h"
@@ -120,6 +122,68 @@ void respawnReset() {
     std::vector<uint8_t> raw;
     netgame::writePs(raw, w);
     CHECK(netgame::readPs(raw).spawnCount == 42);
+}
+
+// A spawn in place (the spawn count changes while the client plays: an sd round start, a level restart) starts the
+// predicted state afresh like any spawn: what the prediction keeps beside the wire fields, the time of the last jump
+// and the count of landings among them, starts again, and the new state settles on the spawn's ground once more.
+// The frames of one life keep them. Whoever follows these two to count jumps and landings (the network soak,
+// tests/test_mpnetsoak.cpp) has to start again with them.
+void respawnCounters(fs::Vfs& vfs) {
+    const auto bytes = vfs.read("maps/mp/mp_toujane.d3dbsp");
+    CHECK(bytes.has_value());
+    if (!bytes) return;
+    const assets::D3dBsp bsp(*bytes);
+    game::CollisionWorld cw(bsp);
+    // A floor far outside the map's brushes, its top at z = 0.
+    const float at = 60000.0f;
+    game::EntityClip floor;
+    floor.id = 1000;
+    floor.origin = {at, at, 0};
+    floor.mins = {-4000, -4000, -64};
+    floor.maxs = {4000, 4000, 0};
+    floor.contents = game::Contents::Solid;
+    cw.setEntityClips({floor});
+    // A server without delay: every frame it has run the command of the frame before and sends what the client predicted.
+    netgame::Predictor pred;
+    netgame::PsFields f;
+    f.commandTime = 1000;
+    f.clientNum = 3;
+    f.spawnCount = 7;
+    f.origin[0] = f.origin[1] = at;
+    int64_t now = 5000;
+    const auto frame = [&](bool jump) {
+        net::UserCmd cmd{};
+        cmd.serverTime = f.commandTime + 16;
+        if (jump) cmd.buttons = int32_t(game::Button::Jump);
+        const game::PlayerState& ps = pred.predict(cw, f, {cmd}, nullptr, now += 16);
+        f.commandTime = cmd.serverTime;
+        for (size_t i = 0; i < 3; ++i) f.origin[i] = ps.origin[i], f.velocity[i] = ps.velocity[i];
+        return ps;
+    };
+    for (int i = 0; i < 20; ++i) frame(false);
+    CHECK(pred.state().onGround);
+    const int64_t never = game::PlayerState{}.lastJumpMs;
+    CHECK(pred.state().lastJumpMs == never);
+    const int landsStanding = pred.state().landSeq;
+    // One jump: a press of 6 frames, then until it has landed.
+    bool air = false;
+    for (int i = 0; i < 80; ++i) air = !frame(i < 6).onGround || air;
+    const int64_t jumpedAt = pred.state().lastJumpMs;
+    CHECK(air && pred.state().onGround);
+    CHECK(jumpedAt != never && pred.state().landSeq == landsStanding + 1);
+    // More frames of the same life: both are kept.
+    for (int i = 0; i < 20; ++i) frame(false);
+    CHECK(pred.state().lastJumpMs == jumpedAt && pred.state().landSeq == landsStanding + 1);
+    // A spawn at the same place, alive before and after: both start again, and the fresh state lands on the spawn's
+    // ground as it did at first (no jump, no landing of a jump).
+    f.spawnCount = 8;
+    for (int i = 0; i < 20; ++i) frame(false);
+    CHECK(pred.state().onGround && pred.state().lastJumpMs == never);
+    CHECK(pred.state().landSeq == landsStanding);
+    // The next jump counts from there.
+    for (int i = 0; i < 80; ++i) frame(i < 6);
+    CHECK(pred.state().lastJumpMs != never && pred.state().landSeq == landsStanding + 1);
 }
 
 void prediction() {
@@ -460,6 +524,7 @@ int main() {
     if (mainDir) {
         fs::Vfs vfs;
         vfs.mountDirectory(mainDir);
+        respawnCounters(vfs);
         world(vfs);
         network(vfs);
     } else {

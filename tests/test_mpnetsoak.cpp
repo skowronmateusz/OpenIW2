@@ -18,7 +18,9 @@
 // A busy machine: pauses of this process are noted (kPauseMs); the measures read every snapshot received, not only the
 // newest of a frame. A stall of the server loses commands as the original's does (kServerStallMs), so the checks that
 // count presses against the prediction are not judged for a life with one during its presses (counted in the report; a
-// run that judged none fails with stall.unjudged).
+// run that judged none fails with stall.unjudged). The same holds for a jump press during which the server spawns the
+// player again in place (a round start, a level restart; kRespawnSettleMs); a jump such a spawn ends in the air has no
+// landing.
 //
 // The second client leaves and joins again every 25 seconds, outside the first client's measured steps; hud.duplicate
 // reports two live HUD elements of a client with one position and content (the per-client set of an earlier connection
@@ -253,6 +255,8 @@ struct NetClient {
     int predictedJumps = 0, predictedLands = 0;
     int64_t prevJumpMs = -100000;
     int prevLandSeq = 0;
+    int prevSpawnCount = -1;           // of the last player state predicted from (-1: none yet)
+    int64_t lastRespawnMs = -100000;   // the prediction last started afresh (kRespawnSettleMs)
     int lastEventSeq = 0;
     int playedEvents = 0;  // events iw2view would play this frame from the predicted ps
     std::map<int, int> playedEventKinds;
@@ -364,6 +368,7 @@ void loadLevel(NetClient& c) {
     c.lastEventSeq = 0;
     c.prevLandSeq = 0;
     c.prevJumpMs = -100000;
+    c.prevSpawnCount = -1;
     wireWeapon(c);
 }
 
@@ -426,6 +431,8 @@ struct Life {
     std::string pressDetail, grenadeDetail;
     float freeHeight = 44;  // over the head at the first press (a ceiling ends the jump early)
     bool mantled = false;   // a press next to a ledge mantled (the jump button is the mantle button): no jump to measure
+    bool respawnInPress = false; // the server spawned the player again while a jump press was held
+    int flightsCut = 0;          // ... or before a jump had landed: that many presses have no landing
     // fire
     int shotsClient = 0;
     int clipDrops = 0;
@@ -466,6 +473,14 @@ constexpr int kPauseMs = 250;
 // judged for a life with such a stall during a jump press or while it fires; the report counts them, and a run that judged
 // none of them fails.
 constexpr int kServerStallMs = 150;
+
+// The server spawns a playing client again (the spawn count of its player state changes: an sd round start, a level
+// restart in place, the match start of hq, which spawns every player again 5 s after both teams have players when
+// one was empty at first, hq.gsc:2043-2066): the prediction starts afresh (Predictor's respawn reset, docs/spec/net.md
+// section 10 "Respawn reset"), so the predicted time of the last jump and the landing count start again and the new
+// state settles on the ground of the spawn over the next few commands. None of that is a jump start or a landing: for
+// this long after such a spawn the two are followed but not counted (a jump press waits 600 ms after it anyway).
+constexpr int64_t kRespawnSettleMs = 300;
 
 // The killcam begins two seconds and a frame after the death (the gametype waits 2 s first, tdm.gsc:491-495; the soak's
 // notes measure 2093 .. 2139 ms at the client). A level that ends before that shows none.
@@ -529,6 +544,7 @@ struct Soak {
     std::vector<std::pair<int64_t, int>> serverStalls, testPauses;
     int stallMsg = -1, stallTime = -1, stallGamestate = -1, stallRestart = -1;
     std::map<std::string, std::pair<int, int>> judged;  // per check group: lives judged, lives not judged for a stall
+    int jumpsCutByRespawn = 0;                          // lives whose jump counts were not judged for a spawn in a jump press
 
     void watchServerStalls(NetClient& c, int64_t now) {
         if (c.gc->gamestates != stallGamestate) {  // a new level: its server time starts afresh
@@ -855,11 +871,28 @@ struct Soak {
                 const netgame::PsFields f = netgame::readPs(last->ps);
                 const netgame::WeaponMove wm = netgame::weaponMoveOf(c.pweapon);
                 // A new gamestate: the prediction and the handled event sequence start afresh (as iw2view).
+                bool afresh = false;
                 if (c.predictorGamestate != c.gc->gamestates) {
                     c.predictorGamestate = c.gc->gamestates;
                     c.predictor.reset();
                     c.predictedWeapon.clear();
                     c.lastEventSeq = 0;
+                    afresh = true;
+                }
+                // A spawn (the first of a life or one in place): the prediction starts afresh too (kRespawnSettleMs).
+                if (c.prevSpawnCount >= 0 && f.spawnCount != c.prevSpawnCount) afresh = true;
+                c.prevSpawnCount = f.spawnCount;
+                if (afresh) {
+                    c.lastRespawnMs = now;
+                    // In a jump of the scenario. A predicted jump start without its landing yet: the spawn ends the flight,
+                    // that press has no landing. A press still held: what the server and the prediction make of the rest of
+                    // it is not one jump per press any more, the counts of this life are not judged.
+                    if (i == 0 && life.jumpPresses > 0) {
+                        const double t = double(now - life.spawnMs) / 1000.0;
+                        for (float p : life.pressT)
+                            if (p >= 0 && t >= p && t < p + 0.3) life.respawnInPress = true;
+                        if (c.predictedJumps - life.predictedJumpsAtStart > c.predictedLands - life.landsAtStart + life.flightsCut) ++life.flightsCut;
+                    }
                 }
                 c.ps = c.predictor.predict(c.view->collision(), f,
                                            netgame::RemoteView::following(*last) ? std::vector<net::UserCmd>{}
@@ -877,9 +910,11 @@ struct Soak {
                 ++c.playedEventKinds[c.ps.events[c.lastEventSeq & 3]];
             }
             // A jump start: the predicted time of the last jump changes (an explosion or a step can also lift the player).
-            if (c.ps.lastJumpMs != c.prevJumpMs) ++c.predictedJumps;
+            // Not while a prediction that started afresh settles (kRespawnSettleMs).
+            const bool settling = now - c.lastRespawnMs < kRespawnSettleMs;
+            if (c.ps.lastJumpMs != c.prevJumpMs && !settling) ++c.predictedJumps;
             c.prevJumpMs = c.ps.lastJumpMs;
-            if (c.ps.landSeq != c.prevLandSeq) ++c.predictedLands;
+            if (c.ps.landSeq != c.prevLandSeq && !settling) ++c.predictedLands;
             c.prevLandSeq = c.ps.landSeq;
         }
         if (i == 0) observeA(c, o, last, newSnap, shots, obits, kc, players, now, dead);
@@ -1224,7 +1259,7 @@ struct Soak {
         const bool serverOnGround = getI(last->ps, 96) != kEntitynumNone;
         const auto settled = [&]() {
             return c.ps.onGround && std::fabs(c.ps.velocity[2]) < 5.0f && serverOnGround && std::fabs(f.velocity[2]) < 5.0f &&
-                   now - o.lastDamageMs > 600 && now - o.lastTeleportMs > 600;
+                   now - o.lastDamageMs > 600 && now - o.lastTeleportMs > 600 && now - c.lastRespawnMs > 600;
         };
         for (int k = 0; k < 3; ++k) {
             const double j = 3.0 + 1.2 * k;
@@ -1460,9 +1495,17 @@ struct Soak {
         std::vector<std::pair<int64_t, int64_t>> presses;
         for (float p : life.pressT)
             if (p >= 0) presses.push_back({life.spawnMs + int64_t(p * 1000) - 50, life.spawnMs + int64_t(p * 1000) + 150});
+        if (life.respawnInPress) {
+            ++jumpsCutByRespawn;
+            gReport.note(currentMapKey + " life " + std::to_string(life.number) + ": jump counts not judged: the server spawned the player again during a jump press");
+            return;
+        }
+        if (life.flightsCut > 0)
+            gReport.note(currentMapKey + " life " + std::to_string(life.number) + ": the server spawned the player again during " +
+                         std::to_string(life.flightsCut) + " jump(s): no landing expected for them");
         if (!judge("jump counts", presses)) return;
         if (jumps != life.jumpPresses) gReport.add("event.jump", b);
-        if (lands != life.jumpPresses) gReport.add("event.land", b);
+        if (lands != life.jumpPresses - life.flightsCut) gReport.add("event.land", b);
     }
 
     void evaluateStance(const net::ClientSnapshot&) {
@@ -1890,6 +1933,13 @@ int run(fs::Vfs& vfs, const std::string& mainDir) {
     for (const auto& [group, n] : soak.judged) {
         gReport.note(group + ": judged in " + std::to_string(n.first) + " lives, not judged for a stall in " + std::to_string(n.second));
         if (n.first == 0 && n.second > 0) gReport.add("stall.unjudged", group + ": no life judged, " + std::to_string(n.second) + " not judged for a stall");
+    }
+    // The same for the jump counts of the lives in which the server spawned the player again during a jump.
+    if (soak.jumpsCutByRespawn > 0) {
+        const auto it = soak.judged.find("jump counts");
+        gReport.note("jump counts: not judged for a spawn during a jump press in " + std::to_string(soak.jumpsCutByRespawn) + " lives");
+        if (it == soak.judged.end() || it->second.first == 0)
+            gReport.add("stall.unjudged", "jump counts: no life judged, " + std::to_string(soak.jumpsCutByRespawn) + " not judged for a spawn during a jump press");
     }
     // The test loop's own frames: the longest one and the longest time the process did not run (kPauseMs).
     if (!soak.frameDurations.empty()) {

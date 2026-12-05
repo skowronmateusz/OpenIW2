@@ -1263,7 +1263,12 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   not in the old snapshot or its teleport bit (eFlags 2) toggled (0x4dfa65..0x4dfaa8). A toggle of the own player
   state's teleport bit alone (getting off a turret) does not run this reset.
   openiw2: `Predictor::predict` resets itself (keeping cg_errorDecay) when clientNum or the spawn count of the server's
-  state differs from the last frame's (tests/test_mpperclient.cpp `respawnReset`).
+  state differs from the last frame's (tests/test_mpperclient.cpp `respawnReset`). What openiw2's predicted state
+  keeps beside the wire fields (the time of the last jump, the count of landings that drives the view's landing dip)
+  starts again with it, also at a spawn in place of a client that was playing (a round start of sd, a level restart),
+  and the fresh state settles on the spawn's ground in its first commands; that is neither a jump nor the landing of
+  one (`respawnCounters` in the same test; the network soak, tests/test_mpnetsoak.cpp, counts neither for 300 ms after
+  a spawn and expects no landing of a jump that a spawn ended in the air).
 - After the run the player-state events are compared with the previous frame's predicted state (0x4e0340): of the
   last four sequence numbers, an event is handled when its number is at or past the previous state's sequence, or
   when it is one of the previous state's last four and its slot holds another event (a changed prediction). So a
