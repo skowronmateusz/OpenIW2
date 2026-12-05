@@ -349,6 +349,18 @@ model cleared while mounted.
   (`deathAnimDuration`, docs/spec/mp.md). `dm.gsc:381` passes it to `cloneplayer`. The `DEATH` block
   (`playeranim.script:1264-1316`) chooses by move type: prone, crouched idle, running backwards, running or crouch
   running sideways, crouch running, running, and a standing default, several with random alternatives.
+  The match does not recompute the conditions: the event takes the client number (ps +0xcc) to the item matcher
+  0x80d9068, which reads the per-client condition table the movement filled (the condition setter 0x80d9806). The
+  move type condition (index 3) is written by the script player of the footsteps step at 0x80d958f, and only once an item
+  of that move type matched; strafing by the same step ("Conditions"). Neither finishPlayerDamage nor the death path
+  (0x810175a..0x8101977, which only sets pm_type 6 or 7 before the event) touches them. So the death sees the move type and
+  strafing of the last move before the fatal hit: the damage timer that hit sets (a stumble or flinch type on the next
+  step) plays no part, and the damage type (MOD_GRENADE_SPLASH, a bullet, a melee) and the hit direction do not enter the
+  choice either; the `DEATH` block tests no other condition. The alternative is picked with `rand()` modulo the
+  item's command count (0x80d977a..0x80d979b).
+  openiw2: the step stores `condMoveType` / `condStrafing` per client (`World::mpPlayersFrame`), and `World::mpDeathAnim`
+  matches with them. Test `tests/test_mpplayers.cpp` (explosive deaths standing still, running forward, back, left and
+  right, crouched, crouch running and prone).
   TODO(spec): the duration returned by 0x80d92e8 (this port: the animation length in ms).
 
 ## The body (cloneplayer)

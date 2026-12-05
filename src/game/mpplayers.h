@@ -67,6 +67,11 @@ struct MpPlayerAnim {
     bool torsoActive = false;
     std::string weaponModel;          // world model drawn at tag_weapon_right ("" none)
     std::string deathAnim;            // chosen at the death, played by the body
+    // The script conditions the footsteps step stored for this client (lnxded: movetype, condition 3, written at 0x80d958f
+    // only when an item of that move type matched; strafing by the same step). The death event matches against these, not
+    // against a move type recomputed after the fatal hit (docs/spec/mp-players.md "Events"). Empty: none stored yet.
+    std::string condMoveType;
+    std::string condStrafing;
 };
 
 // Plays one command of the player animation script on `anim` (a "multiplayer" tree state): each part on its node with the

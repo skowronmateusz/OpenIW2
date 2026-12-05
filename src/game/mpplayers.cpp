@@ -355,6 +355,12 @@ void World::mpPlayersFrame() {
         const bool airborne = !mpRemote_ && !ctx.mounted && cl.animInput.onGround == 0 && cl.view.climb == 0 && !cl.view.mantling;
         const bool hold = !st.moveType.empty() && (ctx.holdMoveType || airborne);
         if (hold) ctx.moveType = st.moveType;
+        // The conditions the step stores (lnxded 0x80d958f): the move type only when one of its items matches; nothing
+        // while the step chooses no move type. The death event reads them (World::mpDeathAnim).
+        if (!hold) {
+            st.condStrafing = ctx.strafing;
+            if (script->animation(ctx.moveType, ctx)) st.condMoveType = ctx.moveType;
+        }
         // Events of this frame (docs/spec/mp-players.md, "Events"). An unforced one is refused while the legs or the torso
         // it plays on are held for more than 49 ms (0x80d90d6).
         auto event = [&](const char* name, const PaContext& ec, bool forced) -> bool {
@@ -502,7 +508,12 @@ int World::mpDeathAnim(Entity& e) {
     if (c < 0 || !script) return -1;
     MpPlayerAnim& st = mp_->clients[size_t(c)].anim;
     st.deathAnim.clear();
-    const PaItem* it = script->event("death", mpAnimContext(c));
+    // The death matches the conditions stored by the last footsteps step (0x80d96ee -> 0x80d9068 with the client
+    // number), so the fatal hit's damage timer (a stumble or flinch type) does not change the move type it sees.
+    PaContext ctx = mpAnimContext(c);
+    if (!st.condMoveType.empty()) ctx.moveType = st.condMoveType;
+    if (!st.condStrafing.empty()) ctx.strafing = st.condStrafing;
+    const PaItem* it = script->event("death", ctx);
     if (!it || it->commands.empty()) return -1;
     MpAnimData& d = mp_->animData;
     d.seed = d.seed * 1103515245u + 12345u;

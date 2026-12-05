@@ -395,6 +395,7 @@ void worldTests(const iw2::fs::Vfs& vfs) {
             if (cc.ent && cc.ent->obj->get("sessionstate").toString() == "playing") {
                 w.mpPlayerInput(c2)->valid = true;
                 w.mpPlayerInput(c2)->move.viewHeightTarget = 40;
+                w.frame(); // the footsteps step stores the move type the death matches against
                 w.mpDebugDamage(c2, 0, 1000, "MOD_RIFLE_BULLET", "torso_upper");
                 PaContext cr;
                 cr.moveType = "idlecr";
@@ -411,6 +412,66 @@ void worldTests(const iw2::fs::Vfs& vfs) {
     for (const auto& m : w.vm().errors()) std::cerr << "script error: " << m << "\n";
 }
 
+// Explosive deaths (docs/spec/mp-players.md "Events"): the death matches the move type and strafing the footsteps step stored
+// before the fatal hit, not the stumble or flinch type the hit's damage timer would give now. One client per state.
+void explosiveDeathTests(const iw2::fs::Vfs& vfs) {
+    PlayerAnimScript script;
+    {
+        const auto bytes = vfs.read("mp/playeranim.script");
+        CHECK(bytes && script.parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), nullptr));
+    }
+    World w(vfs, "mp_toujane", true);
+    w.cvars["scr_dm_timelimit"] = "0";
+    w.mpStart("dm");
+    const int host = w.mpConnect("player");
+    w.mpBegin(host);
+    w.frame();
+    w.mpAutoJoin(host);
+    w.frame();
+    struct Case {
+        const char* name;
+        float speed, forward, right;
+        int viewHeight;
+        const char* moveType;  // the death item's move type
+        const char* strafing;
+    };
+    const Case cases[] = {
+        {"still", 0, 0, 0, 60, "idle", "not"},         {"forward", 190, 1, 0, 60, "run", "not"},
+        {"back", 150, -1, 0, 60, "runbk", "not"},      {"left", 170, 0, -1, 60, "run", "left"},
+        {"right", 170, 0, 1, 60, "run", "right"},      {"crouched", 0, 0, 0, 40, "idlecr", "not"},
+        {"crouchrun", 100, 1, 0, 40, "runcr", "not"},  {"prone", 0, 0, 0, 11, "idleprone", "not"},
+    };
+    for (const Case& k : cases) {
+        const int c = w.mpConnect(k.name);
+        w.mpBegin(c);
+        w.frame();
+        w.mpAutoJoin(c);
+        for (int i = 0; i < 10; ++i) w.frame();
+        const MpClient& cl = w.mpState().clients[size_t(c)];
+        CHECK(cl.ent && cl.ent->obj->get("sessionstate").toString() == "playing");
+        if (!cl.ent || cl.ent->obj->get("sessionstate").toString() != "playing") continue;
+        MpPlayerInput* in = w.mpPlayerInput(c);
+        in->valid = true;
+        in->onGround = 1;
+        in->move.xySpeed = k.speed;
+        in->move.forwardMove = k.forward;
+        in->move.rightMove = k.right;
+        in->move.viewHeightTarget = k.viewHeight;
+        for (int i = 0; i < 3; ++i) w.frame();
+        w.mpDebugDamage(c, host, 1000, "MOD_GRENADE_SPLASH", "none");
+        PaContext ctx;
+        ctx.moveType = k.moveType;
+        ctx.strafing = k.strafing;
+        const PaItem* item = script.event("death", ctx);
+        bool inItem = false;
+        for (const auto& cmd : item ? item->commands : std::vector<PaCommand>{})
+            for (const auto& p : cmd.parts) inItem |= p.anim == cl.anim.deathAnim;
+        if (!inItem) std::cerr << "explosive death " << k.name << ": " << cl.anim.deathAnim << "\n";
+        CHECK(inItem);
+    }
+    CHECK(w.vm().errors().empty());
+}
+
 } // namespace
 
 int main() {
@@ -425,6 +486,7 @@ int main() {
     vfs.mountDirectory(main);
     shippedScriptTests(vfs);
     worldTests(vfs);
+    explosiveDeathTests(vfs);
     std::cout << (failures ? "FAILED" : "ok") << "\n";
     return failures ? 1 : 0;
 }
