@@ -1,6 +1,7 @@
 // Multiplayer HUD feedback: obituary lines, head icons, crosshair names (docs/spec/mp-hud.md). Implemented from the spec.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -13,6 +14,15 @@ inline int mpTeamNumber(const std::string& team) {
     if (team == "allies") return 2;
     if (team == "spectator") return 3;
     return 0;
+}
+
+// A killcam's archived HUD element (docs/spec/mp-hud.md "What the killcam client draws"): the original shows the element
+// as it was in the shown frame (time frameMs) against the live clock (liveMs). openiw2 keeps only the live element, which
+// equals the archived one unless it changed after the shown frame. A fade, scale or move that started after the shown
+// frame is shown as over (start moved back to liveMs - duration): the steady value the change leads to, as the killer's
+// hit marker (alpha 0 between hits) is in the original. Earlier starts and timers are unchanged.
+inline int64_t mpKillcamHudStart(int64_t start, int64_t duration, int64_t frameMs, int64_t liveMs) {
+    return start > frameMs ? std::min(start, liveMs - std::max<int64_t>(duration, 0)) : start;
 }
 
 // Means-of-death names by index (lnxded table 0x8187c40; docs/spec/mp.md).

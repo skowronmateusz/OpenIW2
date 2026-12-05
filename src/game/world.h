@@ -465,6 +465,10 @@ public:
     // Whether a script HUD element is shown on the local client's screen (newclienthudelem / newteamhudelem owners).
     bool mpHudElemVisible(const script::ObjectPtr& elem) const;
     bool mpHudElemVisibleTo(const script::ObjectPtr& elem, int client) const; // the rule for client slot `client`
+    // The time of the archived frame a drawn element is shown from: in the local client's killcam an archived element is the
+    // followed client's from the archived player state (mpKillcamHudStart); -1 otherwise (docs/spec/mp-hud.md "What the
+    // killcam client draws").
+    int64_t mpHudElemKillcamFrameMs(const script::ObjectPtr& elem) const;
     Entity* mpClientEntity(int client);
     const MpState& mpState() const { return *mp_; }
     int mpTeamScore(const std::string& team) const; // getTeamScore ("allies" / "axis")
@@ -1089,6 +1093,9 @@ public:
     // The multiplayer client's respawn reset of the damage feedback (MP 0x4e0190: kicks, kick time and direction icons cleared): true
     // once after a spawn of the own client or a change of identity of a network client's player state.
     bool takeDamageFeedbackReset() { return std::exchange(damageFeedbackReset_, false); }
+    // How many of those respawn resets happened (the same moments): the low-health overlay restarts on each (0x4e0190), so the
+    // health of a killcam's followed client does not keep it pulsing after the own respawn.
+    int mpRespawnResets() const { return respawnResets_; }
     // Game time (ms) of the last damage the player dealt to a living enemy actor (hitMarkerTrigger), -1 before the first. The front end
     // draws the hit marker from it when the option iw2_hitMarker is on (src/game/hitmarker.h).
     int64_t playerHitMarkerMs() const { return hitMarkerMs_; }
@@ -2196,6 +2203,7 @@ private:
     DamageFeedback damageFeedback_;
     int remoteDamageEvent_ = -1; // the last damageEvent of the network client's snapshots
     bool damageFeedbackReset_ = false;
+    int respawnResets_ = 0;
     int64_t hitMarkerMs_ = -1, hitMarkerKillMs_ = -1;
     std::vector<Earthquake> earthquakes_;
     std::optional<Vec3> sunlight_;          // setsunlight override (config string 9); empty after resetsunlight

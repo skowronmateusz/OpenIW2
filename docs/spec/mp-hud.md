@@ -262,7 +262,13 @@ menu is commented out): one full-screen item with the `overlay_low_health` backg
 - Alpha (0x4c4fb0): linear from the step's start value to its target over the step's duration, the target after it.
   The item is drawn with its colour and that alpha over the whole screen.
 - A respawn of the predicted player state (0x4e0190) resets it: inactive, no step, level 0, target the end alpha, last
-  fraction 1.
+  fraction 1. The reset runs wherever the respawn reset does (docs above, "Change of identity"): on a spawn and when the
+  snapshot's player state has another clientNum or spawn count, so at a killcam's start and end too. A killcam's player
+  state is the killer's, so the overlay's state follows the killer's health fraction there (openiw2 does not draw the
+  overlay during a killcam); the identity change at its end resets it before the own life is drawn. openiw2 reset the overlay only when pm_type came back to 0, which the killcam's player
+  state (pm_type 0) and the next life (0) never did, so the red went on after the respawn. Now the front end also resets
+  it on every respawn reset (`World::mpRespawnResets`, `healthOverlayResetDue`). Tests: tests/test_healthoverlay.cpp,
+  tests/test_mpnetcombat.cpp (each identity change counts as a reset).
 - The dvars are registered at 0x4c35d0..0x4c37bf (ints 0..1000 for the durations, 0..10000 for the pause; floats 0..1).
 So the pulsing overlay shows for a fall or a hit that leaves the player below 35 % health and not for one that leaves
 more, in the original as well; the weaker red of any damage is the red flash of the damage feedback above, not this
@@ -384,6 +390,24 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   elements (the default for `archived`), and the victim's own non-archived ones (the killcam bars, title and timer).
 - The client draws the copied player state as its own: the ammo counter, weapon name, firemode icon, health bar,
   compass and view weapon are the killer's.
+- The times of the archived player state are not moved: the killcam snapshot (0x809a408) adds `server time - archived
+  frame time` only to four time fields of every archived entity state (0x809a903..0x809a990, each only when not 0), not
+  to the player state, whose HUD elements are those of the shown frame. VAs in the patch 1.3 MP executable: the client
+  fades an element (0x4dd760..0x4dd7c5) by the client time (0x1513c30) minus the element's fade start (+0x28) against
+  its fade time (+0x2c), the colour at +0x20 once that is reached, else a blend from the colour at +0x24; the client time
+  is the live one. So an element shows its state of the shown frame, and a change made in that frame or before (seconds
+  ago by the live clock) is over unless it lasts longer than that.
+- The killer's hit marker (`_damagefeedback.gsc:14-21`, an archived client element; `:29-31` sets alpha 1 and fades it
+  to 0 over 1 s) is therefore never seen in the killcam: in any shown frame it is either at rest (alpha 0) or fading
+  from a hit made then, whose second is over by the live clock when the frame is drawn. Its sound is a
+  `playLocalSound` to the killer (`:32`), a server command that the archive does not replay.
+- openiw2 does not archive HUD elements: it sends (and on the listen host draws) the followed client's live elements,
+  which equal the archived ones unless changed after the shown frame. A fade, scale or move begun after the shown frame
+  is shown as over (`mpKillcamHudStart`: its start moved to the live time minus its duration), the value it leads to;
+  earlier starts and timers are kept. A hit the killer makes while the killcam runs thus shows no marker (before, that
+  live marker was drawn). TODO(spec): the elements as they were at the archived time (a change after the shown frame
+  shows its end value instead of the one before it). Tests: tests/test_mpkillcam.cpp (the killer's marker drawn as over,
+  the victim's own killcam elements live), tests/test_mplisten.cpp (the sent times).
 - The snapshot entities come from the archived frame, so their events (the killer's fire event, the impact and tracer
   events of its bullets) reach the client again: it hears the shots and sees the view weapon fire, the muzzle flash
   and the impacts of the replayed frames.

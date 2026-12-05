@@ -64,6 +64,27 @@ int main() {
         o.reset(p);
         check(o.frame(1.0f, t + 16, p) == 0.0f, "after a spawn at full health: nothing");
     }
+    {
+        // A killcam of a killer with low health (the killcam's player state is the killer's, pm_type 0, docs/spec/mp-hud.md
+        // "Low-health overlay"), then the respawn: the identity change at the killcam's end and the spawn reset the overlay
+        // (0x4e0190), so the red does not carry over to the own full-health life.
+        game::HealthOverlay o;
+        o.reset(p);
+        int pm = 6, seen = 0, resets = 1; // dead; the killcam's start changed the identity once
+        int64_t t = 50000;
+        if (game::healthOverlayResetDue(pm, 0, seen, resets)) o.reset(p);
+        seen = resets, pm = 0;
+        float peak = 0;
+        for (; t < 50000 + 3000; t += 16) peak = std::max(peak, o.frame(0.2f, t, p)); // the killer at 20 health
+        check(o.active() && peak > 0.5f, "the killcam's followed client at low health pulses");
+        ++resets; // the killcam ends and the own life starts (another clientNum and spawn count)
+        check(game::healthOverlayResetDue(pm, 0, seen, resets), "the identity change is a reset even with pm_type 0 on both sides");
+        o.reset(p);
+        seen = resets;
+        check(o.frame(1.0f, t, p) == 0.0f && !o.active(), "after the respawn at full health: no red");
+        check(!game::healthOverlayResetDue(0, 0, seen, resets), "no reset without a change");
+        check(game::healthOverlayResetDue(6, 0, seen, resets), "back to life is a reset");
+    }
     if (const char* main = std::getenv("IW2_MAIN")) {
         fs::Vfs vfs;
         vfs.mountDirectory(main);

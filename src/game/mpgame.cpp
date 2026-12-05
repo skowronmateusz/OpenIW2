@@ -288,6 +288,15 @@ bool World::mpHudElemVisible(const script::ObjectPtr& h) const {
     return mpHudElemVisibleTo(h, client);
 }
 
+int64_t World::mpHudElemKillcamFrameMs(const script::ObjectPtr& h) const {
+    if (!mp_) return -1;
+    const Value arch = h->get("archived");
+    if (arch.isDefined() && !arch.truthy()) return -1;
+    const int64_t n = mpKillcamFrame();
+    const ArchivedFrame* f = n >= 0 ? mp_->archive.frame(n) : nullptr;
+    return f ? f->timeMs : -1;
+}
+
 bool World::mpHudElemVisibleTo(const script::ObjectPtr& h, int client) const {
     if (client < 0 || size_t(client) >= mp_->clients.size()) return false;
     const Value owner = h->get("$owner");
@@ -463,6 +472,7 @@ void World::registerMpBuiltins() {
             playerViewAngles_ = a;
             playerSpawn_ = o;
             damageFeedbackReset_ = true; // the client's respawn reset (MP 0x4e0190)
+            ++respawnResets_;
             playerDeadWeaponless_ = false;
             controlsFrozen_ = false;
             // The cleared client holds the accumulated damage too: the fatal hit of the previous life (not reported while

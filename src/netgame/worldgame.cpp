@@ -200,7 +200,13 @@ Value hudStringFromConfig(const std::string& s) {
     return Value(script::LocalizedString{s});
 }
 
-void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s) {
+void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t killcamFrameMs, int64_t liveMs) {
+    // The start times of the element's fade, scale and move; for a killcam's archived element (killcamFrameMs >= 0) a change
+    // begun after the shown frame is sent as over (game::mpKillcamHudStart).
+    auto at = [&](const char* k, const char* dur) {
+        const int64_t st = int64_t(num(h.get(k)));
+        return int32_t(killcamFrameMs >= 0 ? game::mpKillcamHudStart(st, int64_t(num(h.get(dur))), killcamFrameMs, liveMs) : st);
+    };
     std::memset(out, 0, size_t(net::kHudElemSize));
     int type = kHudText;
     if (h.get("$waypoint").truthy()) type = kHudWaypoint;
@@ -221,7 +227,7 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s) {
     putI(out, 32, int32_t(packColor(h.get("color"), num(h.get("alpha"), 1.0f))));
     if (h.get("$fadestart").isNumber()) {
         putI(out, 36, int32_t(packColor(h.get("$fadecolor"), num(h.get("$fadealpha"), 1.0f))));
-        putI(out, 40, int32_t(num(h.get("$fadestart"))));
+        putI(out, 40, at("$fadestart", "$fadetime"));
         putI(out, 44, std::clamp(int(num(h.get("$fadetime"))), 0, 0xffff));
     }
     if (s.strings) {
@@ -235,13 +241,13 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s) {
     if (h.get("$scalestart").isNumber()) {
         putI(out, 64, std::clamp(int(num(h.get("$scalew"))), 0, 1023));
         putI(out, 68, std::clamp(int(num(h.get("$scaleh"))), 0, 1023));
-        putI(out, 72, int32_t(num(h.get("$scalestart"))));
+        putI(out, 72, at("$scalestart", "$scaletime"));
         putI(out, 76, std::clamp(int(num(h.get("$scaletime"))), 0, 0xffff));
     }
     if (h.get("$movestart").isNumber()) {
         putF(out, 80, num(h.get("$movex")));
         putF(out, 84, num(h.get("$movey")));
-        putI(out, 96, int32_t(num(h.get("$movestart"))));
+        putI(out, 96, at("$movestart", "$movetime"));
         putI(out, 100, std::clamp(int(num(h.get("$movetime"))), 0, 0xffff));
     }
     putI(out, 104, int32_t(num(h.get("$timerend"))));
@@ -1979,8 +1985,10 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             // others to the array at +5928; 31 each (docs/spec/net.md sections 7.3 and 11).
             const Value arch = h->get("archived");
             const bool archived = !arch.isDefined() || arch.truthy();
-            // In the killcam the archived part is the followed client's (its ownership and team, 0x8104882 flag 1).
-            // TODO(spec): the elements as they were at the archived time (the live ones are sent).
+            // In the killcam the archived part is the followed client's (its ownership and team, 0x8104882 flag 1), taken from
+            // the archived player state, drawn against the live clock (0x809a408 moves only the entity times). The live element
+            // is sent, with a change begun after the shown frame as over (docs/spec/mp-hud.md "What the killcam client draws":
+            // the killer's hit marker is not seen). TODO(spec): the elements as they were at the archived time.
             const bool killer = kc.frame && archived;
             const Value owner = h->get("$owner");
             if (owner.isNumber() && owner.asInt() != (killer ? kc.client : self)) continue;
@@ -1990,7 +1998,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             int& n = archived ? archivedCount : currentCount;
             if (n >= net::kPsHudElemCount) continue;
             const int base = archived ? net::kPsHudElemsOffset : net::kPsArchivalHudElemsOffset;
-            encodeHudElem(v.ps.data() + base + n * net::kHudElemSize, *h, hs);
+            encodeHudElem(v.ps.data() + base + n * net::kHudElemSize, *h, hs, killer ? kc.frame->timeMs : -1, serverTime());
             ++n;
         }
         const auto& objs = w_->objectives();

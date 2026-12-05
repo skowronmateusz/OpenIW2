@@ -346,3 +346,17 @@ Bug seen on crossroads (patch 1.3 behavior, openiw2 v0.4.0): after the tiger is 
 
 Behavior: any entity free (script `delete`, the engine's free, an object marked freed by the multiplayer paths, checked by the end-of-frame sweep) stops the entity's script loop, its sound_blend voice, a vehicle's idle / engine / spin voices and a turret's fire loop. A vehicle that is only destroyed (not freed) already stops its voices through `freevehicle` and the health check. The turret's fire countdown keeps running while the entity thinks, so a gunner's death ends the loop with the stop sound after the countdown, unchanged. Freeing only the vehicle does not free its MG: the MG belongs to the script, which deletes it on the death notify. TODO(spec): the free order of the exe's loop entities for entities created by the engine (sound helper entities, 0x52f6f0) is not re-verified; the port ends their voices with the owner.
 Implemented in `World::stopEntitySounds`; test: tests/test_vehsound.cpp (crossroads tiger and its MG shot and deleted, a freed mounted MG).
+
+## Listener
+
+VAs in the patch 1.3 MP executable. The listener setter (0x44c6a0) stores an origin (0xc94f74), a 3 x 3 axis (0xc94f80)
+and the client number (0xc94fa4) and marks the listener as set. The client's frame calls it (0x4d005b..0x4d0072) after
+the view is computed, with the refdef's view origin (0x1516608) and axis (0x1516614) and the snapshot player state's
+clientNum: the listener is the drawn view. In a killcam the drawn view is the followed client's eye (docs/spec/mp-hud.md
+"What the killcam client draws"), so the replayed shots and every other positioned sound are heard from the killer's
+place and facing; after it the view, and with it the listener, is the own one again. A second call (0x4df374), with an origin and axis
+built from another structure, is not decoded (TODO(spec)).
+openiw2: iw2view set the listener from the live (dead) view before the killcam camera replaced it, so a killcam was heard
+from the victim's body. The listener now follows the killcam camera on every rendered frame of a killcam, and the first
+live frame after it puts it back (`KillcamListener`, src/game/killcamlistener.h). Test: tests/test_mpkillcam.cpp.
+

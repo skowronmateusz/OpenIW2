@@ -100,6 +100,35 @@ void hudRoundTrip() {
     netgame::encodeHudElem(buf, *t, hs);
     d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 250);
     CHECK(d && d->get("$text").toString() == "hello" && d->get("$fadestart").asFloat() == 1250.0f);
+    // A killcam's archived element (docs/spec/mp-hud.md "What the killcam client draws"): shown from the frame at 13000 at the
+    // live time 20000. The killer's hit marker faded from a hit at 20000 (_damagefeedback.gsc:29-31) arrives already over; a
+    // timer keeps its end; a fade begun before the shown frame is sent as it is.
+    {
+        auto hm = vm.newObject("hudelem");
+        hm->set("$shader", Value("damage_feedback"));
+        hm->set("alpha", Value(0.0f));
+        hm->set("$fadealpha", Value(1.0f));
+        hm->set("$fadestart", Value(20000.0f));
+        hm->set("$fadetime", Value(1000.0f));
+        hm->set("$timerend", Value(25000.0f));
+        netgame::encodeHudElem(buf, *hm, hs, 13000, 20000);
+        int32_t fs = 0, te = 0, ms = -1;
+        std::memcpy(&fs, buf + 40, 4);
+        std::memcpy(&te, buf + 104, 4);
+        std::memcpy(&ms, buf + 96, 4);
+        CHECK(te == 25000);
+        CHECK(ms == 0); // no move
+        d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 0);
+        CHECK(d && 20000.0f - d->get("$fadestart").asFloat() >= d->get("$fadetime").asFloat()); // over: alpha 0
+        hm->set("$fadestart", Value(12500.0f));
+        netgame::encodeHudElem(buf, *hm, hs, 13000, 20000);
+        std::memcpy(&fs, buf + 40, 4);
+        CHECK(fs == 12500);
+        hm->set("$fadestart", Value(20000.0f));
+        netgame::encodeHudElem(buf, *hm, hs); // not in a killcam: the live times
+        std::memcpy(&fs, buf + 40, 4);
+        CHECK(fs == 20000);
+    }
 }
 
 } // namespace

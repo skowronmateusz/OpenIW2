@@ -85,6 +85,7 @@
 #include "netgame/netmove.h"
 #include "netgame/weaponselect.h"
 #include "game/healthoverlay.h"
+#include "game/killcamlistener.h"
 #include "ui/menu.h"
 #include "ui/scrplace.h"
 #include "ui/iw2options.h"
@@ -7229,6 +7230,8 @@ int main(int argc, char** argv) {
         netgame::NetWeaponSelection netWeaponSelection;
         game::HealthOverlay healthOverlay; // the MP low-health overlay (ownerdraw 109)
         int healthOverlayPm = -1;          // pm_type of the previous frame (a spawn resets the overlay) // network client: when the selection follows the server (syncWeapon)
+        int healthOverlayResets = 0;       // World::mpRespawnResets seen (a respawn or a killcam's identity change resets the overlay)
+        game::KillcamListener killcamListener; // the sound listener follows the killcam camera (src/game/killcamlistener.h)
         auto syncWeapon = [&]() {
             if (!world || !world->player()) return;
             pweapon.lookup = [&](const std::string& n) { return world->weapon(n); };
@@ -9177,7 +9180,12 @@ int main(int argc, char** argv) {
             auto lerpOver = [&](const script::ObjectPtr& o, const char* startKey, const char* timeKey) {
                 const script::Value st = o->get(startKey), tm = o->get(timeKey);
                 if (!st.isNumber() || !tm.isNumber() || tm.asFloat() <= 0) return 1.0f;
-                return std::clamp((float(cgNowMs()) - st.asFloat()) / tm.asFloat(), 0.0f, 1.0f);
+                float start = st.asFloat();
+                // In the host's killcam a change of the followed client's archived element begun after the shown frame is over
+                // (game::mpKillcamHudStart): its hit marker is not seen, as in the original.
+                if (const int64_t kf = world ? world->mpHudElemKillcamFrameMs(o) : -1; kf >= 0)
+                    start = float(game::mpKillcamHudStart(int64_t(start), int64_t(tm.asFloat()), kf, cgNowMs()));
+                return std::clamp((float(cgNowMs()) - start) / tm.asFloat(), 0.0f, 1.0f);
             };
             // MP world sprites (docs/spec/mp-hud.md): script head icons (0x4dbcc0 -> 0x4dbba0) and waypoint HUD elements (type 13,
             // 0x4ddd30 -> 0x4ddcb0) are sprites at a world point, radius in world units. Here they are projected and drawn over
@@ -10680,7 +10688,10 @@ int main(int argc, char** argv) {
                 const net::ClientSnapshot* ls = netClient ? netClient->latest() : nullptr;
                 const auto lh = world->player()->obj->get("health");
                 const int pm = ls ? netgame::readPs(ls->ps).pmType : lh.isNumber() && lh.asFloat() <= 0 ? 6 : 0;
-                if (healthOverlayPm != 0 && pm == 0) healthOverlay.reset(hp);
+                // The respawn reset (0x4e0190) runs on a spawn and on every change of the player state's identity, the start and
+                // end of a killcam included, so the killer's low health shown in a killcam leaves nothing after the respawn.
+                if (game::healthOverlayResetDue(healthOverlayPm, pm, std::exchange(healthOverlayResets, world->mpRespawnResets()), world->mpRespawnResets()))
+                    healthOverlay.reset(hp);
                 healthOverlayPm = pm;
                 const auto hv = world->player()->obj->get("health"), mv = world->player()->obj->get("maxhealth");
                 const float frac = game::healthOverlayFraction(hv.isNumber() ? hv.asInt() : 0, mv.isNumber() ? mv.asInt() : 100, pm);
@@ -13726,7 +13737,7 @@ int main(int argc, char** argv) {
                                           pweapon.adsZoomingIn()),
                                                  onTurret);
                 for (const auto& snd : pweapon.takeSounds()) mixer.play(snd);
-                {
+                if (killcamListener.liveUpdate()) { // in a killcam the listener follows the killcam camera (set with it, below)
                     const Vec3 f = cam.forward(), r = cam.right();
                     mixer.setListener({cam.pos.x, cam.pos.y, cam.pos.z}, {f.x, f.y, f.z}, {r.x, r.y, r.z});
                 }
@@ -14415,6 +14426,13 @@ int main(int argc, char** argv) {
             const Vec3 killcamLivePos = cam.pos;
             const float killcamLiveFov = cam.fovX43;
             const auto killcamView = killcamCamera(cam, lerpFrac);
+            // The sound listener is the drawn view (MP 0x4d005b..0x4d0072 passes the refdef's origin and axis to 0x44c6a0 after the
+            // view is set up): in a killcam the killer's eye, set every rendered frame; the next live frame puts it back (above).
+            // On the first live frame after it the listener comes back to the live view here as well.
+            if (killcamListener.cameraUpdate(killcamView.has_value())) {
+                const Vec3 f = cam.forward(), r = cam.right();
+                mixer.setListener({cam.pos.x, cam.pos.y, cam.pos.z}, {f.x, f.y, f.z}, {r.x, r.y, r.z});
+            }
             fxRight = cam.right();
             fxUp = cross(cam.right(), cam.forward());
             // The per-element spawnRange / cullrange gate (0x485300): view origin and tan(fovX / 2) / tan(40 deg) (0x486e00).

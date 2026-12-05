@@ -1997,6 +1997,7 @@ void World::mpRemoteIdentityChanged(int event) {
     if (!mpRemote_) return;
     remoteDamageEvent_ = event;
     damageFeedbackReset_ = true;
+    ++respawnResets_;
 }
 
 void World::damageFeedback() {

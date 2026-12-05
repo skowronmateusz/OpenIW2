@@ -149,7 +149,8 @@ struct HudStrings {
     ConfigstringRange* materials = nullptr;
     ConfigstringRange* strings = nullptr;
 };
-void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s);
+// killcamFrameMs >= 0: a killcam's archived element shown from that frame at liveMs (game::mpKillcamHudStart).
+void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t killcamFrameMs = -1, int64_t liveMs = 0);
 script::ObjectPtr decodeHudElem(const uint8_t* in, const std::function<script::ObjectPtr()>& newObject,
                                 const std::map<int, std::string>& configstrings, int64_t timeOffset);
 // A HUD string as stored in a configstring: a localized reference is its key, as in the 1.3 gamestate; a plain text

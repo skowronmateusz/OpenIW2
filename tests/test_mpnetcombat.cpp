@@ -422,6 +422,7 @@ void dm(fs::Vfs& vfs) {
             CHECK(s->ps[204] == b && s->ps[320] == (g.host.mpState().clients[size_t(b)].spawnCount & 0xff) && s->ps[320] != 0);
             bview.takeDamageFeedbackReset(); // (the view's first snapshot was a change of identity)
             const int before = bview.playerDamageFeedback().event;
+            const int resets = bview.mpRespawnResets(); // each reset also restarts the low-health overlay (0x4e0190)
             net::ClientSnapshot other = *s;
             ++other.messageNum;
             other.ps[320] = uint8_t(other.ps[320] + 1); // the next life
@@ -429,12 +430,14 @@ void dm(fs::Vfs& vfs) {
             other.ps[296] = 40;
             brv.apply(bview, other, g.clients[1]->configstrings, b, 0, nullptr);
             CHECK(bview.playerDamageFeedback().event == before && bview.takeDamageFeedbackReset());
+            CHECK(bview.mpRespawnResets() == resets + 1);
             ++other.messageNum;
             other.ps[204] = uint8_t(a); // another client's player state (a killcam starts)
             other.ps[12 + 2] |= 0x40;   // pm_flags 0x400000: following
             other.ps[284] = uint8_t(other.ps[284] + 1);
             brv.apply(bview, other, g.clients[1]->configstrings, b, 0, nullptr);
             CHECK(bview.playerDamageFeedback().event == before && bview.takeDamageFeedbackReset());
+            CHECK(bview.mpRespawnResets() == resets + 2); // the killcam's start
             ++other.messageNum;
             other.ps[284] = uint8_t(other.ps[284] + 1); // the followed client is hit
             other.ps[288] = 64, other.ps[292] = 0, other.ps[296] = 33;
@@ -447,6 +450,7 @@ void dm(fs::Vfs& vfs) {
             back.messageNum = other.messageNum + 1; // back to the own player state: again no feedback
             brv.apply(bview, back, g.clients[1]->configstrings, b, 0, nullptr);
             CHECK(bview.playerDamageFeedback().event == before + 1 && bview.takeDamageFeedbackReset());
+            CHECK(bview.mpRespawnResets() == resets + 3); // the killcam's end: the killer's low health leaves no overlay
         }
         // The count rides only in the snapshots of the damage's own frame (the server clears it in the next): a front end
         // that looks after two more snapshots still gets the feedback when it hands over all of them in order.

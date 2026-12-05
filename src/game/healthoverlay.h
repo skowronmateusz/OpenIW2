@@ -28,6 +28,13 @@ inline float healthOverlayFraction(int health, int maxHealth, int pmType) {
     return std::clamp(float(health) / float(maxHealth), 0.0f, 1.0f);
 }
 
+// Whether the overlay is reset this frame: the player state came back to life (pm_type from not 0 to 0), or the client's respawn
+// reset ran (0x4e0190: a spawn, or a change of the player state's clientNum or spawn count, as at a killcam's start and end;
+// counted by World::mpRespawnResets). So the low health of a killcam's followed client leaves no overlay after the respawn.
+inline bool healthOverlayResetDue(int prevPmType, int pmType, int seenResets, int resets) {
+    return (prevPmType != 0 && pmType == 0) || seenResets != resets;
+}
+
 class HealthOverlay {
 public:
     // A spawn of the predicted player state (0x4e0190): no pulse, the alpha at the end value, the last fraction 1.

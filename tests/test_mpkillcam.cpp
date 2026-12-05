@@ -2,6 +2,8 @@
 // killer's view (spectator of the killer, archivetime 9 s, back to dead), trimming to a short history, skipping with
 // the use button, and the archived frame the front end draws. The DM part needs the game files (IW2_MAIN).
 
+#include "game/killcamlistener.h"
+#include "game/mphud.h"
 #include "game/world.h"
 
 #include <cmath>
@@ -125,6 +127,14 @@ int main() {
         CHECK(iw2::game::killcamFireAge(a, 9, 0) == -1);    // an inactive client
     }
 
+    { // the sound listener during a killcam (src/game/killcamlistener.h, docs/spec/sound.md "Listener")
+        iw2::game::KillcamListener l;
+        CHECK(l.liveUpdate() && !l.cameraUpdate(false)); // live: set early from the live view only
+        CHECK(l.cameraUpdate(true) && !l.liveUpdate());   // a killcam frame: set at the killcam camera, the live update skipped
+        CHECK(l.cameraUpdate(true) && !l.liveUpdate());
+        CHECK(l.cameraUpdate(false) && l.liveUpdate());   // its end: back to the live view in the same frame, then live again
+        CHECK(!l.cameraUpdate(false));
+    }
     lookupRule();
     const char* main = std::getenv("IW2_MAIN");
     if (!main) {
@@ -167,6 +177,34 @@ int main() {
     for (const auto& h : w.hudElems())
         if (h->get("$owner").isNumber() && h->get("$owner").asInt() == c0) ++own;
     CHECK(own >= 5);
+    // The killer's hit marker (_damagefeedback.gsc: an archived client element) shows the killer's archived player state in
+    // the killcam, whose times are those of the shown frame: a hit the killer makes live now is already faded out there
+    // (docs/spec/mp-hud.md "What the killcam client draws"). The victim's own killcam elements (archived false) run live.
+    {
+        iw2::script::ObjectPtr marker, title;
+        for (const auto& h : w.hudElems()) {
+            const Value o = h->get("$owner");
+            if (!o.isNumber()) continue;
+            if (o.asInt() == c1 && h->get("$shader").toString() == "damage_feedback") marker = h;
+            if (o.asInt() == c0 && h->get("archived").isDefined() && !h->get("archived").truthy()) title = h;
+        }
+        CHECK(marker && title);
+        if (marker && title) {
+            CHECK(w.mpHudElemVisible(marker)); // the followed client's archived element is in the killcam's player state
+            marker->set("alpha", Value(0.0f)); // updateDamageFeedback (_damagefeedback.gsc:29-31) at this moment
+            marker->set("$fadealpha", Value(1.0f));
+            marker->set("$fadestart", Value(float(w.timeMs())));
+            marker->set("$fadetime", Value(1000.0f));
+            const int64_t frameMs = w.mpHudElemKillcamFrameMs(marker);
+            CHECK(frameMs >= 0 && frameMs <= w.timeMs() - 2000); // the shown frame lies seconds back
+            // The hit came after the shown frame: drawn as over (alpha 0) at once.
+            const int64_t start = iw2::game::mpKillcamHudStart(w.timeMs(), 1000, frameMs, w.timeMs());
+            CHECK(w.timeMs() - start >= 1000);
+            // A fade begun before the shown frame stays as it is (the original's element equals the live one then).
+            CHECK(iw2::game::mpKillcamHudStart(frameMs - 300, 1000, frameMs, w.timeMs()) == frameMs - 300);
+            CHECK(w.mpHudElemKillcamFrameMs(title) == -1);
+        }
+    }
     // The front end's view: the killer's archived eye 9 s back (the spot it stood at then), not its live position.
     {
         const World::MpKillcamView v = w.mpKillcamView(1.0f);
@@ -191,6 +229,7 @@ int main() {
     CHECK(ifield(p0, "spectatorclient") == -1);
     CHECK(!w.mpKillcamView(1.0f).active);
     CHECK(!p0->obj->get("killcam").isDefined());
+    for (const auto& h : w.hudElems()) CHECK(w.mpHudElemKillcamFrameMs(h) == -1); // live again after the killcam
 
     // Respawn and a second kill: the use button skips the killcam (a new press, _killcam.gsc:192-198).
     use(w, true);
