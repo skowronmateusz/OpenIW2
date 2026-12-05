@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <string>
 #include "fs/vfs.h"
+#include "fs/zip_archive.h"
 
 #include <zlib.h>
 
@@ -10,7 +11,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
 #include <iostream>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -75,6 +78,40 @@ std::string str(const std::optional<std::vector<uint8_t>>& v) { return v ? std::
 
 } // namespace
 
+// Many threads reading different entries of one archive at the same time must all get intact data. With a shared seek
+// position (seek, then read) one thread's seek lands between another's seek and read, and the inflate or CRC check fails.
+void concurrentReads(const std::filesystem::path& dir) {
+    std::vector<File> files;
+    for (int i = 0; i < 16; ++i) {
+        std::string data;
+        for (int j = 0; j < 20000; ++j) data += char('a' + (i * 7 + j * (i + 3)) % 26);
+        files.push_back({"xanim/e" + std::to_string(i), data, i % 4 != 0});
+    }
+    const std::filesystem::path path = dir / "iw_threads.iwd";
+    writeZip(path, files);
+    const iw2::fs::ZipArchive zip(path);
+    CHECK(zip.entries().size() == files.size());
+    if (zip.entries().size() != files.size()) return;
+
+    std::atomic<int> bad{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&, t] {
+            for (int k = 0; k < 400; ++k) {
+                const size_t i = size_t(t * 5 + k) % files.size();
+                try {
+                    const std::vector<uint8_t> got = zip.read(zip.entries()[i]);
+                    if (std::string(got.begin(), got.end()) != files[i].data) ++bad;
+                } catch (const std::exception&) {
+                    ++bad;
+                }
+            }
+        });
+    }
+    for (std::thread& th : threads) th.join();
+    CHECK(bad.load() == 0);
+}
+
 int main() {
     namespace stdfs = std::filesystem;
     const stdfs::path root = stdfs::temp_directory_path() / ("iw2_test_vfs_" + std::to_string(::getpid()));
@@ -122,6 +159,8 @@ int main() {
     iw2::fs::Vfs all;
     all.mountDirectory(root / "main");
     CHECK(all.exists("sound/de_only.wav"));
+
+    concurrentReads(root);
 
     stdfs::remove_all(root);
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }

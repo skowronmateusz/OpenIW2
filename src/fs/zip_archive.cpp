@@ -1,8 +1,11 @@
 #include "fs/zip_archive.h"
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <zlib.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <stdexcept>
 
 namespace iw2::fs {
@@ -19,25 +22,44 @@ uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) 
     throw std::runtime_error(path.string() + ": " + what);
 }
 
-void readAt(std::ifstream& file, uint64_t offset, void* dst, size_t size, const std::filesystem::path& path) {
-    file.clear();
-    file.seekg(std::streamoff(offset));
-    file.read(static_cast<char*>(dst), std::streamsize(size));
-    if (!file || size_t(file.gcount()) != size) fail(path, "unexpected end of file");
+// Positional read: does not touch a shared file offset, so concurrent readers of one archive cannot disturb each other.
+void readAt(int fd, uint64_t offset, void* dst, size_t size, const std::filesystem::path& path) {
+    auto* p = static_cast<uint8_t*>(dst);
+    while (size > 0) {
+        const ssize_t n = ::pread(fd, p, size, off_t(offset));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail(path, "unexpected end of file");
+        p += n; offset += uint64_t(n); size -= size_t(n);
+    }
 }
 
 } // namespace
 
-ZipArchive::ZipArchive(std::filesystem::path path) : path_(std::move(path)), file_(path_, std::ios::binary) {
-    if (!file_) fail(path_, "cannot open");
-    file_.seekg(0, std::ios::end);
-    const uint64_t fileSize = uint64_t(file_.tellg());
+ZipArchive::ZipArchive(std::filesystem::path path) : path_(std::move(path)) {
+    fd_ = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd_ < 0) fail(path_, "cannot open");
+    try {
+        parseCentralDirectory();
+    } catch (...) {
+        ::close(fd_);
+        throw;
+    }
+}
+
+ZipArchive::~ZipArchive() {
+    if (fd_ >= 0) ::close(fd_);
+}
+
+void ZipArchive::parseCentralDirectory() {
+    const off_t end = ::lseek(fd_, 0, SEEK_END);
+    if (end < 0) fail(path_, "cannot open");
+    const uint64_t fileSize = uint64_t(end);
     size_ = fileSize;
 
     // The end-of-central-directory record is 22 bytes plus an optional comment of up to 64 KiB.
     const uint64_t tailSize = std::min<uint64_t>(fileSize, 22 + 0xFFFF);
     std::vector<uint8_t> tail(tailSize);
-    readAt(file_, fileSize - tailSize, tail.data(), tail.size(), path_);
+    readAt(fd_, fileSize - tailSize, tail.data(), tail.size(), path_);
 
     std::optional<size_t> eocd;
     for (size_t i = tail.size() >= 22 ? tail.size() - 22 + 1 : 0; i-- > 0;) {
@@ -52,7 +74,7 @@ ZipArchive::ZipArchive(std::filesystem::path path) : path_(std::move(path)), fil
     if (uint64_t(dirOffset) + dirSize > fileSize) fail(path_, "central directory out of range");
 
     std::vector<uint8_t> dir(dirSize);
-    readAt(file_, dirOffset, dir.data(), dir.size(), path_);
+    readAt(fd_, dirOffset, dir.data(), dir.size(), path_);
 
     entries_.reserve(entryCount);
     size_t pos = 0;
@@ -78,7 +100,7 @@ ZipArchive::ZipArchive(std::filesystem::path path) : path_(std::move(path)), fil
 
 std::vector<uint8_t> ZipArchive::read(const ZipEntry& entry) const {
     uint8_t local[30];
-    readAt(file_, entry.localHeaderOffset, local, sizeof local, path_);
+    readAt(fd_, entry.localHeaderOffset, local, sizeof local, path_);
     if (le32(local) != kLocalHeaderSig) fail(path_, "bad local header for " + entry.name);
     const uint64_t dataOffset = uint64_t(entry.localHeaderOffset) + 30 + le16(local + 26) + le16(local + 28);
 
@@ -88,7 +110,7 @@ std::vector<uint8_t> ZipArchive::read(const ZipEntry& entry) const {
     if (entry.method == 8 && entry.uncompressedSize > uint64_t(entry.compressedSize) * 1032 + 64)
         fail(path_, "impossible size for " + entry.name);
     std::vector<uint8_t> packed(entry.compressedSize);
-    if (!packed.empty()) readAt(file_, dataOffset, packed.data(), packed.size(), path_);
+    if (!packed.empty()) readAt(fd_, dataOffset, packed.data(), packed.size(), path_);
 
     std::vector<uint8_t> out;
     if (entry.method == 0) {

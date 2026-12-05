@@ -169,7 +169,7 @@ target_link_libraries(iw2roq PRIVATE iw2_fs iw2_assets iw2_video)
 
 enable_testing()
 add_executable(test_vfs tests/test_vfs.cpp)
-target_link_libraries(test_vfs PRIVATE iw2_fs)
+target_link_libraries(test_vfs PRIVATE iw2_fs Threads::Threads)
 add_test(NAME vfs COMMAND test_vfs)
 add_executable(test_log tests/test_log.cpp)
 target_link_libraries(test_log PRIVATE iw2_log)
