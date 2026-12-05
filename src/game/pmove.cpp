@@ -929,7 +929,7 @@ void accelerate(PlayerState& ps, const Vec& wishDir, float wishSpeed, float acce
 
 // Lean (0x50ade0): the target is −1 (left), +1 (right) or 0; only on the ground. The limit is 0.5, 0.25 at
 // view height 11. The value moves towards the target by ms · max/350 and back to 0 by ms · max/280. A 16-unit cube
-// traced from the eye to the leaned eye limits it to 1 − sqrt(1 − fraction).
+// traced from the eye to the fully leaned eye (lean ±1) limits it to 1 − sqrt(1 − fraction).
 // The allowleanleft/right flags (0x2000000/0x4000000, 0x50ae13) cancel the input in the callers.
 // The input is cancelled by leanInputAllowed: ps+0xc & 0x8000 (freezecontrols / absolute playerlinkto, 0x50adf1), ps+4 >= 4 (0x50adfc),
 // no ground (ps+0x60 == 0x7ff) unless ps+4 == 1 (0x50ae01), and ps+0x7c (eFlags) & 0x20300 (vehicle 0x20000, turret 0x300; 0x50ae2c).
@@ -954,9 +954,13 @@ void updateLean(const CollisionWorld& w, PlayerState& ps, const PlayerInput& in,
         f = std::min(f, maxLean);
     }
     ps.lean = f;
+    // The trace goes to the eye of the FULL lean on that side (0x440380 called with lean +-1, 0x50af9b..0x50afbf), not of the
+    // current fraction: the limit solves g(limit) = fraction for g(1) = 20 units, so it is stable frame to frame. Tracing to the
+    // current fraction's eye made the limit feed back into the next trace's length and the lean oscillate at a wall.
+    // MP (0x80e6c3a..0x80e6cbb) traces for every pm_type; SP skips pm_type 1 (0x50af4f), see docs/spec/pmove.md TODO(spec).
     if (f != 0) {
         const Vec eye{ps.origin[0], ps.origin[1], ps.origin[2] + ps.viewHeight};
-        const Vec off = leanOffset(yaw, f);
+        const Vec off = leanOffset(yaw, f < 0 ? -1.0f : 1.0f);
         const TraceResult tr = w.trace(eye, add(eye, off), {-8, -8, -8}, {8, 8, 8}, Contents::PlayerSolid);
         const float limit = 1.0f - std::sqrt(std::max(0.0f, 1.0f - tr.fraction));
         if (limit < std::fabs(ps.lean)) ps.lean = ps.lean < 0 ? -limit : limit;

@@ -197,8 +197,16 @@ PmoveSingle for a normal player: ground trace, stance, pm_time countdown (at 0 i
 - `+leanleft` / `+leanright` set usercmd button bits 0x40 / 0x80 (CL_CmdButtons near 0x409bfb).
 - leanf (ps+0x4c, also a player-state netfield "leanf") targets −1, +1 or 0; leaning needs the ground (or
   pm_type 1). Limit 0.5, or 0.25 at view height 11. It moves towards the limit by ms · limit · (1/350) and back
-  to 0 by ms · limit · (1/280). A cube (−8..8) traced from the eye to the leaned eye limits |leanf| to
-  1 − sqrt(1 − fraction). A nonzero leanf scales movement by 0.4 (0x508140).
+  to 0 by ms · limit · (1/280). A cube (−8..8) traced from the eye (origin + ps+0xd4) to the eye of the full lean on
+  that side (0x440380 called with ±1 at 0x50afbf, roll 16, distance 20: 20 units out) limits |leanf| to
+  1 − sqrt(1 − fraction), i.e. the lean whose offset g·20 reaches the hit (g(L) = fraction). The trace end does not
+  depend on the current leanf, so the limit is the same every frame and for every step length (a network client that
+  predicts with its own frame time settles on the server's value; tracing to the current lean's eye did not, and the
+  snapshot corrections moved the view back and forth at a wall). MP does the same: the sign of leanf (0x80e6c43) goes to
+  the offset function 0x80b8c98 at 0x80e6cbb with 16 and 20.
+  TODO(spec): SP skips the trace for pm_type 1 (0x50af4f), MP does not; the port traces for every pm_type. The trace
+  mask is 0x281c011 in SP (0x50afca, pass entity ps+0xa8) and 0x2810011 in MP (0x80e6d0c, pass entity ps+0xcc); both
+  include player bodies (0x2000000), the port's movement world traces PlayerSolid without other players' bodies. A nonzero leanf scales movement by 0.4 (0x508140).
 - View offset (0x440380, called by cgame at 0x4ae770 with 16 and 20): g = (2 − |leanf|)·leanf, roll = 16·g
   degrees, offset = 20·g·(cos(roll)·right − sin(roll)·up); the view angles are not rolled.
 - View weapon: position + (0, −cos r, −sin r)·(1 − adsFrac)·g·1.6 with r = −2g degrees while not fully aimed

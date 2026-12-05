@@ -213,6 +213,12 @@ bool findSpot(Game& g, Entity& tgt, Spot& out) {
                     tgt.obj->set("origin", Value(t));
                     tgt.obj->set("angles", Value(Vec3{0, yaw, 0}));
                     for (const int side : {-1, 1}) {
+                        // The server's lean reaches 0.5 only where the cube traced to the full lean's eye (20 units out) is clear
+                        // (docs/spec/pmove.md "Lean").
+                        const Vec3 te = add(t, {0, 0, 60});
+                        if (g.host.collision().trace(te, add(te, game::leanOffset(yaw, float(side))), {-8, -8, -8}, {8, 8, 8},
+                                                     game::Contents::PlayerSolid, tgt.number).fraction < 1.0f)
+                            continue;
                         tgt.leanf = float(side) * 0.5f;
                         tgt.leanStance = 0;
                         Vec3 head{};
@@ -281,6 +287,9 @@ void worldTest(fs::Vfs& vfs) {
         g.cmds[1].angles[1] = angleShort(sp.yaw);
         g.cmds[1].angles[0] = 0;
     };
+    // The hits must not push the target off the spot: the lean there is limited by the wall the cube traced to the full lean's eye
+    // meets (docs/spec/pmove.md "Lean"), a few units aside it can be shorter.
+    g.host.cvars["g_knockback"] = "0";
     g.host.mpClientEntity(b)->obj->set("origin", Value(sp.target));
     const uint32_t leanButton = sp.side < 0 ? game::Button::LeanLeft : game::Button::LeanRight;
 
@@ -350,6 +359,8 @@ void worldTest(fs::Vfs& vfs) {
             hold();
             be = g.host.mpClientEntity(bot);
             be->obj->set("origin", Value(sp.shooter));
+            if (game::MpBot* mb = g.host.mpBot(bot)) // the bot stays on the spot (its movement state too: its eye is the sight trace start)
+                mb->ps.origin = {sp.shooter[0], sp.shooter[1], sp.shooter[2]}, mb->ps.velocity = {0, 0, 0};
             if (game::MpBot* mb = g.host.mpBot(bot); mb && !mb->enemyVisible) mb->yaw = sp.yaw, mb->pitch = 0; // turned to the corner until it sees him
             g.frame();
             if (healthOf(g.host.mpClientEntity(b)) > 0) g.host.mpClientEntity(b)->obj->set("health", Value(kBig));
@@ -387,6 +398,8 @@ void worldTest(fs::Vfs& vfs) {
                 hold();
                 be = g.host.mpClientEntity(bot);
                 be->obj->set("origin", Value(sp.shooter));
+                if (game::MpBot* mb = g.host.mpBot(bot)) // the bot stays on the spot (its movement state too: its eye is the sight trace start)
+                    mb->ps.origin = {sp.shooter[0], sp.shooter[1], sp.shooter[2]}, mb->ps.velocity = {0, 0, 0};
                 if (turn)
                     if (game::MpBot* mb = g.host.mpBot(bot); mb && !mb->enemyVisible) mb->yaw = sp.yaw, mb->pitch = 0;
                 g.frame();

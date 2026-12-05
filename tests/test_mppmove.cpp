@@ -115,6 +115,46 @@ int main() {
     addFloor(floorCw);
     auto floorWorld = [&]() -> const CollisionWorld& { return floorCw; };
 
+    {
+        // Lean into a wall (docs/spec/pmove.md "Lean", 0x50ade0): the cube trace goes to the eye of the full lean (20 units out),
+        // so the limit is the same every frame and the lean settles; tracing to the current lean's eye made it oscillate.
+        // The wall face is 18 units right of the eye (yaw 0: right is -y), far from the map like the floor.
+        auto leanRun = [&](bool withWall, float yawDeg, bool left, float dt = 0.016f) {
+            CollisionWorld cw(bsp);
+            EntityClip floor;
+            floor.id = 1000, floor.origin = {kFloorX, kFloorX, 0}, floor.mins = {-4000, -4000, -64}, floor.maxs = {4000, 4000, 0};
+            floor.contents = Contents::Solid;
+            std::vector<EntityClip> clips{floor};
+            if (withWall) {
+                EntityClip wall = floor;
+                wall.id = 1001, wall.mins = {-23, -64, 0}, wall.maxs = {23, -18, 200};
+                clips.push_back(wall);
+            }
+            cw.setEntityClips(clips);
+            PlayerState ps = standing();
+            PlayerInput in;
+            in.yaw = yawDeg;
+            (left ? in.leanLeft : in.leanRight) = true;
+            std::vector<float> leans;
+            for (int i = 0; i < 300; ++i) playerMove(cw, ps, in, dt), leans.push_back(ps.lean);
+            CHECK(ps.onGround);
+            return leans;
+        };
+        const auto wall = leanRun(true, 0, false);
+        float lo = 1, hi = -1;
+        for (size_t i = 150; i < wall.size(); ++i) lo = std::min(lo, wall[i]), hi = std::max(hi, wall[i]);
+        std::cout << "lean into wall: " << lo << ".." << hi << "\n";
+        CHECK(hi - lo < 1e-5f); // stable over 150 frames
+        // The cube stops at (18 - 8) / 20 = 0.5 of the full lean's 20 units: the lean whose g reaches it, 1 - sqrt(0.5).
+        CHECK(std::fabs(hi - (1.0f - std::sqrt(0.5f))) < 0.02f);
+        // The limit does not depend on the step length: a network client predicting with its frame time settles on the server's
+        // 50 ms value, so the snapshots do not pull the view back and forth (the old trace gave 0.428 at 50 ms, 0.456 at 8 ms).
+        for (const float dt : {0.008f, 0.05f}) CHECK(std::fabs(leanRun(true, 0, false, dt).back() - hi) < 1e-5f);
+        // Away from the wall (leaning left, toward +y) and in the open: the full 0.5.
+        CHECK(std::fabs(leanRun(true, 0, true).back() + 0.5f) < 1e-5f);
+        CHECK(std::fabs(leanRun(false, 0, false).back() - 0.5f) < 1e-5f);
+    }
+
     // The prone body (docs/spec/mp-pmove.md "Prone body") against the mp_toujane walls: from each mp_dm_spawn on flat
     // ground, the nearest wall (a ±6 box at waist height) between 120 and 400 units away, with flat floor up to it.
     struct WallSpot { Vec origin; float yaw; float dist; }; // yaw: towards the wall
