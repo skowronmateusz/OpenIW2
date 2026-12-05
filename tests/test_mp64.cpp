@@ -22,6 +22,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -183,6 +184,34 @@ void latch(const char* mainDir) {
 // ---------------------------------------------------------------------------------------------------------------
 // soak
 
+// Where a bot is put to face a player standing at `t` (bringBot in the soak): of 16 directions the one with the longest
+// clear run of a 32-unit box at chest height, up to 200 units out, 8 short of whatever ends the run and with floor
+// under it. A spawn in a room or a lane has no clear 200 units in any direction (the smallest room of mp_toujane with
+// a spawn leaves 52), so the distance follows the place; under 40 units (the two 30-unit player boxes and a gap) there
+// is no spot.
+std::optional<script::Vec3> bringSpot(game::World& w, const script::Vec3& t, int ignore) {
+    std::optional<script::Vec3> best;
+    float bestRun = 0.0f;
+    const script::Vec3 mins{-16, -16, -16}, maxs{16, 16, 16};
+    for (int k = 0; k < 16; ++k) {
+        const float a = float(k) * 3.14159265f / 8.0f;
+        const auto tr = w.collision().trace({t[0], t[1], t[2] + 40}, {t[0] + std::cos(a) * 200.0f, t[1] + std::sin(a) * 200.0f, t[2] + 40}, mins, maxs,
+                                            game::Contents::PlayerClipMask, ignore);
+        if (tr.startSolid) continue;
+        const float run = tr.fraction < 1 ? tr.fraction * 200.0f - 8.0f : 200.0f;
+        if (run < 40.0f || run <= bestRun) continue;
+        const script::Vec3 c{t[0] + std::cos(a) * run, t[1] + std::sin(a) * run, t[2]};
+        const auto down = w.collision().trace({c[0], c[1], c[2] + 40}, {c[0], c[1], c[2] - 24}, mins, maxs, game::Contents::PlayerClipMask, ignore);
+        if (down.startSolid || down.fraction >= 1) continue; // nothing to stand on there
+        best = c, bestRun = run;
+    }
+    return best;
+}
+
+// How long the soak runs on past its length while no bot has killed client 63 yet (see the loop). With client 63 put at
+// each of the 32 spawns in four differently timed games the kill came within 30 s in 126 of 128 and after 43 s at the latest.
+constexpr int kBringExtraSeconds = 120;
+
 void soak(const char* mainDir, int seconds) {
     fs::Vfs vfs;
     vfs.mountDirectory(mainDir);
@@ -225,6 +254,19 @@ void soak(const char* mainDir, int seconds) {
     for (const auto& e : w.entities()) inUse += e && !e->obj->removed;
     std::printf("mp64 soak: %d bots, %zu entities in use\n", bots, inUse);
 
+    // Client 63 spawns where the game puts it, which depends on the whole game before: a bot can be brought to it at
+    // every deathmatch spawn of the map.
+    {
+        int spawns = 0, withSpot = 0;
+        for (const auto& e : w.entities())
+            if (e && !e->obj->removed && e->classname == "mp_dm_spawn") {
+                ++spawns;
+                if (bringSpot(w, e->obj->get("origin").asVector(), -1)) ++withSpot;
+                else std::printf("mp64 soak: no spot at the spawn %s\n", e->obj->get("origin").toString().c_str());
+            }
+        std::printf("mp64 soak: a spot to bring a bot to at %d of %d deathmatch spawns\n", withSpot, spawns);
+        CHECK(spawns > 0 && withSpot == spawns);
+    }
     net::NetAddress to;
     net::NetAddress::parse("127.0.0.1:" + std::to_string(server.port()), to, 28960);
     int64_t now = 100000;
@@ -280,11 +322,13 @@ void soak(const char* mainDir, int seconds) {
         return false;
     };
     // The playing bot nearest to `h` with rounds in its clip (a bot that has fired all its ammunition fires no more) goes
-    // to a spot 200 units from it with a clear line (the movement restarts there), facing it. A bot needs about half a second
+    // to a spot up to 200 units from it with a clear line (bringSpot; the movement restarts there), facing it. A bot needs about half a second
     // to notice a player who stands still but turns to its next waypoint at once (a bot leaves with a notice of 0.7 of 1), so
     // client 63 draws its attention with a shot past its head (see the loop); a bot brought is not taken away again while it is
     // within 350 units and, when it has left or died, the next one is another bot than the last three: the nearest one is often busy with a fight of its
-    // own, which it keeps (a bot keeps its enemy unless another is much closer).
+    // own, which it keeps (a bot keeps its enemy unless another is much closer). The bot brought is made a veteran (skill 3):
+    // in this test's runs a regular (skill 1) strafing 100 units away fired from the hip with its view well behind the
+    // bearing and needed 34 to 44 s for the kill, a veteran 8 to 10 s.
     int botsBrought = 0, broughtBot = -1, nudgeBot = -1;
     std::vector<int> recentlyBrought;
     auto bringBot = [&w, &recentlyBrought, &broughtBot, &nudgeBot](game::Entity& h) {
@@ -304,20 +348,16 @@ void soak(const char* mainDir, int seconds) {
                 if (const float d = std::hypot(o[0] - t[0], o[1] - t[1]); d < bestD) best = b, bestD = d, bestC = c;
             }
         if (!best) return false;
-        for (int k = 0; k < 16; ++k) {
-            const float a = float(k) * 3.14159265f / 8.0f;
-            const script::Vec3 c{t[0] + std::cos(a) * 200.0f, t[1] + std::sin(a) * 200.0f, t[2]};
-            const auto tr = w.collision().trace({t[0], t[1], t[2] + 40}, {c[0], c[1], c[2] + 40}, {-16, -16, -16}, {16, 16, 16},
-                                                game::Contents::PlayerClipMask, h.number);
-            if (tr.fraction < 1 || tr.startSolid) continue;
-            recentlyBrought.push_back(bestC);
-            if (recentlyBrought.size() > 3) recentlyBrought.erase(recentlyBrought.begin());
-            broughtBot = nudgeBot = bestC;
-            best->obj->set("origin", script::Value(c));
-            best->obj->set("angles", script::Value(script::Vec3{0.0f, std::atan2(t[1] - c[1], t[0] - c[0]) * 180.0f / 3.14159265f, 0.0f}));
-            return true;
-        }
-        return false;
+        const auto spot = bringSpot(w, t, h.number);
+        if (!spot) return false;
+        const script::Vec3 c = *spot;
+        recentlyBrought.push_back(bestC);
+        if (recentlyBrought.size() > 3) recentlyBrought.erase(recentlyBrought.begin());
+        broughtBot = nudgeBot = bestC;
+        w.mpBot(bestC)->skill = 3; // a veteran from here on: it notices sooner and its aim keeps up with its own strafing
+        best->obj->set("origin", script::Value(c));
+        best->obj->set("angles", script::Value(script::Vec3{0.0f, std::atan2(t[1] - c[1], t[0] - c[0]) * 180.0f / 3.14159265f, 0.0f}));
+        return true;
     };
     const int64_t snaps0 = server.client(slot).snapshotsSent, bytes0 = server.client(slot).snapshotBytes;
     const int64_t simStart = now;
@@ -326,7 +366,11 @@ void soak(const char* mainDir, int seconds) {
     size_t maxClientStates = 0, maxEntities = 0, maxPlayers = 0;
     std::vector<int> sizes;
     int64_t lastBytes = bytes0, lastSnaps = snaps0;
-    for (int sec = 0; sec < seconds; ++sec) {
+    // The soak runs for `seconds`, and on while no bot has killed client 63 yet (kBringExtraSeconds at most): how long a
+    // brought bot needs depends on the place and on its weapon, and the kill is what the checks below are about.
+    int killedAfter = -1;
+    for (int sec = 0; sec < seconds || (!botKilled63() && sec < seconds + kBringExtraSeconds); ++sec) {
+        if (killedAfter < 0 && botKilled63()) killedAfter = sec;
         for (int k = 0; k < 50; ++k) {
             step(20);
             if (k == 5 && broughtBot >= 0 && nudgeBot == broughtBot) {
@@ -411,6 +455,7 @@ void soak(const char* mainDir, int seconds) {
     std::printf("mp64 soak: client 63 deaths %d, session state %s, killed by a bot %d (a bot brought to it %d times)\n",
                 hd.isInt() ? hd.asInt() : -1, human ? human->obj->get("sessionstate").toString().c_str() : "-", int(botKilled63()),
                 botsBrought);
+    if (botKilled63()) std::printf("mp64 soak: a bot killed client 63 within %d s\n", killedAfter < 0 ? int(simSeconds + 0.5) : killedAfter);
     CHECK(hd.isInt() && hd.asInt() > 0);
     CHECK(botKilled63());
     // The scores command with all 64 rows.

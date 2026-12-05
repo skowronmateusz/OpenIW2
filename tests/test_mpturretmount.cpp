@@ -316,6 +316,7 @@ struct NetGame {
     uint32_t buttons = 0;
     float pitch = 0, yaw = 0;
     int64_t now = 1000;
+    int late = 0; // frames in which the server reads no packet (the client's commands arrive with the next one's)
 
     explicit NetGame(fs::Vfs& vfs) : host(vfs, kMap, true), game(nullptr, "", "", 7, 8), server(game, 5) {
         host.vm().setLoopGuardIterations(200000u);
@@ -324,6 +325,8 @@ struct NetGame {
         host.mpStart("dm");
         game.setWorld(&host, kMap, "dm", 7);
         game.worldOwnedByHost = true;
+        // The command hold of a bursty path dates the packets by the real clock; this test runs on a simulated one.
+        server.commandPlayout = false;
         server.serverId = 7;
         game.sendCommand = [this](int slot, const std::string& text) { server.sendServerCommand(slot, text); };
         server.info().mapname = kMap;
@@ -342,22 +345,32 @@ struct NetGame {
         if (client) {
             client->poll(now, 1);
             if (client->state() >= net::ClientState::Primed) {
-                const net::UserCmd v = netgame::makeUserCmd(int(now), buttons, 0.0f, 0.0f, pitch, yaw, 0);
+                // The command carries the client's clock as a client's does. A time ahead of the level time + 200 is
+                // clamped to it (docs/spec/net.md section 10, 0x80f5d2e), and of two such commands read before the same
+                // server frame the second is not newer than the first and is not run at all, its buttons included.
+                const net::UserCmd v = netgame::makeUserCmd(client->commandTime(now), buttons, 0.0f, 0.0f, pitch, yaw, 0);
                 const net::ClientSnapshot* ls = client->latest();
                 client->sendCommand(ls ? netgame::viewCommand(v, ls->ps) : v, now);
             }
             (void)client->takeServerCommands();
         }
-        server.poll(now, 0);
-        host.frame();
-        server.poll(now, 0);
+        if (late > 0) {
+            --late;
+            host.frame();
+        } else {
+            server.poll(now, 0);
+            host.frame();
+            server.poll(now, 0);
+        }
         now += 50;
     }
 };
 
 // A network client gets on the upstairs MG42: with use and jump in one command from the place, or with use alone from the
 // top of the wall beside the gun (the original offers the gun there too). Either way it ends up on the floor at the gun.
-void netMount(fs::Vfs& vfs, bool fromWall) {
+// With `late` the command with the press reaches the server a frame late, in one read with the next command (what the
+// loopback does now and then on its own): both run, and the press still counts.
+void netMount(fs::Vfs& vfs, bool fromWall, bool late) {
     NetGame g(vfs);
     if (!g.server.open(0)) {
         std::cerr << "cannot open a UDP port\n";
@@ -386,6 +399,7 @@ void netMount(fs::Vfs& vfs, bool fromWall) {
     for (int i = 0; i < 10; ++i) g.frame();
     if (fromWall) CHECK(originOf(pg)[2] > bt.usePos[2] + 25.0f); // still stands up on the wall
     g.buttons = fromWall ? game::Button::Activate : game::Button::Activate | game::Button::Jump;
+    g.late = late ? 1 : 0;
     g.frame();
     g.buttons = 0;
     float up0 = 0.0f;
@@ -399,7 +413,7 @@ void netMount(fs::Vfs& vfs, bool fromWall) {
     for (int i = 0; i < 20; ++i) g.frame();
     const Vec3 o = originOf(pg);
     const float up = aboveGround(g.host, o, pg->number);
-    std::cout << "network client, " << (fromWall ? "use from the wall top: " : "use and jump in one command: ") << up0 << " above the ground just after, " << up << " a second later, turret animation node "
+    std::cout << "network client, " << (fromWall ? "use from the wall top" : "use and jump in one command") << (late ? ", read a frame late: " : ": ") << up0 << " above the ground just after, " << up << " a second later, turret animation node "
               << g.host.mpTurretPoseNode(gunner) << ", " << flat(o, to) << " from the gun\n";
     CHECK(g.host.mpClientOnTurret(gunner));
     CHECK(g.host.mpTurretPoseNode(gunner) > 0);
@@ -424,8 +438,10 @@ int main() {
     CHECK(count == 3);
     wallTop(vfs);
     throughWall(vfs);
-    netMount(vfs, false);
-    netMount(vfs, true);
+    for (const bool late : {false, true}) {
+        netMount(vfs, false, late);
+        netMount(vfs, true, late);
+    }
     std::cout << (failures ? "mpturretmount_e2e: FAILED\n" : "mpturretmount_e2e: ok\n");
     return failures ? 1 : 0;
 }
