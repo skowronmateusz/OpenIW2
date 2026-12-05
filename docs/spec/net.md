@@ -1137,6 +1137,19 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   `(cg_errorDecay - (now - errorTime)) / cg_errorDecay` (at least 0; zeroed when cg_errorDecay is 0), the difference
   (old minus new) is added and the time noted. The drawn origin adds the correction scaled the same way, so it fades
   out over cg_errorDecay ms. The dvar's default is 100 (float, registered at 0x4be868 in the patch 1.3 MP executable).
+- Respawn reset. When the snapshot transition (0x4df9da..0x4dfafc) takes a new snapshot whose player state is not a
+  followed one (movement flags 0xc00000 clear) and whose clientNum (ps+204) or spawn count (stats[5], ps+320) differs from
+  the old snapshot's, or a map_restart has set the cgame's restart flag (0x4d0f8b), it copies the new player state over
+  the old and runs the respawn reset 0x4e0190. That routine clears the flag, makes the predicted state the snapshot's,
+  zeroes the prediction error (0x4e0292..0x4e029c) and other per-life cgame state (the damage kicks, among others). So
+  the first frame after a respawn, after the intermission spawn (the gametype scripts spawn the client at the
+  intermission spot, which counts a spawn) and after a killcam (the clientNum comes back) draws the new place at once
+  instead of decaying the jump away. The step smoothing (0x1516550 / 0x1516554, set by the step event at 0x4e0e98) is
+  not part of that reset. A following player state instead zeroes the error when the followed client's entity was
+  not in the old snapshot or its teleport bit (eFlags 2) toggled (0x4dfa65..0x4dfaa8). A toggle of the own player
+  state's teleport bit alone (getting off a turret) does not run this reset.
+  openiw2: `Predictor::predict` resets itself (keeping cg_errorDecay) when clientNum or the spawn count of the server's
+  state differs from the last frame's (tests/test_mpperclient.cpp `respawnReset`).
 - After the run the player-state events are compared with the previous frame's predicted state (0x4e0340): of the
   last four sequence numbers, an event is handled when its number is at or past the previous state's sequence, or
   when it is one of the previous state's last four and its slot holds another event (a changed prediction). So a

@@ -144,6 +144,7 @@ PsFields readPs(const std::vector<uint8_t>& ps) {
     f.pmType = getI(ps, 4);
     f.pmFlags = getI(ps, 12);
     f.clientNum = getI(ps, 204);
+    f.spawnCount = getI(ps, 320) & 0xff;
     f.bobCycle = getI(ps, 8) & 0xff;
     for (int i = 0; i < 3; ++i) {
         f.origin[i] = getF(ps, 20 + 4 * i);
@@ -167,6 +168,7 @@ void writePs(std::vector<uint8_t>& ps, const PsFields& f) {
     putI(ps, 0, f.commandTime);
     putI(ps, 4, f.pmType);
     putI(ps, 204, f.clientNum);
+    putI(ps, 320, f.spawnCount & 0xff);
     putI(ps, 8, f.bobCycle & 0xff);
     for (int i = 0; i < 3; ++i) {
         putF(ps, 20 + 4 * i, f.origin[i]);
@@ -218,6 +220,12 @@ void Predictor::reset() {
 const game::PlayerState& Predictor::predict(const game::CollisionWorld& world, const PsFields& server,
                                             const std::vector<net::UserCmd>& commands, const WeaponMove* weapon,
                                             int64_t nowMs, int passEntity) {
+    // The respawn reset (0x4e0190, called by the snapshot transition 0x4df9da..0x4dfafc when the new player state's
+    // clientNum or spawn count differs from the old one's): the predicted state becomes the snapshot's and the error
+    // is zeroed, so an intermission spawn, a respawn or the end of a killcam is drawn at once, not decayed into.
+    if (have_ && (server.clientNum != clientNum_ || server.spawnCount != spawnCount_)) reset();
+    clientNum_ = server.clientNum;
+    spawnCount_ = server.spawnCount;
     // The start: this client's own state after the acknowledged command, else the last prediction (first frame, a
     // command no longer kept). predictPlayer then puts the server's fields over it.
     auto acked = history_.upper_bound(server.commandTime);

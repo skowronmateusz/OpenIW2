@@ -69,6 +69,7 @@ struct PsFields {
     int pmType = 0;
     int bobCycle = 0;     // ps+8, 0..255 (the walk cycle of the gun and view bob)
     int clientNum = 0;
+    int spawnCount = 0;   // ps+320 (stats[5]), 8 bits: the server's ClientSpawn counts it
     float origin[3] = {0, 0, 0};
     float velocity[3] = {0, 0, 0};
     float viewangles[3] = {0, 0, 0};
@@ -118,7 +119,9 @@ class Predictor {
 public:
     // decayMs: cg_errorDecay. Default 100 (docs/spec/net.md).
     float decayMs = 100.0f;
-    // Runs the prediction for this frame; nowMs is the client's time for the error decay.
+    // Runs the prediction for this frame; nowMs is the client's time for the error decay. A player state of another
+    // client or another life than the last frame's (clientNum, spawn count) starts the prediction afresh, without a
+    // correction to draw away: the cgame's respawn reset (docs/spec/net.md section 10, "Respawn reset").
     const game::PlayerState& predict(const game::CollisionWorld& world, const PsFields& server,
                                      const std::vector<net::UserCmd>& commands, const WeaponMove* weapon, int64_t nowMs,
                                      int passEntity = -1);
@@ -130,7 +133,8 @@ public:
     void reset();
 
 private:
-    std::map<int, game::PlayerState> history_; // the state after the command with that serverTime
+    std::map<int, game::PlayerState> history_;
+    int clientNum_ = -1, spawnCount_ = -1; // the identity of the last predicted player state (another one: respawn reset) // the state after the command with that serverTime
     game::PlayerState ps_{};
     int psTime_ = 0;  // serverTime of the last command in ps_ (0 none)
     bool have_ = false;

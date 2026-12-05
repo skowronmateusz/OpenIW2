@@ -15,6 +15,7 @@
 #include "netgame/worldgame.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <cstdlib>
 #include <cstring>
@@ -78,6 +79,47 @@ bool same(const LocalState& a, const LocalState& b) {
     return a.shock.index == b.shock.index && a.shock.startMs == b.shock.startMs && a.shock.durationMs == b.shock.durationMs &&
            a.kickCount == b.kickCount && a.kickDir == b.kickDir && a.frozen == b.frozen && a.pmFlags == b.pmFlags &&
            a.linked == b.linked && a.origin == b.origin && a.angles == b.angles;
+}
+
+// The respawn reset of the prediction (docs/spec/net.md section 10, "Respawn reset"): a moved player state of the same
+// life is a correction drawn away over cg_errorDecay (normal play stays smooth); a moved player state of another life
+// (the spawn count in stats[5]: a respawn, the intermission spawn) or of another client (the end of a killcam) is
+// drawn at once, in the first rendered frame.
+void respawnReset() {
+    game::CollisionWorld none;
+    net::UserCmd cmd{};
+    cmd.serverTime = 150;
+    const std::vector<net::UserCmd> cmds{cmd};
+    // Every case: a frame on the old state, then a frame whose snapshot puts the player 500 units away.
+    const auto drawnAfterMove = [&](int spawnCount, int clientNum, int pmType, float& miss) {
+        netgame::Predictor pred;
+        netgame::PsFields f;
+        f.commandTime = 100;
+        f.clientNum = 3;
+        f.spawnCount = 7;
+        pred.predict(none, f, cmds, nullptr, 1000);
+        f.origin[0] = 500;
+        f.spawnCount = spawnCount;
+        f.clientNum = clientNum;
+        f.pmType = pmType;
+        pred.predict(none, f, cmds, nullptr, 1010);
+        miss = pred.lastMiss();
+        const game::Vec d = pred.drawOrigin(1010), p = pred.state().origin;
+        return std::fabs(d[0] - p[0]);
+    };
+    float miss = 0;
+    CHECK(drawnAfterMove(7, 3, 0, miss) > 400.0f); // same life: a correction, decayed over 100 ms
+    CHECK(miss > 400.0f);
+    CHECK(drawnAfterMove(8, 3, 0, miss) == 0.0f);  // a respawn near or far: drawn where it is
+    CHECK(miss == 0.0f);
+    CHECK(drawnAfterMove(8, 3, 5, miss) == 0.0f);  // the intermission spawn (pm_type 5)
+    CHECK(drawnAfterMove(7, 5, 0, miss) == 0.0f);  // another client's state (killcam to live)
+    // The spawn count round-trips through the wire player state.
+    netgame::PsFields w;
+    w.spawnCount = 42;
+    std::vector<uint8_t> raw;
+    netgame::writePs(raw, w);
+    CHECK(netgame::readPs(raw).spawnCount == 42);
 }
 
 void prediction() {
@@ -413,6 +455,7 @@ void network(const fs::Vfs& vfs) {
 
 int main() {
     prediction();
+    respawnReset();
     const char* mainDir = std::getenv("IW2_MAIN");
     if (mainDir) {
         fs::Vfs vfs;
