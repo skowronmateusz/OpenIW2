@@ -338,6 +338,11 @@ void World::mpSetRemoteModels(const std::vector<RemoteModel>& models) {
         // A body plays its death animation once from its first snapshot and keeps the last frame (as cloneplayer); a
         // body first seen after its death (a killcam starting later, a client joining) is at the last frame already.
         const std::string bodyKey = std::to_string(m.animNode) + "/" + std::to_string(m.animFlip);
+        // A new body in the slot (another animation, or the slot's teleport bit toggled): reset as the cgame resets an entity
+        // (MP 0x4df100: the drawn place and angles come from the new state alone), so it is not drawn between the old body
+        // and the new one for the rest of the server frame (docs/spec/net.md section 11, "Entities", bodies).
+        if (m.animNode >= 0 && e->obj->get("$deathanim").isDefined() && e->obj->get("$deathanim").toString() != bodyKey)
+            remoteResets_.push_back(e->number);
         if (m.animNode >= 0 && e->obj->get("$deathanim").toString() != bodyKey)
             if (const AnimTree* tree = animLib_.tree("multiplayer"); tree && size_t(m.animNode) < tree->nodes().size()) {
                 e->anim = std::make_unique<AnimState>(*tree, animLib_);

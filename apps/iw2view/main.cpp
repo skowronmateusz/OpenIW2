@@ -12601,6 +12601,11 @@ int main(int argc, char** argv) {
                     remoteView.damageFeedback(*world, netClient->snapshotsFrom(-1e18)); // every snapshot since the last frame, in order
                     remoteView.apply(*world, *last, netClient->configstrings, netClient->clientNum, last->serverTime + clockOffset,
                                      &netPredictedWeapon.ammo);
+                    // A body slot taken by a new body: drawn at its own place and pose at once, not between the old body's and its own.
+                    for (const int n : world->takeMpRemoteResets()) {
+                        levelCaches.lerpPrev.erase(n);
+                        levelCaches.prevAnim.erase(n);
+                    }
                     // Grenades, rockets and falling weapons move along their trajectory in the drawn time (docs/spec/net.md
                     // section 11 "Trajectories"); evaluated from the older snapshot of the pair, as the cgame does.
                     // ... a part of a game frame behind the players when the snapshots come more often than the frames.

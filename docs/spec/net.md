@@ -1673,6 +1673,13 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   whose tag is `J_Spine4` (0x4df0d0..0x4df0eb, string 0x5b6bb8); the client states openiw2 sends carry no tags, so no
   attachment is dropped there. openiw2: `netgame::BodyInfos` keeps the eight records per wire number and is updated
   once per applied snapshot.
+  The reset also places the entity afresh: it copies the new state over the drawn one and evaluates the position and
+  angle trajectories at the client time (MP 0x4df137..0x4df160, the time at 0x1513c30) into the drawn origin and angles,
+  so nothing of the place or pose the entity number had before carries over. openiw2 keeps one client entity per body
+  slot; once the queue of eight wraps, a new body takes an entity that held an old body elsewhere. `World::mpSetRemoteModels`
+  reports such an entity (its death animation key, node and teleport bit, changed; `takeMpRemoteResets`) and the front
+  end drops its previous-frame place and pose, which it would otherwise interpolate from for the rest of the server
+  frame: the dying player vanished at his death and the body appeared a moment later (tests/test_mpdeathvanish.cpp).
 - Player eFlags (observed with two test clients): 4 crouched, 8 prone, 0x40 while firing: the movement code clears it every
   command and sets it when the attack button is held, pm_type is not 5, pm_flags has no 0x1000, the weapon state
   (+0xd8) is 0 or 3 and a further check passes (0x80e8bc6..0x80e8c38; `TODO(spec)`: 0x80ed5fc). The bits 0x20 / 0x40

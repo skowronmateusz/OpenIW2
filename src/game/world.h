@@ -787,6 +787,10 @@ public:
     // (MP 0x4268c0, docs/spec/net.md section 11 "Grenade bounces"); zero outside the surface types.
     static Vec3 mpBounceDirection(int parameter);
     void mpSetRemoteModels(const std::vector<RemoteModel>& models);
+    // The entities mpSetRemoteModels reset since the last call: a body slot taken by a new body (docs/spec/net.md section 11,
+    // "Entities", bodies). The front end draws them where they are now, without interpolating from the previous frame's
+    // place or pose (that was the old body's).
+    std::vector<int> takeMpRemoteResets() { return std::exchange(remoteResets_, {}); }
     void mpSetMenuNames(std::vector<std::string> names) { menus_ = std::move(names); }
     bool mpRemote() const { return mpRemote_; }
 
@@ -2237,6 +2241,7 @@ private:
     std::optional<Vec3> playerTeleport_, playerViewAngles_, playerSpawn_;
     std::optional<LinkView> playerLinkView_;
     bool playerNoInterp_ = false;
+    std::vector<int> remoteResets_; // takeMpRemoteResets
     struct PlayerLink {
         int parent = -1;
         std::string tag;
