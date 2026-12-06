@@ -124,9 +124,10 @@ public:
     // The weapon part of one user command for MP client `client` (its entity resolved through the world every call, so a
     // round restart that rebuilds the world's entities does not leave stale pointers). ps: the movement state after the
     // command; cmdWeapon: the command's weapon byte as a weapon name ("" = none / unknown). msec: the command's time
-    // (usercmdMsec).
+    // (usercmdMsec). aim: the shot inputs taken before the command's move; commandTime: the command's time as the client
+    // sent it (the spread seed of its shots; docs/spec/net.md section 13 "Shot direction and spread").
     void think(game::World& w, int client, const net::UserCmd& cmd, game::PlayerState& ps, int msec,
-               const std::string& cmdWeapon);
+               const std::string& cmdWeapon, const ShotAim& aim, int commandTime);
     // The movement inputs from this weapon (aim allowed, aim fraction, state, move speed scale and hip spread).
     WeaponMove move() const { return weaponMoveOf(weapon_); }
     const game::PlayerWeapon& weapon() const { return weapon_; }

@@ -2,7 +2,10 @@
 // and bots on mp_toujane (dm): a client shoots a bot dead with its usercmd buttons, a bot kills the other client, that
 // client respawns with the use button and gets a weapon again; the other client sees the shooter's fire events in its
 // snapshots. Then sd: a network client plants the bomb by holding use in a bomb zone, and a round restart (map_restart)
-// keeps both clients connected and fighting. Needs IW2_MAIN.
+// keeps both clients connected and fighting. Then the own shots of a client run as iw2view runs one (docs/spec/net.md
+// section 13 "Shot direction and spread" and "Bullet hit events"): the predicted bullet is the server's through a whole
+// magazine, a flesh impact of an own shot shows only with the hit marker, and the killcam of its kill marks the view
+// kick in the recorded angles. Needs IW2_MAIN. An argument (dm, sd, hints, shots) runs that part alone.
 #include <map>
 #include <algorithm>
 #include <cmath>
@@ -10,22 +13,29 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <span>
 #include <set>
 #include <vector>
 
+#include "assets/xanim.h"
 #include "fs/vfs.h"
 #include "game/clientinput.h"
 #include "game/mpkillcam.h"
+#include "game/playerweapon.h"
+#include "game/pmove.h"
 #include "game/viewweapon.h"
 #include "game/healthoverlay.h"
 #include "game/world.h"
 #include "net/gameclient.h"
+#include "net/oob.h"
 #include "net/server.h"
 #include "netgame/netcombat.h"
 #include "netgame/netmove.h"
+#include "netgame/netshot.h"
 #include "netgame/remoteview.h"
+#include "netgame/weaponselect.h"
 #include "netgame/worldgame.h"
 
 namespace {
@@ -63,6 +73,7 @@ struct Game {
     std::vector<std::unique_ptr<net::GameClient>> clients;
     std::vector<net::UserCmd> cmds;  // the command each client sends every frame (serverTime filled in)
     int64_t now = 1000;
+    int external = -1;  // a client the test runs itself (Shooter): frame() leaves it alone
 
     Game(fs::Vfs& vfs, const char* gt) : host(vfs, "mp_toujane", true), game(nullptr, "", "", 7, 8), server(game, 5) {
         host.vm().setLoopGuardIterations(200000u);
@@ -92,6 +103,7 @@ struct Game {
     }
     void frame() {
         for (size_t i = 0; i < clients.size(); ++i) {
+            if (int(i) == external) continue;
             clients[i]->poll(now, 1);
             if (clients[i]->state() >= net::ClientState::Primed) {
                 net::UserCmd c = cmds[i];
@@ -1154,9 +1166,470 @@ void dmHints(fs::Vfs& vfs) {
     for (const auto& e : g.host.vm().errors()) std::cerr << "dm hints script error: " << e << "\n";
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The own shots of a network client (docs/spec/net.md section 13 "Shot direction and spread", "Bullet hit events").
+
+float angleBetween(const game::Vec3& a, const game::Vec3& b) {
+    const double cx = double(a[1]) * b[2] - double(a[2]) * b[1], cy = double(a[2]) * b[0] - double(a[0]) * b[2],
+                 cz = double(a[0]) * b[1] - double(a[1]) * b[0];
+    const double dot = double(a[0]) * b[0] + double(a[1]) * b[1] + double(a[2]) * b[2];
+    return float(std::atan2(std::sqrt(cx * cx + cy * cy + cz * cz), dot) * 180.0 / M_PI);
+}
+game::Vec3 viewForward(float pitch, float yaw) {
+    const float pr = pitch * float(M_PI) / 180.0f, yr = yaw * float(M_PI) / 180.0f;
+    return {std::cos(pr) * std::cos(yr), std::cos(pr) * std::sin(yr), -std::sin(pr)};
+}
+std::string lowerName(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// A network client run as iw2view runs one: the snapshots applied to a remote World, the own weapon predicted on every
+// command, the recoil's view kick in the command angles and the predicted shots fired with netgame::fireShot.
+struct Shooter {
+    net::GameClient& gc;
+    const fs::Vfs& vfs;
+    World view;
+    netgame::RemoteView rv;
+    game::PlayerWeapon pweapon;
+    game::PlayerState ps;
+    netgame::Predictor predictor;
+    netgame::PredictedWeapon predicted;
+    netgame::NetWeaponSelection selection;
+    std::string weaponSelect;
+    game::RecoilKick recoil;
+    int predictorGamestate = -1, lastSnapMsg = -1;
+    int64_t lastFrameMs = 0, lastWorldMs = 0;
+    // The input of the next frame: the view without the kick, the buttons and the move.
+    float pitch = 0, yaw = 0;
+    uint32_t buttons = 0;
+    float forward = 0, right = 0;
+    int shifted = -1;         // a player (its slot in the view world) drawn away from its place by `shift`
+    game::Vec3 shift{0, 0, 0};
+    // What the client saw.
+    std::vector<World::FiredBullet> bullets;  // the predicted bullets
+    std::vector<float> sentKick;              // per predicted shot: how far the kick turned the view its command carried, degrees
+    int bloodSnapshots = 0;      // snapshots whose events drew a flesh impact
+    int bloodWithoutMarker = 0;  // ... without a new hit marker in the same snapshot
+    int markers = 0;             // snapshots that started the hit marker
+    int markersWithoutBlood = 0;
+    int predictedFlesh = 0;      // flesh impacts drawn by the prediction itself
+    int64_t markerStart = -1;    // the server time the hit marker's fade last started at
+
+    Shooter(net::GameClient& client, fs::Vfs& files) : gc(client), vfs(files), view(files, "mp_toujane", true) {
+        view.vm().setLoopGuardIterations(200000u);
+        view.cvars["mapname"] = "mp_toujane";
+        view.mpStartRemote();
+        std::vector<std::string> menus;
+        for (int i = netgame::kMenuConfigstrings; gc.configstrings.count(i); ++i) menus.push_back(gc.configstrings[i]);
+        view.mpSetMenuNames(std::move(menus));
+        view.firedBulletLog = &bullets;
+        // The client's own weapon as iw2view keeps it (its syncWeapon).
+        World* w = &view;
+        pweapon.lookup = [w](const std::string& n) { return w->weapon(n); };
+        pweapon.mpAnimRates = true;
+        const fs::Vfs* fsys = &vfs;
+        pweapon.animLength = [fsys](const std::string& n) {
+            static std::map<std::string, std::optional<assets::XAnim>> cache;
+            if (n.empty()) return 0.0f;
+            auto [it, inserted] = cache.try_emplace(lowerName(n));
+            if (inserted) {
+                try {
+                    if (const auto d = fsys->read("xanim/" + lowerName(n))) it->second = assets::parseXAnim(*d);
+                } catch (const std::exception&) {
+                }
+            }
+            return it->second && !it->second->looping ? it->second->length() : 0.0f;
+        };
+        pweapon.findOffhand = [w](const std::string& cls) { return w->playerOffhandFor(cls); };
+        pweapon.binocularDef = [w]() { return w->binocularWeapon(); };
+        auto key = [w](const std::string& weapon, const char* k) {
+            const auto* d = w->weapon(weapon);
+            const auto it = d ? d->find(k) : decltype(d->end()){};
+            return d && it != d->end() ? it->second : std::string();
+        };
+        pweapon.readAmmo = [w, key](const std::string& n) -> std::optional<std::pair<int, int>> {
+            if (!w->player()) return std::nullopt;
+            game::Inventory& inv = w->inventory(*w->player());
+            const std::string k = lowerName(n);
+            if (!inv.owned.count(k)) return std::nullopt;
+            return std::make_pair(inv.clip[key(k, "clipname")], inv.ammo[key(k, "ammoname")]);
+        };
+        pweapon.writeAmmo = [w, key](const std::string& n, int clip, int stock) {
+            if (!w->player()) return;
+            game::Inventory& inv = w->inventory(*w->player());
+            const std::string k = lowerName(n);
+            if (!inv.owned.count(k)) return;
+            inv.clip[key(k, "clipname")] = clip;
+            inv.ammo[key(k, "ammoname")] = stock;
+        };
+    }
+
+    game::Vec3 eye() const { return {ps.origin[0], ps.origin[1], ps.origin[2] + ps.viewHeight}; }
+    void aimAt(const game::Vec3& at) {
+        const game::Vec3 e = eye();
+        const float dx = at[0] - e[0], dy = at[1] - e[1], dz = at[2] - e[2];
+        yaw = std::atan2(dy, dx) * 180.0f / float(M_PI);
+        pitch = -std::atan2(dz, std::sqrt(dx * dx + dy * dy)) * 180.0f / float(M_PI);
+    }
+
+    // One client frame at the real time `now`.
+    void frame(int64_t now) {
+        gc.poll(now, 1);
+        for (const std::string& sc : gc.takeServerCommands()) {
+            const auto tok = net::tokenize(sc);
+            if (!tok.empty() && tok[0] == "a") netgame::NetWeaponSelection::serverCommand(tok, gc.configstrings, weaponSelect);
+        }
+        if (gc.state() < net::ClientState::Primed) return;
+        for (const auto& [n, val] : netgame::RemoteView::syncedDvars(gc.configstrings)) view.cvars[n] = val;
+        const net::ClientSnapshot *a = nullptr, *b = nullptr;
+        float frac = 0;
+        if (gc.interpolation(gc.renderTime(now), a, b, frac)) {
+            auto players = netgame::RemoteView::players(*a, *b, frac, gc.clientNum, gc.configstrings);
+            for (auto& p : players)
+                if (p.client == shifted)
+                    for (size_t k = 0; k < 3; ++k) p.origin[k] += shift[k];
+            view.mpSetRemotePlayers(players);
+        }
+        // The newest snapshot: the HUD with the hit marker and the event entities with the hits of the own shots.
+        const net::ClientSnapshot* last = gc.latest();
+        const bool newSnap = last && last->messageNum != lastSnapMsg;
+        if (last) {
+            lastSnapMsg = last->messageNum;
+            const int flesh = view.stats.fleshImpacts;
+            const int64_t offset = view.timeMs() - last->serverTime;  // the HUD's times are shifted by it
+            rv.apply(view, *last, gc.configstrings, gc.clientNum, view.timeMs(), &predicted.ammo);
+            rv.playerEvents(view, *last, gc.configstrings, gc.clientNum);
+            const int blood = view.stats.fleshImpacts - flesh;
+            bool marker = false;
+            if (newSnap) {
+                int64_t start = -1;
+                for (const auto& h : view.hudElems()) {
+                    if (!h || h->get("$shader").toString() != "damage_feedback") continue;
+                    if (const Value fs = h->get("$fadestart"); fs.isNumber()) start = int64_t(std::llround(fs.asFloat())) - offset;
+                }
+                marker = start >= 0 && start != markerStart;
+                if (start >= 0) markerStart = start;
+            }
+            if (blood > 0) {
+                ++bloodSnapshots;
+                if (!marker) ++bloodWithoutMarker;
+            }
+            if (marker) {
+                ++markers;
+                if (blood == 0) ++markersWithoutBlood;
+            }
+        }
+        if (now - lastWorldMs >= 50) {
+            lastWorldMs = now;
+            view.frame();
+        }
+        (void)view.takeMpObituaries();
+        (void)view.takeFxEvents();
+        (void)view.takeTracerEvents();
+        const float dt = lastFrameMs ? float(now - lastFrameMs) / 1000.0f : 0.01f;
+        lastFrameMs = now;
+        Entity* pl = view.player();
+
+        // The command and the prediction (iw2view's sendNetCommand): the view with the kick the recoil has now.
+        int weaponByte = 0;
+        for (int wi = 1; wi <= netgame::kWeaponConfigstringCount && !weaponSelect.empty(); ++wi)
+            if (netgame::weaponNameFromList(gc.configstrings, wi) == weaponSelect) {
+                weaponByte = wi;
+                break;
+            }
+        const auto kv = netgame::kickedView(pitch, yaw, recoil.viewKick());
+        const float carried = angleBetween(viewForward(pitch, yaw), viewForward(kv[0], kv[1]));
+        const net::UserCmd uv = netgame::makeUserCmd(gc.commandTime(now), buttons, forward, right, kv[0], kv[1], weaponByte);
+        gc.sendCommand(last ? netgame::viewCommand(uv, last->ps) : uv, now);
+        bool dead = true;
+        if (last) {
+            const netgame::PsFields f = netgame::readPs(last->ps);
+            const bool following = netgame::RemoteView::following(*last);
+            dead = f.pmType != 0 || following;
+            const netgame::WeaponMove wm = netgame::weaponMoveOf(pweapon);
+            if (predictorGamestate != gc.gamestates) {
+                predictorGamestate = gc.gamestates;
+                predictor.reset();
+                predicted.clear();
+            }
+            if (newSnap && pl && !following) {
+                game::Inventory& inv = view.inventory(*pl);
+                predicted.snapshot(f, netgame::weaponNameFromList(gc.configstrings, f.weapon), pweapon, inv.clip, inv.ammo);
+            }
+            ps = predictor.predict(view.collision(), f, following ? std::vector<net::UserCmd>{} : gc.commandsAfter(f.commandTime), &wm,
+                                   now, pl ? pl->number : -1);
+            if (netgame::viewInputIgnored(f.pmType)) pitch = f.viewangles[0], yaw = f.viewangles[1];
+        }
+        if (!pl) return;
+
+        // The weapon (syncWeapon, the weapon step of the command just sent, the recoil and the shots).
+        if (pl->obj->get("$weapontaken").truthy()) {
+            pl->obj->set("$weapontaken", Value());
+            pweapon.weaponTaken();
+        }
+        const Value held = pl->obj->get("$weapon");
+        const std::string name = held.isString() && !held.asString().empty() && held.asString() != "none" ? held.asString() : std::string();
+        if (last) selection.snapshot(netgame::readPs(last->ps).pmType, gc.gamestates, name, view.inventory(*pl).owned, weaponSelect);
+        if (!pweapon.equipped() && !pweapon.holstered())
+            if (const auto* def = view.weapon(weaponSelect)) pweapon.equip(weaponSelect, *def);
+        game::PlayerWeapon::Input wi;
+        wi.fire = (buttons & game::Button::Attack) != 0;
+        wi.ads = ps.ads;
+        wi.weapon = weaponSelect;
+        wi.holster = game::moveLowersWeapon(ps, false);
+        wi.proneMoving = ps.stance == game::Stance::Prone && (forward != 0 || right != 0);
+        wi.dead = dead;
+        if (wi.proneMoving || pweapon.stateNumber() == 10 || pweapon.stateNumber() == 11) ps.aimSpread = 255.0f;
+        game::Inventory& inv = view.inventory(*pl);
+        const net::UserCmd* cmd = gc.lastCommand();
+        const int shots = cmd ? predicted.command(cmd->serverTime, wi, pweapon, inv.clip, inv.ammo) : 0;
+        if (game::writesHeldWeapon(pweapon, weaponSelect)) pl->obj->set("$weapon", Value(pweapon.name()));
+        for (const auto& e : pweapon.takeEvents())
+            if (e.kind == game::PlayerWeapon::Event::WeaponRaised) ps.aimSpread = e.alt ? std::max(ps.aimSpread, 128.0f) : 255.0f;
+        (void)pweapon.takeSounds();
+        const auto number = [&](const char* k) { return pweapon.number(k); };
+        recoil.update(number, int(std::min(dt, 0.1f) * 1000.0f), true, pweapon.adsFrac());
+        {
+            game::HipSpread hs;
+            hs.fireAdd = pweapon.number("hipSpreadFireAdd");
+            for (int i = 0; i < shots; ++i) game::addFireSpread(ps, hs, pweapon.adsFrac());
+        }
+        for (int i = 0; i < shots; ++i) recoil.fire(number, pweapon.adsFrac(), pweapon.reducedKick());
+        const int flesh = view.stats.fleshImpacts;
+        for (int i = 0; i < shots; ++i) {
+            const bool lastShot = pweapon.clip() == 0 && i == shots - 1;
+            const auto push = netgame::fireShot(view, *pl, pweapon.name(), ps, predictor.shotAim(), cmd->serverTime, i, lastShot, pweapon.adsFrac(), true);
+            for (size_t k = 0; k < 3; ++k) ps.velocity[k] -= push[k];
+            sentKick.push_back(carried);
+        }
+        predictedFlesh += view.stats.fleshImpacts - flesh;
+        if (cmd && !wi.dead) predictor.noteAimSpread(cmd->serverTime, ps.aimSpread);
+        view.setPlayerOrigin({ps.origin[0], ps.origin[1], ps.origin[2]}, {0, yaw, 0});
+    }
+};
+
+// One server frame after five frames of the shooter's client, 10 ms apart, each with the input `input` sets. The
+// server reads every command when it comes and sends the shooter its snapshots between the game frames (docs/spec/net.md
+// section 10 "Snapshot rate"), as iw2server does.
+template <class Input>
+void stepShooter(Game& g, Shooter& sh, Input&& input) {
+    for (int k = 0; k < 5; ++k) {
+        input();
+        sh.frame(g.now - 40 + k * 10);
+        if (k < 4) g.server.poll(g.now - 40 + k * 10, 0);
+    }
+    g.frame();
+}
+
+// The bullets of the two sides joined by their spread seed (the command's time and the shot's number in it): the widest
+// angle between a predicted bullet and the server's, and the farthest their start points lie apart.
+struct BulletJoin {
+    int joined = 0, clientOnly = 0, serverOnly = 0;
+    float angle = 0, start = 0;
+};
+BulletJoin joinBullets(const std::vector<World::FiredBullet>& client, size_t clientFrom, const std::vector<World::FiredBullet>& server,
+                       size_t serverFrom, int serverShooter) {
+    std::multimap<int64_t, const World::FiredBullet*> bySeed;
+    for (size_t i = serverFrom; i < server.size(); ++i)
+        if (server[i].shooter == serverShooter && server[i].seed >= 0) bySeed.emplace(server[i].seed, &server[i]);
+    BulletJoin out;
+    for (size_t i = clientFrom; i < client.size(); ++i) {
+        const World::FiredBullet& c = client[i];
+        const auto it = bySeed.find(c.seed);
+        if (it == bySeed.end()) {
+            ++out.clientOnly;
+            continue;
+        }
+        const World::FiredBullet& s = *it->second;
+        ++out.joined;
+        out.angle = std::max(out.angle, angleBetween({c.end[0] - c.start[0], c.end[1] - c.start[1], c.end[2] - c.start[2]},
+                                                     {s.end[0] - s.start[0], s.end[1] - s.start[1], s.end[2] - s.start[2]}));
+        out.start = std::max(out.start, std::sqrt((c.start[0] - s.start[0]) * (c.start[0] - s.start[0]) +
+                                                  (c.start[1] - s.start[1]) * (c.start[1] - s.start[1]) +
+                                                  (c.start[2] - s.start[2]) * (c.start[2] - s.start[2])));
+        bySeed.erase(it);
+    }
+    out.serverOnly = int(bySeed.size());
+    return out;
+}
+
+void ownShots(fs::Vfs& vfs) {
+    Game g(vfs, "dm");
+    g.host.mpAutoJoin(0);
+    if (!g.open()) {
+        std::cerr << "cannot open a UDP port\n";
+        ++failures;
+        return;
+    }
+    const int a = g.connect("alpha");
+    const int b = g.connect("bravo");
+    CHECK(a > 0 && b > 0 && a != b);
+    if (a <= 0 || b <= 0) return;
+    g.host.mpAutoJoin(a, "mp40_mp", "axis");
+    g.host.mpAutoJoin(b);
+    for (int i = 0; i < 10; ++i) g.frame();
+    Shooter sh(*g.clients[0], vfs);
+    g.external = 0;
+    std::vector<World::FiredBullet> served;
+    g.host.firedBulletLog = &served;
+    const auto idle = [&] {
+        sh.buttons = 0;
+        sh.forward = sh.right = 0;
+    };
+    for (int i = 0; i < 60; ++i) stepShooter(g, sh, idle);
+    Entity* ae = g.host.mpClientEntity(a);
+    Entity* be = g.host.mpClientEntity(b);
+    CHECK(ae && be && field(ae, "sessionstate") == "playing" && field(be, "sessionstate") == "playing");
+    CHECK(sh.pweapon.name() == "mp40_mp" && sh.pweapon.clip() == 32);
+    std::cout << "shooter weapon " << sh.pweapon.name() << " clip " << sh.pweapon.clip() << " state " << sh.pweapon.stateNumber() << "\n";
+    if (!ae || !be) return;
+
+    // 1. The direction (the join test): a whole magazine in one burst while the view turns and the player strafes for a part
+    //    of it. Every predicted bullet is the server's: the same direction within 0.5 degrees, from the same eye.
+    {
+        const size_t served0 = served.size(), fired0 = sh.bullets.size(), kick0 = sh.sentKick.size();
+        const float yaw0 = sh.yaw;
+        int frames = 0;
+        const auto burst = [&] {
+            ++frames;
+            sh.buttons = game::Button::Attack;
+            sh.yaw = yaw0 + 0.2f * float(frames);  // 20 degrees a second
+            sh.pitch = 5.0f * std::sin(float(frames) * 0.02f);
+            sh.forward = 0;
+            sh.right = frames > 120 && frames < 260 ? 1.0f : 0.0f;
+        };
+        for (int i = 0; i < 120 && sh.pweapon.clip() > 0; ++i) stepShooter(g, sh, burst);
+        for (int i = 0; i < 10; ++i) stepShooter(g, sh, idle);
+        const BulletJoin j = joinBullets(sh.bullets, fired0, served, served0, ae->number);
+        float kick = 0;
+        for (size_t i = kick0; i < sh.sentKick.size(); ++i) kick = std::max(kick, sh.sentKick[i]);
+        std::cout << "burst: predicted " << sh.bullets.size() - fired0 << " joined " << j.joined << " client only " << j.clientOnly
+                  << " server only " << j.serverOnly << "; widest angle " << j.angle << " deg, start apart " << j.start
+                  << "; the view kick in the commands up to " << kick << " deg\n";
+        CHECK(j.joined >= 30);
+        CHECK(j.clientOnly == 0 && j.serverOnly == 0);
+        CHECK(j.angle <= 0.5f);
+        CHECK(j.start <= 1.0f);
+        // The rule before fired the server's bullet along the command without the kick and the client's along the kicked
+        // view: this burst would have put them that far apart.
+        CHECK(kick > 3.0f);
+    }
+
+    // 2. Blood and the hit marker: the flesh impact of an own shot is the server's event, in the snapshot of the marker.
+    {
+        for (int i = 0; i < 80; ++i) stepShooter(g, sh, idle);  // the magazine again
+        CHECK(g.placeNear(ae, be, 200));
+        for (int i = 0; i < 30; ++i) stepShooter(g, sh, idle);
+        const game::Vec3 ao = origin(ae), bo = origin(be);
+        float dx = bo[0] - ao[0], dy = bo[1] - ao[1];
+        const float dl = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+        // Where the client will draw the target in b) and c): 80 units across the line of fire, on a side the shooter sees.
+        game::Vec3 aside{-dy / dl * 80.0f, dx / dl * 80.0f, 0.0f};
+        const auto sees = [&](const game::Vec3& off) {
+            const auto tr = g.host.collision().trace({ao[0], ao[1], ao[2] + 60}, {bo[0] + off[0], bo[1] + off[1], bo[2] + 40}, {0, 0, 0}, {0, 0, 0},
+                                                   game::Contents::BulletMask, ae->number);
+            return tr.fraction == 1 && !tr.startSolid;
+        };
+        if (!sees(aside)) aside = {-aside[0], -aside[1], 0.0f};
+        CHECK(sees(aside));
+        const int slot = netgame::RemoteView::worldSlot(b, a);
+        int frames = 0;
+        bool atPicture = true;  // aim at the target as the client draws it, else at its place on the server
+        const auto fire = [&] {
+            ++frames;
+            be->obj->set("$demigod", Value(int32_t(1)));  // the target lives through it
+            be->obj->set("health", Value(int32_t(100)));
+            // Short bursts, so the kick comes back between them; the first after the view has settled on the target.
+            sh.buttons = frames % 100 >= 20 && frames % 100 < 50 ? uint32_t(game::Button::Attack) : 0u;
+            sh.forward = sh.right = 0;
+            const game::Vec3 at = origin(atPicture ? sh.view.mpClientEntity(slot) : be);
+            sh.aimAt({at[0], at[1], at[2] + 40.0f});
+        };
+        struct Seen { int blood, without, markers, markersAlone, predictedFlesh, predictedHits; };
+        const auto seen = [&] {
+            return Seen{sh.bloodSnapshots, sh.bloodWithoutMarker, sh.markers, sh.markersWithoutBlood, sh.predictedFlesh, sh.view.stats.predictedPlayerHits};
+        };
+        const auto phase = [&](const char* what) {
+            const Seen s0 = seen();
+            const int shots0 = int(sh.bullets.size());
+            frames = 0;
+            for (int i = 0; i < 60; ++i) stepShooter(g, sh, fire);
+            for (int i = 0; i < 10; ++i) stepShooter(g, sh, idle);
+            const Seen s1 = seen();
+            const Seen d{s1.blood - s0.blood, s1.without - s0.without, s1.markers - s0.markers, s1.markersAlone - s0.markersAlone,
+                         s1.predictedFlesh - s0.predictedFlesh, s1.predictedHits - s0.predictedHits};
+            std::cout << what << ": shots " << int(sh.bullets.size()) - shots0 << ", snapshots with blood " << d.blood << " (without a marker "
+                      << d.without << "), marker starts " << d.markers << " (without blood " << d.markersAlone
+                      << "), hits the prediction saw " << d.predictedHits << " (flesh impacts it drew " << d.predictedFlesh << ")\n";
+            return d;
+        };
+        // a) Both sides have the target in the line of fire.
+        Seen d = phase("target in both lines");
+        CHECK(d.blood > 0 && d.without == 0);
+        CHECK(d.markers > 0 && d.markersAlone == 0);
+        CHECK(d.predictedHits > 0 && d.predictedFlesh == 0);
+        // b) The client draws it in the line, the server has it elsewhere (the picture is behind): the prediction hits, the
+        //    server does not. Neither blood nor marker.
+        sh.shifted = slot;
+        sh.shift = aside;
+        d = phase("target in the client's line only");
+        CHECK(d.predictedHits > 0 && d.predictedFlesh == 0);
+        CHECK(d.blood == 0 && d.markers == 0);
+        // c) The client draws it off the line, the server has it in the line: blood and marker, both the server's.
+        atPicture = false;
+        d = phase("target in the server's line only");
+        CHECK(d.predictedHits == 0 && d.predictedFlesh == 0);
+        CHECK(d.blood > 0 && d.without == 0);
+        CHECK(d.markers > 0 && d.markersAlone == 0);
+        sh.shifted = -1;
+    }
+
+    // 3. The killcam of this client's kill (docs/spec/mp-hud.md "The recorded view state"): the record of a network client
+    //    holds the view its commands carried, kick included, and says so; the followed player state takes the mark to the
+    //    viewer, who then adds no kick of its own. The record of the host's own player has no kick in it.
+    {
+        be->obj->set("$demigod", Value(int32_t(0)));
+        const int slot = netgame::RemoteView::worldSlot(b, a);
+        const auto kill = [&] {
+            sh.buttons = uint32_t(game::Button::Attack);
+            sh.forward = sh.right = 0;
+            if (Entity* puppet = sh.view.mpClientEntity(slot)) {
+                const game::Vec3 at = origin(puppet);
+                sh.aimAt({at[0], at[1], at[2] + 40.0f});
+            }
+        };
+        for (int i = 0; i < 200 && field(be, "sessionstate") == "playing"; ++i) stepShooter(g, sh, kill);
+        CHECK(field(be, "sessionstate") != "playing");
+        const game::MpArchive* ar = g.host.mpArchive();
+        const game::ArchivedFrame* newest = ar ? ar->frame(ar->count - 1) : nullptr;
+        CHECK(newest && size_t(a) < newest->clients.size() && newest->clients[size_t(a)].kickInView);
+        CHECK(newest && !newest->clients[0].kickInView);
+        int followed = 0, marked = 0, viewMarked = 0;
+        netgame::RemoteView krv;
+        for (int i = 0; i < 240; ++i) {
+            stepShooter(g, sh, idle);
+            const net::ClientSnapshot* s = g.clients[1]->latest();
+            if (!s || !netgame::RemoteView::following(*s)) {
+                if (followed) break;
+                continue;
+            }
+            ++followed;
+            int32_t mark = 0;
+            std::memcpy(&mark, s->ps.data() + netgame::kPsFollowKick, 4);
+            marked += mark == netgame::kFollowKickInView;
+            viewMarked += krv.killcamView(*s, *s, 1.0f, g.clients[1]->configstrings, int64_t(i) * 50).kickInView;
+        }
+        std::cout << "killcam of the kill: " << followed << " followed snapshots, " << marked << " with the kick mark, " << viewMarked
+                  << " views that take the kick from the record\n";
+        CHECK(followed > 0 && marked == followed && viewMarked == followed);
+    }
+    for (const auto& e : g.host.vm().errors()) std::cerr << "own shots script error: " << e << "\n";
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     const char* main = std::getenv("IW2_MAIN");
     if (!main) {
         std::cerr << "IW2_MAIN not set\n";
@@ -1164,9 +1637,11 @@ int main() {
     }
     fs::Vfs vfs;
     vfs.mountDirectory(main);
-    dm(vfs);
-    sd(vfs);
-    dmHints(vfs);
+    const std::string only = argc > 1 ? argv[1] : "";
+    if (only.empty() || only == "dm") dm(vfs);
+    if (only.empty() || only == "sd") sd(vfs);
+    if (only.empty() || only == "hints") dmHints(vfs);
+    if (only.empty() || only == "shots") ownShots(vfs);
     if (failures) std::cerr << failures << " check(s) failed\n";
     else std::cout << "mpnetcombat: ok\n";
     return failures ? 1 : 0;

@@ -342,6 +342,7 @@ void World::mpKillcamEndFrame() {
             pitch = cl.viewAngles[0];
             yaw = cl.viewAngles[1];
             viewHeight = cl.viewHeight;
+            ac.kickInView = true;
         }
         // The archived place is the one the snapshots of this frame carry (docs/spec/net.md section 10 "Player
         // positions in a snapshot"): the antilag tests a shot where the shooter's snapshots had the player.
@@ -711,6 +712,7 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
     if (v.fireAgeMs >= 0) v.fireAgeMs += int(lerpFrac * float(kServerFrameMs));
     v.eye = c.eye;
     v.angles = c.viewAngles;
+    v.kickInView = c.kickInView;
     if (p) // the previous frame to this one, like the live client interpolation
         for (int k = 0; k < 3; ++k) {
             v.eye[size_t(k)] = p->eye[size_t(k)] + (c.eye[size_t(k)] - p->eye[size_t(k)]) * lerpFrac;

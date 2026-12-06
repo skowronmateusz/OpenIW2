@@ -83,6 +83,7 @@
 #include "net/resolve.h"
 #include "net/oob.h"
 #include "netgame/netmove.h"
+#include "netgame/netshot.h"
 #include "netgame/weaponselect.h"
 #include "game/healthoverlay.h"
 #include "game/killcamlistener.h"
@@ -8823,6 +8824,7 @@ int main(int argc, char** argv) {
         bool mantleHint = false;
         float hudAimSpread = 255.0f, hudViewHeight = 60.0f; // ps+0x5b0 and the view height for the crosshair
         float aimSpreadBeforeCmd = 255.0f;
+        game::V3 netKick{}; // the last command's view kick
         game::GunAim drawnGunAim;     // the pose stored by the last drawn frame (cgame 0x4b6d40), for the next command
         game::GunAimDelay gunAimDelay; // the staleness of that pose for a shot (docs/spec/weapons.md)
         // Damage direction icons (cgame 0x4ba2a0 → 8 slots at 0xf79704: start, duration, yaw).
@@ -13020,8 +13022,8 @@ int main(int argc, char** argv) {
                     cam.yaw += float(dy) * 360.0f / 65536.0f;
                     for (int k = 0; k < 3; ++k) netDeltaApplied[k] = f0.deltaAngles[k];
                 }
-                net::UserCmd uc = netgame::makeUserCmd(netClient->commandTime(nowNet), buttons, forward, right, cam.pitch,
-                                                       cam.yaw, weaponByte);
+                const auto kv = netgame::kickedView(cam.pitch, cam.yaw, netKick = recoil.viewKick());
+                net::UserCmd uc = netgame::makeUserCmd(netClient->commandTime(nowNet), buttons, forward, right, kv[0], kv[1], weaponByte);
                 for (int k = 0; k < 3; ++k) uc.angles[k] = (uc.angles[k] - netDeltaApplied[k]) & 0xffff;
                 netClient->sendCommand(uc, nowNet);
                 if (const net::ClientSnapshot* snap = netClient->latest()) {
@@ -13773,17 +13775,14 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < shots; ++i) recoil.fire([&](const char* k) { return pweapon.number(k); }, pweapon.adsFrac(), pweapon.reducedKick());
                 if (shots) viewShot(); // EV_FIRE_WEAPON -> fire flag (0x4b7800)
                 for (int i = 0; i < shots; ++i) {
-                    float spreadDeg = 0;
-                    if (const auto* d = world->weapon(pweapon.name())) {
-                        auto fld = [&](const char* k) { auto it = d->find(k); return it == d->end() ? 0.0f : float(std::atof(it->second.c_str())); };
-                        game::HipSpread hs;
-                        hs.standMin = fld("hipspreadstandmin"); hs.duckedMin = fld("hipspreadduckedmin"); hs.proneMin = fld("hipspreadpronemin");
-                        hs.max = fld("hipspreadmax"); hs.duckedMax = fld("hipspreadduckedmax"); hs.proneMax = fld("hipspreadpronemax");
-                        spreadDeg = game::fireSpreadDegrees(hs, ps.viewHeight, aimSpreadBeforeCmd, pweapon.adsFrac(), fld("adsspread"));
-                    }
-                    const auto kick = world->playerFire({cam.pos.x, cam.pos.y, cam.pos.z}, {f.x, f.y, f.z}, pweapon.clip() == 0 && i == shots - 1, spreadDeg, shotOffset);
+                    const bool last = pweapon.clip() == 0 && i == shots - 1;
+                    // A network client's shot: the server's own (net.md section 13).
+                    const auto kick = weaponCmd
+                        ? netgame::fireShot(*world, *world->player(), pweapon.name(), ps, netPredictor.shotAim(), weaponCmd->serverTime, i, last, pweapon.adsFrac(), true)
+                        : world->playerFire({cam.pos.x, cam.pos.y, cam.pos.z}, {f.x, f.y, f.z}, last, world->weaponFireSpread(pweapon.name(), ps.viewHeight, aimSpreadBeforeCmd, pweapon.adsFrac()), shotOffset);
                     for (int k = 0; k < 3; ++k) ps.velocity[k] -= kick[k]; // 0x531b1b
                 }
+                if (weaponCmd && !wi.dead) netPredictor.noteAimSpread(weaponCmd->serverTime, ps.aimSpread); // kept for the command's reruns
                 if (shots) std::cout << pweapon.name() << " " << pweapon.clip() << "/" << pweapon.stock() << "  hits " << world->stats.hits << " kills " << world->stats.kills << "\n";
                 if (!inVehicle && !onTurret && !world->playerLinked()) {
                     world->setPlayerOrigin({ps.origin[0], ps.origin[1], ps.origin[2]}, {0, cam.yaw, 0});
@@ -14383,8 +14382,9 @@ int main(int argc, char** argv) {
                 if (wantCursor == SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window, !wantCursor);
             }
             const Camera camBase = cam;
-            cam.pitch += recoil.viewKick()[0]; // view kick spring (0x4ae327)
-            cam.yaw += recoil.viewKick()[1];
+            const game::V3& vk = netClient ? netKick : recoil.viewKick(); // view kick spring (0x4ae327)
+            cam.pitch += vk[0];
+            cam.yaw += vk[1];
             if (world && onTurret && menuEnv.getCvar("cl_paused") != "1") { // turret view jitter (0x4aee10) while the turret fires
                 float vj = 0, hj = 0;
                 if (world->playerTurretFireJitter(vj, hj)) {

@@ -953,6 +953,11 @@ add_test(NAME predictedammo COMMAND test_predictedammo)
 add_executable(test_weaponpredict tests/test_weaponpredict.cpp)
 target_link_libraries(test_weaponpredict PRIVATE iw2_netgame)
 add_test(NAME weaponpredict COMMAND test_weaponpredict)
+# The shared shot of a network client (docs/spec/net.md section 13 "Shot direction and spread"): the view kick in the
+# command angles, the spread seed, the own-shot hit event test, the prediction's shot inputs (tests/test_netshot.cpp).
+add_executable(test_netshot tests/test_netshot.cpp)
+target_link_libraries(test_netshot PRIVATE iw2_netgame)
+add_test(NAME netshot COMMAND test_netshot)
 add_executable(test_healthoverlay tests/test_healthoverlay.cpp)
 target_link_libraries(test_healthoverlay PRIVATE iw2_game)
 add_test(NAME healthoverlay COMMAND test_healthoverlay)
@@ -1103,7 +1108,7 @@ add_library(iw2_net
 target_include_directories(iw2_net PUBLIC src)
 target_link_libraries(iw2_net PUBLIC iw2_log)
 # Network game layer: shared movement for server and client prediction, snapshot interpolation (docs/spec/net.md 10).
-add_library(iw2_netgame src/netgame/netmove.cpp src/netgame/netcombat.cpp src/netgame/worldgame.cpp src/netgame/remoteview.cpp)
+add_library(iw2_netgame src/netgame/netmove.cpp src/netgame/netshot.cpp src/netgame/netcombat.cpp src/netgame/worldgame.cpp src/netgame/remoteview.cpp)
 target_link_libraries(iw2_netgame PUBLIC iw2_game iw2_net)
 # The dedicated server loop (tools/iw2server and the dedicated start of iw2view) and its console window's model.
 add_library(iw2_dedicated src/netgame/dedicated.cpp src/netgame/consoleview.cpp src/netgame/serverargs.cpp)

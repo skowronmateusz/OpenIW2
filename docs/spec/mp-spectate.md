@@ -234,6 +234,7 @@ winner and puts every client in session state intermission through `spawnIntermi
 client is placed at a random `mp_global_intermission` spawn and looks with its angles. The winner text is the script's:
 it sets `cg_objectiveText` on each client, so the scoreboard shows it above the list. With movement type 5 the client
 does not move; the 2D pass draws only the scoreboard. The view input is ignored as well: the mouse does not turn the view, which keeps the spawn's angles
-(a network client takes them from the server's player state; TODO(spec): the MP executable's check, SP 0x50b12b skips the
-command angles for the dead types the same way). After the script's delay `exitLevel` goes to the next map
+(a network client takes them from the server's player state; the move's view-angle routine returns at once for
+movement type 5, MP 0x519340 at 0x51934e, docs/spec/net.md section 10 "View angles", and skips the command angles for
+the dead types, as SP 0x50b12b does). After the script's delay `exitLevel` goes to the next map
 (docs/spec/mp.md).

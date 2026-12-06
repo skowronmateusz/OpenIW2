@@ -1505,6 +1505,56 @@ The local game (no commands) keeps its per-frame weapon step, at most 100 ms.
   delta changes, the camera turns by the change, and the command angles sent are the camera minus the delta (the same
   sum). Intermission (pm_type 5) ignores the view input (`viewInputIgnored`), so the view stays at the intermission
   spawn's angles there.
+- The place where a command's angles become the view is the move's view-angle routine (MP 0x519340, called by the
+  single move at 0x51aa3e; the dedicated server's 0x80e6eb8, called at 0x80e8d41). For pm_type 5 it returns at once
+  (0x51934e, 0x80e6eca). For pm_type 6 and above (the dead types) the command's angles do not reach the view angles
+  either: the routine only puts the yaw of command plus delta into ps+0x130 while that field holds 999 and hands
+  over to MP 0x518ff0 (0x80e69f4), which was not read here. Otherwise each view angle is the command's angle plus
+  delta_angles as a signed 16-bit angle times 360 / 65536 (0x51942b..0x519492). The pitch is limited first, to
+  -`player_view_pitch_up` .. `player_view_pitch_down` (85 both, each times 65536 / 360 and truncated,
+  0x5193b9..0x5193fb): a sum beyond a limit becomes the limit, and delta_angles[0] is set to the limit minus the
+  command's pitch (0x519403..0x519429, 0x80e6ffc..0x80e7056), so the limit moves the delta; the client's prediction
+  runs the same routine, and its view angles are what the client draws. The routine's rest (from 0x519498, first the
+  branch of a turret user, eFlags & 0x300) was not read in this pass.
+- The command's angles are more than the view the mouse built. The 1.3 client's command builder (MP 0x408a90, the
+  loop at 0x408ad0..0x408af3) sends for each of the three axes the accumulated view angle (0x98fdec..) plus an offset
+  the cgame hands over once per frame (0x98fde0.., stored by MP 0x4cbe50 at 0x4cbe90..0x4cbee6), times 65536 / 360
+  (0x5c3f0c), truncated to 16 bits. The offset is the sum of two cgame vectors:
+  - the view kick of the weapon's recoil (angles 0x151a0bc..c4, angular velocity 0x151a0b0..b8). The fire event of
+    the own first-person player (MP 0x4d70b0, at 0x4d7122..0x4d7131) runs the shared recoil routine (MP 0x4f5860):
+    four random numbers; a pitch between the weapon's view kick limits (def +0x4a0 / +0x4a4 with the aim fraction at
+    1, else +0x4e8 / +0x4ec) and a yaw (+0x4a8 / +0x4ac, else +0x4f0 / +0x4f4), both times the reduced-kick percentage
+    (+0x47c aimed, +0x4c4 from the hip) while the reduced-kick time ps+0x40 runs; it adds {-pitch, yaw, -yaw / 2} to
+    the velocity. The spring MP 0x4cec80 (steps of 5 ms; centre speed def +0x4b0 with the aim fraction above 0.5,
+    else +0x4f8, 2400 without a weapon; every angle kept within 10 degrees) turns the velocity into the angles and
+    brings them back to zero. These are the routines of the single player view kick (docs/spec/weapons.md), which
+    single player adds to the drawn view instead;
+  - the aim view error (0x151a0c8..cc): when the aim overlay of a weapon with `adsViewErrorMax` (def +0x338) other
+    than 0 comes up (bit 0x800000 at snapshot +0x18 and the overlay test MP 0x4c8780), once per rise, a vector of a
+    random direction and a length between `adsViewErrorMin` (+0x334) and the maximum is added (MP
+    0x4defa2..0x4df054). None of the 42 weapon files of the shipped multiplayer game sets the maximum.
+  No other code reads the kick angles: the multiplayer view (MP 0x4cf9ef..0x4cfb5a) starts from the predicted player
+  state's view angles and adds only the shared view-angle offsets of section 13 (MP 0x4cee10). So the recoil reaches
+  the screen, the server's view angles, the other clients' picture of the player and the server's bullets through
+  the commands alone, and a followed client's view (spectator, killcam) carries that client's kick in its view
+  angles. Both vectors are zeroed with the view state (MP 0x4cffef..0x4d0021) and by the respawn reset (MP
+  0x4e0216..0x4e0234).
+  openiw2: a network client's command angles are its camera plus the pitch and yaw of its recoil's view kick
+  (`netgame::kickedView`, src/netgame/netshot.h; `RecoilKick`), the pitch sum kept within the camera's 89 degrees.
+  The 1.3 client puts no limit of its own on the accumulated angle: its keyboard and mouse steps add to it (MP
+  0x4081f0, 0x408510; the mouse's pitch at 0x408841..0x40884e) and the command creation (MP 0x408b00) only keeps the
+  pitch change of one frame within 90 degrees (0x408b49..0x408b8c). The limit is the move's, in the view-angle
+  routine above, so there a kick that takes the sum past 85 degrees moves the delta for good and the view ends that
+  much short of the limit when the kick has gone. TODO(spec): [stays: older than the kick in the commands, the same
+  on both sides] openiw2's move does not apply that limit (its camera stops at 89 degrees and the move takes the
+  command's pitch as it comes), on the server and in the prediction alike, so both still fire along one line when a
+  kick takes the pitch past 85, and the view comes back to the camera's pitch. The view a network client draws adds
+  the kick its last command carried, not the one the frame's recoil step has made of it since, so the picture is the
+  view the server has and the line the next shot leaves along (section 13 "Shot direction and spread"). The 1.3
+  client gets the same from its order: the frame routine MP 0x434f70 runs the client frame that creates the command
+  at 0x43506a and only then, at 0x43509f, the screen update that runs the cgame (whose one call of MP 0x4cbe50 is at
+  0x4d0150), so a frame's command and its picture both hold the offset the frame before stored. The kick's roll and
+  the aim view error are not sent.
 
 ### Predicted weapon
 
@@ -1560,6 +1610,13 @@ time; the server's fields are put over it and the newer commands are run, the fi
 - The weapon step of a command is skipped when its time is not newer than the last stepped one (the server skips the
   command as well). On a map turret neither side runs the weapon; the command's time is passed, so the first
   step after it is that command's own.
+- Aim spread: the movement's part of the aim spread scale (decay, turning, moving, the jump) is replayed with the
+  commands. The weapon step's part (a weapon coming up, crawling and melee, the shots; section 13 "Shot direction
+  and spread") is made by the front end once per command, and the scale the command ended on is kept per command
+  time (`Predictor::noteAimSpread`), so a replay of that command ends on the same scale and the next command's shot
+  starts from the scale the server has. The 1.3 player state carries the scale (`aimSpread`, ps+0x5d4); openiw2's
+  server does not send it in a client's own player state, so the prediction's scale is its own: both sides run the
+  same steps, and after a wrong prediction the decay brings them together within a fraction of a second.
 
 ### Predicted turret fire
 
@@ -2017,6 +2074,89 @@ throw, the in-hand explosion), so damage, death, obituaries and the script callb
 (pm_type 4) holds nothing; the next life starts with a fresh weapon state. `disableWeapon` puts the weapon away.
 Lag compensation: a network client's bullets are fired with the antilag rewind (docs/spec/mp-hud.md "Antilag").
 
+**Shot direction and spread.** What the bullet of a hand weapon is fired along (the listen server of the MP
+executable runs the same code as the dedicated server; both addresses are given where both were read).
+- Gun angles. ClientThink (0x80f5d2e) works out a gun pitch and yaw for the client (client +0x27d8 / +0x27dc, stored
+  at 0x80f63c0 / 0x80f63cf; MP 0x500288 / 0x50028e) before it runs the command's move (the call at 0x80f63de, MP
+  0x500294). Nothing before that point writes the player state's view angles, so they are still the ones the
+  previous command left (its angles plus delta_angles, section 10 "View angles") or SetClientViewAngle set since.
+  The only other store (0x80f69ad / 0x80f69be in 0x80f6916, MP 0x500776 / 0x50077c) zeroes both for a spectator in
+  the frame-end routine; the only reader is the muzzle routine below.
+- Their value: the view angles (ps+0xe8) plus the shared view-angle offsets (0x80f24c8, called at 0x80f606c and
+  summed at 0x80f6090; MP 0x4f6cb0), the four steps the client adds to its first-person view at MP 0x4cee10:
+  the damage kick in pitch and roll (MP 0x4f6780; from the damage time and the damage's pitch and roll the server
+  keeps for the client, client +0x2840, +0x2848, +0x2844); the idle sway of a weapon with an aim overlay reticle (MP
+  0x4f6890: `adsIdleAmount` / `hipIdleAmount`, def +0x2c8 / +0x2cc, by the aim fraction, times the stance factor
+  +0x2d8 / +0x2dc and the hold-breath scale ps+0x5b4, on a phase the routine advances itself); the bob of such a
+  weapon's aimed view (MP 0x4f6a30); and, off a turret with an aim fraction above 0 and `adsViewBobMult` (+0x288)
+  other than 0, the aimed view bob (MP 0x4f6bc0). For a weapon with `aimDownSight` (+0x32c), an aim fraction above
+  0 and no overlay reticle (+0x278 null; 0x80f62b0..0x80f634c, MP 0x500196..0x5001c1) the result is then turned by
+  the weapon's own angles (0x80f1c60, MP 0x4f66f0, with the server's copy of the gun sway 0x80f2524 / MP 0x4f6cf0,
+  the gun bob and a gun kick spring of its own): the axis of the weapon angles is taken in the frame of the view
+  angles and turned back into angles. The server's gun kick comes from its own run of the recoil routine (the fire
+  event hook 0x80f7b38 calls 0x80f095a at 0x80f7b8c for the events 0x9e..0xa0 and 0xaf; MP 0x4ff940..0x4ff985);
+  that run's view kick is thrown away, the view kick the server fires along is the client's, in the command angles.
+- Muzzle (0x81207ec, MP 0x527e10): the axes of {gun pitch, gun yaw, the view's roll} and the eye (0x80f8916, MP
+  0x4fdd30): the origin raised by the view height (ps+0xf8), moved by the vertical and the horizontal view bob
+  (0x80f0c3a, 0x80f0cfa) and by the lean offset (0x80b8c98 with the view yaw ps+0xec and the lean fraction
+  ps+0x4c), and not lower than 8 units above the origin (0x80f8ac5..0x80f8af4); on a turret the turret's tag
+  instead. There is no gun offset as in single player (docs/spec/weapons.md "Shot direction and muzzle").
+- When: the fire event is handled after the move (ClientEvents 0x80f52da, called at 0x80f653b; fire at 0x80f546e),
+  with the antilag time client +0x289c while g_antilag is on (0x80f548c) and the level time otherwise (0x80f54a5).
+  So the shot of command N leaves the eye as N's move left it, along the view from before that move.
+- Spread angle (FireWeapon 0x8120870, MP 0x527e70): from the hip spread range of the view height (0x80ec8cc, MP
+  0x4f2580), min + (max - min) * scale, and with the aim fraction at 1 `adsSpread` (+0x4bc) + (max - adsSpread) *
+  scale. The scale is client +0x2810, which the frame-end routine sets to the aim spread scale ps+0x5d4 / 255
+  (0x80f77f7, MP 0x501147): a shot uses the scale of the end of the last server frame, not what the weapon step of
+  its own command made of it.
+- Spread point (0x811fa70, MP 0x527350): two numbers of the C runtime's random sequence, the first the angle around
+  a disc, the second the radius. The end point is the muzzle plus forward * range plus the disc point * tan(spread)
+  * range along right and up (0x811fac8, MP 0x5273f0); the range is 8192, for a weapon of class `spread`
+  `minDamageRange` with a disc point of its own per pellet (0x81203d4, MP 0x527af0). The sequence is the
+  process's: it has no seed per shot and nothing in it is known to the client.
+- The weapon step's part of the aim spread scale (the shared weapon code): a weapon coming up sets 255, the
+  alternate weapon at least 128 (MP 0x4f361a, 0x4f3790, 0x4f3817); a prone player whose command has a move, and
+  the melee states 10 and 11, set 255 (MP 0x4f5680..0x4f56a3); a shot with the aim fraction below 1 adds
+  `hipSpreadFireAdd` * 255, kept at 255 (MP 0x4f46e0..0x4f4728). The server's damage feedback adds the damage count
+  (MP 0x4fed41..0x4fed8d).
+- The 1.3 client fires no bullet of its own: its fire event traces nothing ("Entity events" below) and every impact
+  is a server event, so the two sides never have to agree on a direction.
+openiw2's client draws the world impacts of its own shots at the press ("Bullet hit events" below), so there the
+server and the shooter's prediction must fire the same bullet. One function fires it on both sides
+(`netgame::fireShot`, src/netgame/netshot.cpp) from values both have (`netgame::ShotAim`):
+- direction: the view the previous command left in the player state. The server takes its view angles before the
+  move; the prediction (`Predictor::shotAim`) the snapshot's view angles for the first command after the snapshot,
+  and for a later one the previous command's angles plus delta_angles with the predicted prone turn;
+- muzzle: the origin after the command's move, raised by the view height, plus the lean offset along the command's
+  own view yaw;
+- spread angle: from the aim spread scale before the command's move, the same for every shot of the command. This
+  is the nearest rule to the frame-end scale that a prediction can follow: which commands a server frame runs is
+  not known to the client. The weapon step's part of the scale is applied in the order given above on both sides;
+- spread point: a sequence of its own per shot, seeded from the command's time as the client sent it and the
+  shot's number within the command (`netgame::shotSpreadSeed`; the pellets of a `spread` weapon go on in the shot's
+  sequence). A deliberate deviation: without it the predicted impact is not the server's. Its price: the point is
+  a function of two numbers the client sends, so a modified client could work out the spread point of a shot
+  before it fires and aim against it, or pick the command time that gives the point it wants (a millisecond either
+  way is another point): for such a client the spread is gone. A server that wants the 1.3 behaviour only has to
+  stop seeding (`World::fireSpreadSeed`; there is no setting for it yet), and the prediction's impacts are then
+  its own again. Every other shooter (the host's own player, bots, turrets, single player) keeps the world's
+  sequence.
+Left out on both sides, so they stay in step: the four view-angle offsets, the aimed weapon's own angles, the view
+bob at the eye, the 8-unit floor and the damage's spread add (the server keeps no weapon-view state for a client).
+The sights a network client draws can therefore differ from its bullet by the gun kick and sway of an aimed weapon
+and by the sway of a scoped rifle. TODO(spec): the server's inputs of the idle phase and its timing (client
++0x287c, +0x2898) and of the weapon angles (client +0x284c..+0x2890) were not read to the end.
+A command the server never gets (lost beyond the redundancy of section 10) shifts "the previous command" for the
+next shot; so does a view the server set that the snapshot has not brought yet. A played shot the server fires on
+another command than the predicted one ("Predicted weapon") has another seed: its impact is then not the server's.
+Tests: tests/test_mpnetcombat.cpp (`ownShots`) joins the predicted bullets of a whole mp40 magazine, fired in one
+burst while the view turns and the player strafes, with the server's by their seed: all 32 pair up, with the same
+start and the same direction (the bound checked is 0.5 degrees), while the kick in the command angles reaches 9.8
+degrees, which is how far apart the rule before put the two bullets (the server fired along the command without the
+kick, the client along its kicked gun). tests/test_netshot.cpp (the seed, the kicked view, the prediction's shot
+inputs and aim spread notes), tests/test_mpweaponevents.cpp (the server's shot follows the shot inputs, not the
+command's own angles; the same seed gives the same bullet).
+
 **Entity events.** Event numbers are indices of the event-name table at 0x8183da0 (pointers to the names, in order):
 0x92 no ammo, 0x96 reload, 0x97 reload from empty, 0x9a raise, 0x9b put away, 0x9e fire, 0xa0 fire (last shot),
 0xa1 rechamber, 0xa2 eject brass, 0xa3 melee swipe, 0xa4 melee fire, 0xa5 prepare offhand, 0xa6 use offhand (the
@@ -2071,6 +2211,13 @@ impact point; the entity stays in the snapshots for the event's life, 1 s, like 
   the same 0xb7 (`rifleBullet`) / 0xb6 as above with surface type 7, the damage's direction in both direction fields and
   the shooter, which the snapshot hides from the victim alone (the entity's client mask +0xf4 gets the victim's bit), and
   0xba (`rifleBullet`) / 0xb9 for the victim alone (the mask is all ones except the victim's bit).
+  This code is the script method `finishPlayerDamage` (0x80fb170, docs/spec/mp.md "finishPlayerDamage"): the events exist
+  only when the gametype's damage callback applies the damage, with the point, the direction, the weapon and the attacker
+  the callback hands on (the event's shooter is the attacker's entity number, the world entity's without an attacker). A
+  damage of 0 or less returns before them (0x80fb20a). The means of death is not looked at, so a melee hit with a bullet
+  weapon in hand sends them as well. A bullet that hits a teammate while friendly fire is off therefore shows no flesh
+  impact to anyone: the callback returns before the method (`tdm.gsc:278-280`), and before the attacker's hit marker
+  (`tdm.gsc:343-344`).
 - Direction bytes index the 162 unit vectors of the Quake III Arena `bytedirs` table (`byteToDir` / `dirToByte`,
   src/game/bytedirs.h); the client decodes them with MP 0x4268c0.
 The client's handler (event table MP 0x4e1998, event - 0x8b): 0xb5, 0xb6 and 0xb7 go to 0x4d7ae0, 0xb9 and 0xba to 0x4d7be0;
@@ -2085,12 +2232,43 @@ shooter's entity number: when `cg_tracerChance` is above 0 and the shooter is no
 chance of that value from the shooter's `tag_flash` (the body's tag, 0x4d7930; else the entity's origin raised by 60, 40 for
 a crouched and 11 for a prone body) to the impact, then the whiz-by of a bullet passing within 140 units of the view
 (0x4d72e0; the same rule as the single player 0x4b79f0).
-OpenIW2: `World::bulletImpact` records the events of a client's (bot's, host's) shots in `MpState::bulletHits`, the network
-server (`WorldGame::pushBulletHit`) sends them as event entities (at most 96 at a time, so that obituaries still find a free
-entity number), and the client's `RemoteView` plays them once (`World::mpRemoteBulletHit`). A client does not play the events of
-its own shots, which its prediction already made (a 1.3 client has no prediction of impacts and plays them): deliberate
-deviation, otherwise every own impact would show twice. The shooter's spread is the server's, so impacts, tracers and blood
-land where the bullets did. Killcam spectators get none of the live events (the replay brings its own).
+OpenIW2: `World::bulletImpact` records the events of a client's (bot's, host's) shots on anything but a client in
+`MpState::bulletHits`, the `finishPlayerDamage` method the pair of a hit client (`World::mpClientHitEvents`, which also
+plays the listen server's own part of it; before, the bullet's trace recorded the pair whatever the gametype did with
+the damage, so a protected teammate bled). The network server (`WorldGame::pushBulletHit`) sends them as event entities
+(at most 96 at a time, so that obituaries still find a free entity number), and the client's `RemoteView` plays them
+once (`World::mpRemoteBulletHit`). The other players' impacts, tracers and blood therefore land where the server's
+bullets did. The event entities of a network client's command are made when the command has run
+(`WorldGame::clientThink`), as the original's bullet and damage code make theirs on the spot (the addresses above), and
+not at the end of the game frame, where the events of the frame's own shooters (the host's player, bots, turrets) are
+made: a snapshot between two game frames (section 10 "Snapshot rate") carries the player state the command left, hit
+marker included, and before this the impacts of that command's bullets came up to two snapshots behind it. Killcam
+spectators get none of the live events (the replay brings its own). TODO(spec): a map turret's bullet keeps the turret
+as the source of its client-hit events, as of its other impacts (the clients start the tracer at the gun); the 1.3
+method stores the attacker, and what its client draws for a gunner's event was not read.
+The shooter's own shots are split in two (a 1.3 client predicts no impact and plays every event):
+- an impact on the world is drawn by the prediction at the press, from the bullet of "Shot direction and spread"
+  above, and the server's event for it is not played again (deliberate deviation: the impact does not wait for the
+  round trip, and it would otherwise show twice);
+- a hit on another player is the server's alone. The prediction draws and plays nothing at a player it hits
+  (`World::firePredicted`; the bullet's tracer, sound and later passes are unchanged), and the server's client-hit
+  event of the own shot is played when its snapshot arrives (`netgame::ownClientHit`: 0xb6 / 0xb7 with surface type
+  7 and the same byte in both direction fields, which is how the damage code fills it). The gametype's damage
+  callback sets the attacker's hit marker (`_damagefeedback.gsc:25`, the HUD element of `:14-21`) while the same
+  command runs, so the blood and the marker come in one snapshot: no blood without a marker, and a predicted hit the
+  server did not confirm shows neither. Before, the prediction drew the blood from its own trace and every own event
+  was skipped, so the two hit tests could disagree in both directions.
+The own mounted gun follows the same split: its predicted shots draw no flesh impact and the server's client-hit
+events of that gun are played; while following (spectator, killcam) every shot is traced on the client as before.
+Limits: an own bullet that hits a world surface of the flesh type square on makes an event `netgame::ownClientHit`
+takes for a client hit (its impact is then drawn twice); the server sends at most 96 bullet events at a time, so under
+heavy fire a marker can come without its blood, never the other way round.
+Tests: tests/test_mpnetcombat.cpp (`ownShots`: a client run as iw2view runs one, on a server that reads its commands
+as they come and sends it snapshots between the game frames; every snapshot whose events draw a flesh impact also
+starts the hit marker, with the target in both lines of fire, in the client's alone and in the server's alone),
+tests/test_mpweaponevents.cpp (a teammate with friendly fire off and on), tests/test_netshot.cpp,
+tests/test_mpturretview.cpp (the own mounted gun: the gunner's traces draw no flesh impact and each client-hit event
+of its gun draws one).
 
 **Script sound events.** The script methods `playSound` (VA 0x5064c0 in the patch 1.3 MP executable, 0x8111d2c in the 1.3
 Linux dedicated server) and `playSoundAsMaster` (0x506570, 0x8111d9c) read only their first argument, the alias name, and
@@ -2126,8 +2304,9 @@ events its prediction counts); the host's own player and the bots push theirs in
 host plays every other player's movement events at that player, and the network client plays those of the snapshot
 puppets. The same events run ClientEvents on the server (fall damage of a network client's hard landing).
 
-**Client side.** The client keeps predicting its own weapon (view model, sounds, its own shots' impacts) and the
-movement with that weapon's state (aim, speed scale, spread); ammunition and health come from the snapshots.
+**Client side.** The client keeps predicting its own weapon (view model, sounds, its own shots' impacts on the world)
+and the movement with that weapon's state (aim, speed scale, spread); ammunition, health and every hit on a player
+come from the snapshots.
 
 ## 14. Disconnects and the error dialog
 

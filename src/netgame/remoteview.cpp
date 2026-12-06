@@ -14,6 +14,7 @@
 #include "net/playerstate.h"
 #include "netgame/netcombat.h"
 #include "netgame/netmove.h"
+#include "netgame/netshot.h"
 #include "game/clienttime.h"
 #include "netgame/worldgame.h"
 #include "util/log.h"
@@ -263,6 +264,7 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
     // The followed client (the copied player state's clientNum) in world slots, and the recorded view state the server
     // wrote into the followed player state (docs/spec/mp-hud.md "The recorded view state").
     v.client = getI(b.ps, 204);
+    v.kickInView = getI(b.ps, kPsFollowKick) == kFollowKickInView;
     // The recorded view state the server wrote into a followed player state.
     auto viewState = [&](const net::ClientSnapshot& snap) {
         game::MpViewState vs;
@@ -514,20 +516,26 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
         } else if (const int ev = type - kEtEvents; ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && ev != 0xb8) {
             // A bullet impact (docs/spec/net.md section 13): its sound, effects, the shooter's tracer once, without damage. The client's
             // own shots are not played from here: its prediction already made them (a 1.3 client has no such prediction and plays them).
+            // The exception is a hit on a player: the prediction draws none, the server's event is the flesh impact, so it comes in
+            // the snapshot that brings the hit marker ("Bullet hit events").
             const std::pair<int, int> key{number, getI(es, 84)};
             live.insert(key);
             if (seenEvents_.count(key)) continue;
             const int shooter = getI(es, 116) & 1023;
-            if (shooter == self) continue;
+            const int surface = getI(es, 136) & 0xff, normalByte = getI(es, 160) & 0xff, reflectByte = getI(es, 216) & 0xff;
+            const bool clientHit = ownClientHit(ev, surface, normalByte, reflectByte);
+            if (shooter == self && !clientHit) continue;
             // A turret's bullet (its source entity is the turret). The shown turret's shots are traced here (the own gun's
-            // predicted shots, and every gun's while following: turretEvents), so their events are not played again.
+            // predicted shots, and every gun's while following: turretEvents), so their events are not played again; the own
+            // gun's hit on a player is the same exception, without a second tracer.
             const game::Entity* gun = nullptr;
             if (shooter >= kFirstMapEntity && shooter < 1022)
                 for (const auto& e : w.entities())
                     if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == shooter && e->turret) gun = e.get();
-            if (gun && (following(snap) || w.playerTurretEntity() == gun)) continue;
-            w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(getI(es, 160) & 0xff),
-                                game::byteToDir(getI(es, 216) & 0xff), getI(es, 136) & 0xff, shooter < 64 ? worldSlot(shooter, self) : -1, gun);
+            const bool ownGun = gun && !following(snap) && w.playerTurretEntity() == gun;
+            if (gun && (following(snap) || (ownGun && !clientHit))) continue;
+            w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(normalByte), game::byteToDir(reflectByte),
+                                surface, shooter < 64 ? worldSlot(shooter, self) : -1, ownGun ? nullptr : gun);
         } else if (type == kEtCorpse || type == kEtItem) {
             // A body (the body model of its client's client state) or a dropped weapon (its world model).
             game::World::RemoteModel m;
@@ -716,7 +724,9 @@ void RemoteView::predictTurret(game::World& w, PredictedTurret& pt, int commandT
     const int fireTimeMs = int(std::atof(key("firetime").c_str()) * 1000.0f);
     const bool wasLooping = pt.turret() == t->number && pt.looping();
     const int shots = pt.command(t->number, commandTime, attack, fireTimeMs);
+    w.firePredicted = true; // the own gun's hit on a player is drawn from the server's event (apply)
     for (int i = 0; i < shots; ++i) w.mpRemoteTurretFire(*t);
+    w.firePredicted = false;
     const bool looping = pt.looping();
     w.mpSetRemoteTurretSound(*t, looping ? key("loopfiresound") : std::string(), wasLooping && !looping ? key("stopfiresound") : std::string());
 }
@@ -758,7 +768,11 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
                 const int ev = getI(es, 168 + 4 * (q & 3)) & 0xff;
                 // The own gun's shot and, while following (a killcam's replay or a spectator's view), every gun's is traced
                 // here; the bullets of another client's gun in a live view come as the server's hit events (apply).
-                if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) w.mpRemoteTurretFire(*e, replay || w.playerTurretEntity() == e);
+                if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) {
+                    w.firePredicted = !replay && w.playerTurretEntity() == e; // the own gun's shot the prediction did not make
+                    w.mpRemoteTurretFire(*e, replay || w.playerTurretEntity() == e);
+                    w.firePredicted = false;
+                }
                 else if (ev == kEvSoundAlias) stop = sound(getI(es, 184 + 4 * (q & 3)) & 0xff);
             }
             turretSeq_[number] = seq;

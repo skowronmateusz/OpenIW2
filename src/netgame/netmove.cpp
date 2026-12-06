@@ -234,14 +234,31 @@ const game::PlayerState& Predictor::predict(const game::CollisionWorld& world, c
     const game::PlayerState* carry = acked != history_.end() ? &acked->second : have_ ? &ps_ : nullptr;
     game::PlayerState ps = predictPlayer(world, server, {}, carry, weapon, passEntity);
     history_.erase(history_.begin(), acked != history_.end() ? acked : history_.lower_bound(server.commandTime));
+    aimSpreadNotes_.erase(aimSpreadNotes_.begin(), aimSpreadNotes_.upper_bound(server.commandTime));
     const game::Vec oldOrigin = ps_.origin;
     const int oldTime = psTime_;
     bool compared = false;
     int prev = server.commandTime;
     const bool held = (server.eFlags & 0x300) != 0;
+    // The shot inputs (ShotAim): the view starts as the acknowledged command left it (the player state's view angles).
+    ShotAim aim{server.viewangles[0], server.viewangles[1], ps.aimSpread, server.viewangles[1]};
+    shotAim_ = aim;
     for (const net::UserCmd& c : commands) {
         if (c.serverTime <= server.commandTime) continue;
-        if (!held) runUsercmd(world, ps, withDeltaAngles(c, server.deltaAngles), prev, weapon, passEntity, (server.pmFlags & 0x8000) != 0);
+        const net::UserCmd run = withDeltaAngles(c, server.deltaAngles);
+        const bool runs = usercmdMsec(prev, c.serverTime) > 0; // the server runs no command that is not newer than its last
+        aim.aimSpread = ps.aimSpread;
+        if (!held) runUsercmd(world, ps, run, prev, weapon, passEntity, (server.pmFlags & 0x8000) != 0);
+        const game::PlayerInput in = inputFromUsercmd(run);
+        const bool viewKept = viewInputIgnored(ps.pmType);
+        // The command's own view yaw: the one its move ended with (the prone turn caps it), the command's on a turret.
+        if (runs && !viewKept) aim.eyeYaw = held ? in.yaw : ps.lastViewYaw;
+        shotAim_ = aim;
+        if (runs && !viewKept) { // the view this command leaves is the next one's gun direction
+            aim.pitch = in.pitch;
+            aim.yaw = aim.eyeYaw;
+        }
+        if (const auto note = aimSpreadNotes_.find(c.serverTime); note != aimSpreadNotes_.end()) ps.aimSpread = note->second;
         prev = c.serverTime;
         history_[c.serverTime] = ps;
         // The prediction for the command the last frame ended on: a difference is a correction, drawn away over
@@ -272,6 +289,13 @@ const game::PlayerState& Predictor::predict(const game::CollisionWorld& world, c
     ps_ = ps;
     have_ = true;
     return ps_;
+}
+
+void Predictor::noteAimSpread(int commandTime, float aimSpread) {
+    aimSpreadNotes_[commandTime] = aimSpread;
+    if (const auto it = history_.find(commandTime); it != history_.end()) it->second.aimSpread = aimSpread;
+    if (have_ && psTime_ == commandTime) ps_.aimSpread = aimSpread;
+    while (aimSpreadNotes_.size() > 256) aimSpreadNotes_.erase(aimSpreadNotes_.begin());
 }
 
 game::Vec Predictor::drawOrigin(int64_t nowMs) const {

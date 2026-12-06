@@ -152,6 +152,9 @@ struct ArchivedClient {
     script::Vec3 origin{};     // the entity origin (the antilag rewind)
     script::Vec3 eye{};        // view origin
     script::Vec3 viewAngles{}; // pitch, yaw, roll
+    // The view angles hold the client's view kick: a network client's command angles carry it (docs/spec/net.md section
+    // 10 "View angles"); the host's and a bot's do not, and their replay adds the viewer's own (docs/spec/mp-hud.md).
+    bool kickInView = false;
     std::string weapon;        // weapon name
     std::string hands;         // setviewmodel hands ("" = the weapon's handModel)
     int team = 0;              // client team number (0 none, 1 axis, 2 allies, 3 spectator)

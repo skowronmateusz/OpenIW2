@@ -609,7 +609,10 @@ state number, the view animation as its weapon-file key (`idleAnim`, `fireAnim`,
 ...) with its elapsed time, the aim fraction and its direction, the bob cycle, the velocity, the lean and the two
 view heights, plus the client's event ring (sequence and the newest four events with their weapon parameters: fire,
 last shot, reload and its start / end, rechamber, raise, put away, melee swipe, offhand prepare and throw), and the client's view angles and eye of every client
-kind (a network client's from its newest command).
+kind (a network client's from its newest command). A network client's commands carry the view kick of its recoil
+(docs/spec/net.md section 10 "View angles"), so its recorded angles hold the kick as it had it; the host's own player
+and the bots send no commands and their recorded angles hold none. The record says which it is
+(`ArchivedClient::kickInView`).
 
 Where it goes on the wire (the followed player state of a killcam snapshot): the followed client's number in
 `clientNum` (+204, as the copy of the whole player state gives it), its stance and aim bits in `pm_flags` (+12,
@@ -619,15 +622,25 @@ and two fields with an openiw2 meaning: `weaponAnim` (+1488) carries the index o
 in the table of src/game/mpkillcam.h, `aimDownSightDelay` (+224, 32 bits) the animation's elapsed time in ms (the
 original's cgame derives the animation from state changes and events and its 16-bit weaponTime counts the state down;
 TODO(spec): the 1.3 weapon animation numbering), and `offhandWeapon` (+208) names the view weapon only while the state
-is an offhand one (12..16). The puppets of a killcam snapshot (the other players at their archived places) carry their archived stance
-bits, weapon, lean and event ring instead of the live ones.
+is an offhand one (12..16). `movementDir` (+156, 8 bits on the wire; openiw2's move does not use it) of a followed
+player state has an openiw2 meaning as well: 1 says the view angles hold the followed client's view kick
+(`kPsFollowKick` / `kFollowKickInView`, src/netgame/worldgame.h). No pm_flags bit is free for it: the 1.3 follow routine
+uses 0x400000, 0x800000, 0x1000000 and 0x2000000 itself (0x80f6c82..0x80f6d19), a script method sets 0x4000000
+(0x80fd2fb) and the field has 27 bits on the wire. The puppets of a killcam snapshot (the other players at their archived places) carry their archived stance
+bits, weapon, lean and event ring instead of the live ones. Tests of the mark: tests/test_mpnetcombat.cpp (`ownShots`: set in
+the record of a network client and in the followed player state of the killcam its victim gets, not set for the host's own
+player), tests/test_mpkillcam_record.cpp (not set for a bot).
 
 The client side is one code path: iw2view poses the killer's view weapon with the same function as its own (hands and
 gun models, the action and the two aim animations with the aim cross-fade, the movement and sway offsets, the gun
 bob and the recoil kick, the view flash and the brass), from a view-weapon source filled by the record; the camera
-gets the recoil's view kick, the view bob and the aim zoom from the recorded aim fraction, and the scope overlay and
-the crosshair read the record's weapon and aim fraction (so a scoped killer's aim shows the overlay, not the hip
-crosshair). The recoil is the client's own, driven by the recorded shots, as in the original.
+gets the view bob and the aim zoom from the recorded aim fraction, and the scope overlay and the crosshair read the
+record's weapon and aim fraction (so a scoped killer's aim shows the overlay, not the hip crosshair). The recoil that
+moves the gun is the client's own, driven by the recorded shots, as in the original. The view kick is not: in the
+original the cgame's kick angles reach nothing but its own commands (docs/spec/net.md section 10 "View angles"), and
+the kick a follower sees is the one in the followed view angles. openiw2 does the same for a record that holds the
+kick (a network client's) and adds the kick of the client's own recoil only for a record without it (the host's own
+player, a bot); before, it added it for every record.
 
 ### Interpolation of the followed view
 While the follow flag stops prediction (0x4deb14), the client builds its drawn player state with

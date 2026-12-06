@@ -506,6 +506,10 @@ void World::registerMpBuiltins() {
             else cl.knockbacks.push_back(hit);
         }
         if (t.obj->get("$godmode").truthy()) return Value();
+        // The client-hit events of a bullet weapon's damage (docs/spec/net.md section 13 "Bullet hit events"): after the god
+        // check, with the point and the direction the gametype handed on.
+        if (c.arg(5).isString() && c.arg(6).isVector() && c.arg(7).isVector())
+            mpClientHitEvents(t, entityOf(c.arg(0)), entityOf(c.arg(1)), c.arg(5).asString(), c.arg(6).asVector(), c.arg(7).asVector());
         if (t.obj->get("$demigod").truthy() && h - amount <= 0) amount = h - 1;
         const float timePerPoint = cvarFloat("player_dmgtimer_timePerPoint", 100.0f);
         const int maxTime = int(cvarFloat("player_dmgtimer_maxTime", 750.0f));

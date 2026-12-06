@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <utility>
 
 namespace iw2::game {
 
@@ -940,45 +941,79 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     const float l = len(d);
     if (l > 0) d = scale(d, 1.0f / l);
     const Vec3 reflect = add(d, scale(n, -2.0f * dot(d, n)));
-    // The events of the 1.3 server (docs/spec/net.md section 13): Bullet_Fire sends one for a hit on anything but a client, the damage
-    // code two for a hit on a client (everybody but the victim sees the flesh impact, the victim hears its own).
+    // The events of the 1.3 server (docs/spec/net.md section 13): Bullet_Fire sends one for a hit on anything but a client; a hit on
+    // a client is the damage code's (mpClientHitEvents, from finishPlayerDamage), so a hit the gametype does not apply
+    // (a teammate with friendly fire off) shows nothing.
     // A map turret's bullet is sent the same way with the turret as its source entity (0x810a9f4 -> 0x8120484 -> 0x811fe90:
     // the turret is the weapon entity whose number the event gets, 0x8120148).
-    if (mp_ && !mpRemote_ && (shooter.isPlayer || (shooter.turret && shooter.mapIndex > 0))) {
-        const int shooterClient = shooter.isPlayer ? mpClientOf(shooter) : -1;
+    const bool clientHit = hit && hit->isPlayer;
+    if (mp_ && !mpRemote_ && !clientHit && (shooter.isPlayer || (shooter.turret && shooter.mapIndex > 0))) {
         const bool spread = lowerStr(def && def->count("weaponclass") ? def->at("weaponclass") : std::string()) == "spread";
         MpState::BulletHit h;
-        h.shooter = shooterClient;
+        h.shooter = shooter.isPlayer ? mpClientOf(shooter) : -1;
         h.turretMapIndex = shooter.isPlayer ? 0 : shooter.mapIndex;
         h.at = at;
-        if (hit && hit->isPlayer) {
-            const int victim = mpClientOf(*hit);
-            h.event = rifle ? 0xb7 : 0xb6;
-            h.surface = 7;
-            h.normal = h.reflect = d;
-            h.hidden = victim;
-            mp_->bulletHits.push_back(h);
-            h.event = rifle ? 0xba : 0xb9;
-            h.hidden = -1;
-            h.only = victim;
-            mp_->bulletHits.push_back(h);
-        } else {
-            h.event = spread ? 0xb5 : rifle ? 0xb7 : 0xb6;
-            h.surface = surface;
-            h.normal = n;
-            h.reflect = reflect;
-            mp_->bulletHits.push_back(h);
-        }
-        if (mp_->bulletHits.size() > 512) mp_->bulletHits.erase(mp_->bulletHits.begin(), mp_->bulletHits.begin() + 256);
+        h.event = spread ? 0xb5 : rifle ? 0xb7 : 0xb6;
+        h.surface = surface;
+        h.normal = n;
+        h.reflect = reflect;
+        mpPushBulletHit(h);
     }
-    if (hit && hit->isPlayer) {
+    if (clientHit) {
+        if (mp_ && !mpRemote_) return; // the damage code's
+        // A network client's prediction of its own shot (docs/spec/net.md section 13 "Bullet hit events"): nothing here; the
+        // server's hit event draws the flesh impact, in the snapshot that brings the hit marker.
+        if (mpRemote_ && firePredicted && hit != player_) {
+            ++stats.predictedPlayerHits;
+            return;
+        }
         const std::string sound = rifle ? "bullet_large_" : "bullet_small_";
-        // Multiplayer: a client hit by someone else shows the flesh impact (blood) at the point, the hit client itself only hears it.
+        // A shot traced in a network client's world (a followed client's, in the killcam): the flesh impact at the point.
         if (mp_ && hit != player_) playBulletImpact(rifle ? 2 : 0, 7, sound, at, d, d, killcam);
         else playBulletImpact(-1, surface, sound, at, d, d, killcam);
         return;
     }
     playBulletImpact(ap ? 6 : rifle ? 2 : 0, surface, ap ? "bullet_ap_" : rifle ? "bullet_large_" : "bullet_small_", at, n, reflect, killcam);
+}
+
+void World::mpPushBulletHit(const MpState::BulletHit& h) {
+    mp_->bulletHits.push_back(h);
+    if (mp_->bulletHits.size() > 512) mp_->bulletHits.erase(mp_->bulletHits.begin(), mp_->bulletHits.begin() + 256);
+}
+
+// The two events of a damaged client (docs/spec/net.md section 13 "Bullet hit events"; the damage code
+// 0x80fb533..0x80fb6d2): for a weapon of weapon type bullet, whatever the means of death, the flesh impact at the damage's
+// point for everybody but the victim and the victim's own sound, both with the damage's direction. The listen server's
+// own view plays its part here.
+// TODO(spec): the 1.3 event's source is the attacker's entity; a map turret's bullet keeps the turret as its source here
+// (the clients start its tracer at the gun), what the 1.3 client draws for such an event was not read.
+void World::mpClientHitEvents(Entity& victim, const Entity* inflictor, const Entity* attacker, const std::string& weaponName,
+                              const Vec3& at, const Vec3& dir) {
+    if (!mp_ || mpRemote_ || !victim.isPlayer) return;
+    const auto* def = weapon(weaponName);
+    if (!def) return;
+    const auto field = [&](const char* key) {
+        const auto it = def->find(key);
+        return it == def->end() ? std::string() : lowerStr(it->second);
+    };
+    if (field("weapontype") != "bullet") return;
+    const bool rifle = std::atoi(field("riflebullet").c_str()) != 0;
+    const int victimClient = mpClientOf(victim);
+    MpState::BulletHit h;
+    if (inflictor && inflictor->turret && inflictor->mapIndex > 0) h.turretMapIndex = inflictor->mapIndex;
+    else if (attacker && attacker->isPlayer) h.shooter = mpClientOf(*attacker);
+    h.at = at;
+    h.surface = 7;
+    h.normal = h.reflect = dir;
+    h.event = rifle ? 0xb7 : 0xb6;
+    h.hidden = victimClient;
+    mpPushBulletHit(h);
+    h.event = rifle ? 0xba : 0xb9;
+    h.hidden = -1;
+    h.only = victimClient;
+    mpPushBulletHit(h);
+    const std::string sound = rifle ? "bullet_large_" : "bullet_small_";
+    playBulletImpact(&victim != player_ ? (rifle ? 2 : 0) : -1, 7, sound, at, dir, dir, mpLocalInKillcam());
 }
 
 // The tracer of a shot and the whiz-by of a bullet passing the view (the client's 0x4b8140 / 0x4d7a50). The start is the shooter's
@@ -1062,6 +1097,7 @@ void World::playBulletImpact(int type, int surface, const std::string& soundBase
     // The mark the effect data omits (docs/spec/material.md, impactMarkFallback): a mark-only event, not part of the killcam archive.
     if (const std::string mark = impactMarkFallback(type, surface); !mark.empty() && !killcam) fxEvents_.push_back({mark, at, n, -1, {}, false, true});
     ++stats.bulletImpacts;
+    if (surface == 7) ++stats.fleshImpacts; // a hit on a player drawn here (tests)
 }
 
 std::vector<MpState::EntitySound> World::mpTakeEntitySounds() {
@@ -1159,6 +1195,23 @@ void World::playWeaponFireSound(Entity& shooter, const std::map<std::string, std
     }
 }
 
+float World::weaponFireSpread(const std::string& weaponName, float viewHeight, float aimSpread, float adsFrac) {
+    const auto* def = weapon(weaponName);
+    if (!def) return 0.0f;
+    const auto number = [&](const char* key) {
+        const auto it = def->find(key);
+        return it == def->end() ? 0.0f : float(std::atof(it->second.c_str()));
+    };
+    HipSpread hs;
+    hs.standMin = number("hipspreadstandmin");
+    hs.duckedMin = number("hipspreadduckedmin");
+    hs.proneMin = number("hipspreadpronemin");
+    hs.max = number("hipspreadmax");
+    hs.duckedMax = number("hipspreadduckedmax");
+    hs.proneMax = number("hipspreadpronemax");
+    return fireSpreadDegrees(hs, viewHeight, aimSpread, adsFrac, number("adsspread"));
+}
+
 Vec3 World::playerFire(const Vec3& eye, const Vec3& forward, bool lastShot, float spreadDeg, const Vec3& gunOffset) {
     if (!player_) return {0, 0, 0};
     return clientFire(*player_, eye, forward, lastShot, spreadDeg, gunOffset);
@@ -1173,6 +1226,7 @@ Vec3 World::clientFire(Entity& shooter, const Vec3& eye, const Vec3& forward, bo
 
 Vec3 World::fireWeaponShot(Entity& shooter, const std::string& weaponName, const Vec3& origin, const Vec3& forward, bool lastShot,
                            float spreadDeg) {
+    const int64_t seed = std::exchange(fireSpreadSeed, int64_t(-1)); // this shot's alone: a shot fired from inside it draws its own
     if (!isAlive(shooter)) return {0, 0, 0};
     playerLastShot_ = lastShot;
     const Value held = shooter.obj->get("$weapon");
@@ -1186,8 +1240,20 @@ Vec3 World::fireWeaponShot(Entity& shooter, const std::string& weaponName, const
     // 0x531170: the angle uniform over 360 degrees (rand * 0.010986328125), the radius rand / 32768 (0x5a56f4 sequence,
     // angle first), as cos, sin scaled by the radius. Both the bullet (0x531210, tan(spread) * 8192) and the projectile
     // (0x531a40, tan(spread) on the unit forward, normalised afterwards) start from the same disc.
-    const float ang = float(nextRand()) * 0.010986328125f * 0.01745329238474369f;
-    const float rad = float(nextRand()) * 3.0517578125e-05f;
+    // A network client's shot draws from its own sequence of the same form, started by the caller's seed, on the server
+    // and in the client's prediction alike (docs/spec/net.md section 13 "Shot direction and spread").
+    uint32_t shotSeed = uint32_t(seed);
+    const auto rnd = [&]() {
+        if (seed < 0) return nextRand();
+        shotSeed = shotSeed * 0x343fd + 0x269ec3;
+        return int(shotSeed >> 0x11 & 0x7fff);
+    };
+    const auto note = [&](const Vec3& end) {
+        if (firedBulletLog) firedBulletLog->push_back({shooter.number, origin, end, seed});
+        return end;
+    };
+    const float ang = float(rnd()) * 0.010986328125f * 0.01745329238474369f;
+    const float rad = float(rnd()) * 3.0517578125e-05f;
     const float dx = std::cos(ang) * rad, dy = std::sin(ang) * rad;
     const float t = std::tan(spreadDeg * 0.01745329238474369f);
     const auto offset = [&](float k) { return spreadDiscOffset(axes, dx * t * k, dy * t * k); };
@@ -1216,21 +1282,21 @@ Vec3 World::fireWeaponShot(Entity& shooter, const std::string& weaponName, const
         const float range = float(std::atof(weaponField(wn, "minDamageRange").c_str()));
         for (int i = 0; i < count; ++i) {
             if (i > 0) { // the first pellet uses the disc drawn above; later ones draw their own (angle, then radius)
-                const float a2 = float(nextRand()) * 0.010986328125f * 0.01745329238474369f;
-                const float r2 = float(nextRand()) * 3.0517578125e-05f;
+                const float a2 = float(rnd()) * 0.010986328125f * 0.01745329238474369f;
+                const float r2 = float(rnd()) * 3.0517578125e-05f;
                 const float px = std::cos(a2) * r2 * t * range, py = std::sin(a2) * r2 * t * range;
                 suppressFireSound_ = true;
-                fireBullet(shooter, origin, add(add(origin, scale(axes[0], range)), add(scale(axes[1], px), scale(axes[2], py))), dmg,
+                fireBullet(shooter, origin, note(add(add(origin, scale(axes[0], range)), add(scale(axes[1], px), scale(axes[2], py)))), dmg,
                            &shooter, wn);
                 suppressFireSound_ = false;
             } else {
-                fireBullet(shooter, origin, add(add(origin, scale(axes[0], range)), offset(range)), dmg, &shooter, wn);
+                fireBullet(shooter, origin, note(add(add(origin, scale(axes[0], range)), offset(range))), dmg, &shooter, wn);
             }
         }
         playerLastShot_ = false;
         return {0, 0, 0};
     }
-    fireBullet(shooter, origin, add(add(origin, scale(axes[0], 8192.0f)), offset(8192.0f)), dmg, &shooter, wn);
+    fireBullet(shooter, origin, note(add(add(origin, scale(axes[0], 8192.0f)), offset(8192.0f))), dmg, &shooter, wn);
     playerLastShot_ = false;
     return {0, 0, 0};
 }

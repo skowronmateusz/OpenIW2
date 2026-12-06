@@ -2,6 +2,8 @@
 // docs/spec/weapons.md for the weapon state machine).
 #include "netgame/netcombat.h"
 
+#include "netgame/netshot.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -244,7 +246,7 @@ bool PredictedWeapon::snapshot(const PsFields& server, const std::string& server
 }
 
 void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::PlayerState& ps, int msec,
-                      const std::string& cmdWeapon) {
+                      const std::string& cmdWeapon, const ShotAim& aim, int commandTime) {
     wire(w, client);
     Entity* e = w.mpClientEntity(client);
     if (!e) return;
@@ -292,7 +294,14 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
     wi.binoculars = (buttons & game::Button::Binoculars) != 0;
     wi.use = (buttons & (game::Button::Activate | game::Button::UseReload)) != 0;
     weapon_.grenadeCook = w.cvarFloat("iw2_grenadeCook", 1.0f) != 0;
+    // The weapon step's aim spread part, in the order of the client's prediction (docs/spec/net.md section 10 "Predicted
+    // weapon"): crawling or a melee keeps the scale at its maximum (MP 0x4f5680..0x4f56a3, the weapon state as the step
+    // finds it), then a raised weapon, then every shot's addition.
+    if (wi.proneMoving || weapon_.stateNumber() == 10 || weapon_.stateNumber() == 11) ps.aimSpread = 255.0f;
     const int shots = weaponStep(weapon_, msec, wi);
+    const auto events = weapon_.takeEvents();
+    for (const auto& ev : events)
+        if (ev.kind == game::PlayerWeapon::Event::WeaponRaised) ps.aimSpread = ev.alt ? std::max(ps.aimSpread, 128.0f) : 255.0f;
     // Entering the offhand prepare state adds the prepare event (0x4df1b4, parm the offhand weapon).
     if (weapon_.stateNumber() == 13 && statePrev_ != 13) {
         ring_.push(kEvPrepOffhand, weaponIndex ? weaponIndex(weapon_.viewWeaponName()) : 0);
@@ -300,13 +309,12 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
     }
     statePrev_ = weapon_.stateNumber();
 
-    // The view: eye at the view height plus the lean offset, the command's angles.
+    // The view of the melee and the throws: eye at the view height plus the lean offset, the command's angles. A shot
+    // has its own rule (netgame::fireShot).
     const float pitch = float(int16_t(cmd.angles[0] & 0xffff)) * 360.0f / 65536.0f;
     const float yaw = float(cmd.angles[1] & 0xffff) * 360.0f / 65536.0f;
     const auto lo = game::leanOffset(yaw, ps.lean);
     const game::Vec3 eye{ps.origin[0] + lo[0], ps.origin[1] + lo[1], ps.origin[2] + ps.viewHeight + lo[2]};
-    const float pr = pitch * float(M_PI) / 180.0f, yr = yaw * float(M_PI) / 180.0f;
-    const game::Vec3 fwd{std::cos(pr) * std::cos(yr), std::cos(pr) * std::sin(yr), -std::sin(pr)};
     const game::Vec3 angles{pitch, yaw, 0};
     const int windex = weaponIndex ? weaponIndex(weapon_.name()) : 0;
 
@@ -314,14 +322,7 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
     for (int i = 0; i < shots; ++i) {
         const std::string wn = weapon_.name();
         game::HipSpread hs;
-        hs.standMin = defNumber(w, wn, "hipspreadstandmin");
-        hs.duckedMin = defNumber(w, wn, "hipspreadduckedmin");
-        hs.proneMin = defNumber(w, wn, "hipspreadpronemin");
-        hs.max = defNumber(w, wn, "hipspreadmax");
-        hs.duckedMax = defNumber(w, wn, "hipspreadduckedmax");
-        hs.proneMax = defNumber(w, wn, "hipspreadpronemax");
         hs.fireAdd = defNumber(w, wn, "hipspreadfireadd");
-        const float spread = game::fireSpreadDegrees(hs, ps.viewHeight, ps.aimSpread, weapon_.adsFrac(), defNumber(w, wn, "adsspread"));
         game::addFireSpread(ps, hs, weapon_.adsFrac());
         const bool last = weapon_.clip() == 0 && i == shots - 1;
         e = w.mpClientEntity(client);
@@ -329,7 +330,9 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
         e->obj->set("$weapon", script::Value(wn));
         w.fireAntilagTime = antilagTime;
         w.fireAntilagFine = antilagFine;
-        const game::Vec3 kick = w.clientFire(*e, eye, fwd, last, spread);
+        // The same shot as the client's prediction of it: along the view of the command before, from this command's eye,
+        // with the spread angle of the scale before the move and the spread point of the command's time.
+        const game::Vec3 kick = fireShot(w, *e, wn, ps, aim, commandTime, i, last, weapon_.adsFrac(), false);
         w.fireAntilagTime = -1;
         w.fireAntilagFine = false;
         for (int k = 0; k < 3; ++k) ps.velocity[size_t(k)] -= kick[size_t(k)];
@@ -337,7 +340,7 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
         ++shots_;
         if (anim) anim->fired = true;
     }
-    for (const auto& ev : weapon_.takeEvents()) {
+    for (const auto& ev : events) {
         e = w.mpClientEntity(client);
         if (!e) return;
         using K = game::PlayerWeapon::Event;
@@ -380,8 +383,7 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
             weapon_.weaponTaken();
             break;
         case K::NoAmmo: ring_.push(kEvNoAmmo, windex); break;
-        case K::WeaponRaised: ps.aimSpread = ev.alt ? std::max(ps.aimSpread, 128.0f) : 255.0f; break;
-        default: break;
+        default: break; // a raised weapon's aim spread: before the shots, above
         }
     }
     (void)weapon_.takeSounds();  // the clients play the sounds from the events

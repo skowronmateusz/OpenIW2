@@ -251,6 +251,7 @@ void run(fs::Vfs& vfs, bool listen) {
         showWatcher();
         if (const net::ClientSnapshot* snap = cg.net->latest()) {
             rv.apply(view, *snap, cg.net->configstrings, gunner, view.timeMs());
+            view.mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 1.0f, gunner)); // the other players, for the gun's traces
             rv.turretEvents(view, *snap, cg.net->configstrings, predictShots ? &pt : nullptr);
             if (const net::UserCmd* lc = cg.net->lastCommand())
                 netgame::RemoteView::predictTurret(view, pt, lc->serverTime, predictShots && (lc->buttons & 1) != 0, cg.net->latest(), aimOfView());
@@ -608,11 +609,17 @@ void run(fs::Vfs& vfs, bool listen) {
     CHECK(!flashFx.empty() && !ownFx.empty() && ownFx != flashFx);
     CHECK(flashes > 0);
     CHECK(wflashes > 0); // the watcher saw the gun's worldFlashEffect
-    // The bullets: the gunner's front end traces its own gun's shots (one per flash) and plays none of the server's hit
-    // events for them; the watcher traces nothing and shows the server's hits, whose source entity is the turret.
-    std::cout << label << ": gunner traced " << view.stats.shots << " shots, played " << view.stats.remoteBulletHits << " hit events; watcher traced "
-              << wview.stats.shots << ", played " << wview.stats.remoteBulletHits << " hit events for " << t->turret->fireCount << " server shots\n";
-    CHECK(view.stats.shots == flashes && view.stats.remoteBulletHits == 0);
+    // The bullets: the gunner's front end traces its own gun's shots (one per flash) and plays none of the server's world
+    // hit events for them. A hit on a player is the server's alone (docs/spec/net.md section 13 "Bullet hit events"): the
+    // traces draw no flesh impact where they meet the victim, and the gun's client-hit events (the rounds that killed the
+    // victim) are the only events the gunner plays, a flesh impact each. The watcher traces nothing and shows the
+    // server's hits, whose source entity is the turret.
+    std::cout << label << ": gunner traced " << view.stats.shots << " shots (" << view.stats.predictedPlayerHits << " met a player), played "
+              << view.stats.remoteBulletHits << " hit events, drew " << view.stats.fleshImpacts << " flesh impacts; watcher traced " << wview.stats.shots
+              << ", played " << wview.stats.remoteBulletHits << " hit events for " << t->turret->fireCount << " server shots\n";
+    CHECK(view.stats.shots == flashes);
+    CHECK(view.stats.predictedPlayerHits > 0);
+    CHECK(view.stats.remoteBulletHits > 0 && view.stats.remoteBulletHits == view.stats.fleshImpacts);
     CHECK(wview.stats.shots == 0 && wview.stats.remoteBulletHits > 0);
     // F again: off the turret, on the server and in the front end. The view was pitched on the gun; a player
     // state off the gun has the view the release set: level, with the yaw it had (docs/spec/turrets.md "Getting off: the

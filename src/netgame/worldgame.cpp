@@ -765,6 +765,9 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         for (int k = 0; k < 3; ++k) m.lastCmdAngles[k] = cmd.angles[k] & 0xffff;
         cmd = withDeltaAngles(cmd, m.deltaAngles);
     }
+    // The shot inputs taken before the move (docs/spec/net.md section 13 "Shot direction and spread"): the view the
+    // command before this one left, or the one a script set since, and the aim spread scale.
+    ShotAim shotAim{m.viewPitch, m.viewYaw, m.ps.aimSpread, m.viewYaw};
     // The movement shared with the client's prediction (src/netgame/netmove.cpp), with this client's weapon state.
     game::PlayerInput in = inputFromUsercmd(cmd);
     const WeaponMove wm = m.combat->move();
@@ -819,7 +822,8 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         m.combat->antilagTime = w_->cvarFloat("g_antilag", 1.0f) != 0 ? m.lastServerTime : now;
         m.combat->antilagFine = m.subFrame;
     }
-    if (!onTurret) m.combat->think(*w_, it->second, cmd, m.ps, usercmdMsec(prevTime, cmd.serverTime), cmdWeapon);
+    shotAim.eyeYaw = inputFromUsercmd(cmd).yaw; // the eye leans along this command's view (with the prone yaw cap applied above)
+    if (!onTurret) m.combat->think(*w_, it->second, cmd, m.ps, usercmdMsec(prevTime, cmd.serverTime), cmdWeapon, shotAim, sent.serverTime);
     // A script's weapon change goes to the client as the selection command (docs/spec/net.md section 10 "Weapon
     // selection"; switchToWeapon 0x80fa1b6 -> 0x8120e0a).
     if (const std::string sel = m.combat->takeScriptedSelect(); !sel.empty() && sendCommand)
@@ -832,6 +836,10 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
             m.entityRing.push(r.events[size_t(s & 3)], r.parms[size_t(s & 3)]);
         m.combatEventsDone = r.sequence;
     }
+    // The hit events of the command's bullets exist from now on, like the fire event above and the hit marker its damage
+    // set in the player's HUD: the next snapshot brings all three, also one between two game frames (docs/spec/net.md
+    // section 13 "Bullet hit events").
+    for (const game::MpState::BulletHit& h : w_->mpTakeBulletHits()) pushBulletHit(h);
     if (std::getenv("IW2_SOAK_SHOTTRACE")) log::tracef("net", "SRVT slot=%d cmd=%d sent=%d prev=%d btn=%x state=%d clip=%d tm=%.4f\n", slot, cmd.serverTime, sent.serverTime, prevTime, unsigned(cmd.buttons), m.combat->weapon().stateNumber(), m.combat->weapon().clip(), double(m.combat->weapon().timer()));
     e = w_->mpClientEntity(it->second);
     if (!e) return;
@@ -1346,6 +1354,7 @@ void WorldGame::writeKillcamPlayerState(std::vector<uint8_t>& ps, const KillcamF
     else if (vs.viewHeightTarget <= 40) pmf |= kPmfCrouch;
     if (vs.adsHeld) pmf |= kPmfAds;
     putI(ps, 12, pmf);
+    putI(ps, kPsFollowKick, c.kickInView ? kFollowKickInView : 0);
     // The turret side of the copy (docs/spec/mp-hud.md "A turret user in the killcam"): a client on a map turret in that
     // frame keeps its turret bits in eFlags, its viewLockMode and the turret in viewLockEntity, so the client draws the
     // turret view (no view weapon, the turret's fov and reticle) as for its own turret use.

@@ -247,7 +247,8 @@ void run(fs::Vfs& vfs) {
         ++compared;
         bool same = near3(nv.eye, lv.eye, 0.01f) && angleDiff(nv.angles[0], lv.angles[0]) < 0.01f && angleDiff(nv.angles[1], lv.angles[1]) < 0.01f &&
                     nv.weapon == lv.weapon && nv.hands == lv.hands && nv.clip == lv.clip && nv.stock == lv.stock && nv.health == lv.health &&
-                    nv.maxHealth == lv.maxHealth && nv.client == lv.client && nv.client == bot && nv.view == lv.view && nv.ring == lv.ring;
+                    nv.maxHealth == lv.maxHealth && nv.client == lv.client && nv.client == bot && nv.view == lv.view && nv.ring == lv.ring &&
+                    nv.kickInView == lv.kickInView && !nv.kickInView; // a bot's recorded angles hold no view kick
         if (!same) {
             ++mismatched;
             if (mismatched <= 3) {

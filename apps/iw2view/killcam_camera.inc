@@ -106,8 +106,10 @@
                 const Vec3 rgt = c.right();
                 c.pos = c.pos + Vec3{0, 0, vb[0]} + rgt * vb[1];
             }
-            if (!turretView) {
-                c.pitch += r.recoil.viewKick()[0]; // the view kick spring (0x4ae327)
+            // The view kick spring (0x4ae327), unless the recorded view angles already hold the client's own kick (a
+            // network client's record, docs/spec/mp-hud.md "The recorded view state").
+            if (!turretView && !v.kickInView) {
+                c.pitch += r.recoil.viewKick()[0];
                 c.yaw += r.recoil.viewKick()[1];
             }
             c.pitch += followShake[0]; // the screen shake (0x4cb330 in the MP executable, after the offsets), at this view's origin

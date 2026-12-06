@@ -114,6 +114,11 @@ constexpr int kEfAiming = 0x40000;  // pm_flags 0x40 copied into the entity's eF
 // state gets (0x80f6c82), which the cgame tests (MP 0x4dfc73, 0x4deb14).
 constexpr int kPmfFollow = 0x400000;
 constexpr int kPmfAds = 0x40; // aiming down the sights (the followed state's aim flag in a killcam)
+// A followed player state's movementDir (+156), openiw2's meaning (docs/spec/mp-hud.md "The recorded view state"): 1
+// when the view angles hold the followed client's view kick, so the viewer adds none of its own. No pm_flags bit is
+// free for it: the 1.3 follow routine sets its own there (0x80f6c82..0x80f6d19).
+constexpr int kPsFollowKick = 156;
+constexpr int kFollowKickInView = 1;
 
 // A growing name table in one configstring range; new names are announced to the clients.
 class ConfigstringRange {

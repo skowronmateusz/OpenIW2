@@ -103,6 +103,17 @@ struct Game {
         server.poll(now, 0);
         now += 50;
     }
+    // A command of client i with its view and without the attack button, a millisecond before the frame's command. A
+    // shot leaves along the view the command before it left (docs/spec/net.md section 13 "Shot direction and spread"),
+    // and a real client has sent that view before its press; a view set in the frame of the press needs this first.
+    void sendView(size_t i) {
+        if (clients[i]->state() < net::ClientState::Primed) return;
+        const net::ClientSnapshot* ls = clients[i]->latest();
+        net::UserCmd c = ls ? netgame::viewCommand(cmds[i], ls->ps) : cmds[i];
+        c.buttons &= ~int32_t(game::Button::Attack);
+        c.serverTime = int(host.timeMs()) - lag[i] + (lag[i] ? 1 : 0) - 1;
+        clients[i]->sendCommand(c, now);
+    }
     int slotOf(int client) const {
         for (const auto& [s, n] : game.slots())
             if (n == client) return s;
@@ -183,6 +194,7 @@ bool shot(Game& g, int a, int b, const Lane& lane, int lagMs, bool antilag, floa
         g.cmds[0].buttons = int32_t(game::Button::Ads);
         if (!fired && i >= fireAt && seen.count(screen)) {
             aim(add(seen[screen], {0, 0, 40}));  // the chest where the shooter sees the target
+            g.sendView(0);
             g.cmds[0].buttons |= int32_t(game::Button::Attack);
             fired = true;
         }

@@ -107,9 +107,19 @@ game::PlayerState predictPlayer(const game::CollisionWorld& world, const PsField
                                 const WeaponMove* weapon = nullptr, int passEntity = -1);
 
 // Intermission (pm_type 5): the view input is ignored and the view keeps the angles the server set (the spawn's
-// mp_global_intermission angles), as for the dead pm_types (the command angles are not applied, SP 0x50b12b).
-// TODO(spec): the matching check in the patch 1.3 MP executable.
+// mp_global_intermission angles), as for the dead pm_types (the command angles are not applied, SP 0x50b12b). The
+// move's view-angle routine returns at once for pm_type 5 (MP 0x519340 at 0x51934e, the dedicated server's 0x80e6eb8
+// at 0x80e6eca; docs/spec/net.md section 10 "View angles").
 inline bool viewInputIgnored(int pmType) { return pmType == 5; }
+// What a shot of a command takes from before the command's move (docs/spec/net.md section 13 "Shot direction and
+// spread"): the view the previous command left (the gun's pitch and yaw, 0x80f63c0 / 0x80f63cf) and the aim spread
+// scale. The eye's lean direction is the command's own view yaw. The server (WorldGame::clientThink) and the client's
+// prediction (Predictor::shotAim) fill it by the same rule; netgame::fireShot fires along it.
+struct ShotAim {
+    float pitch = 0, yaw = 0;
+    float aimSpread = 255.0f;
+    float eyeYaw = 0;
+};
 // The client's prediction of its own player (docs/spec/net.md section 10, "Prediction and interpolation"). Every frame starts again from
 // the player state of the newest snapshot and runs the commands the server has not run yet, so the same commands give
 // the same states (and the same event sequence numbers) on every frame. The wire player state carries only part of the
@@ -130,10 +140,21 @@ public:
     game::Vec drawOrigin(int64_t nowMs) const;
     // The correction of the last frame whose prediction changed (0 when none), for tests and IW2_NET_TRACE.
     float lastMiss() const { return lastMiss_; }
+    // The shot inputs of the last command predicted, as the server takes them for that command (ShotAim): the view of
+    // the command before it (the acknowledged player state's view angles for the first one after it) and the aim
+    // spread scale before its move.
+    const ShotAim& shotAim() const { return shotAim_; }
+    // The aim spread scale after the weapon step of the command with that time (the weapon's part: a shot's addition,
+    // a raised weapon, a crawl or melee; docs/spec/net.md section 10 "Predicted weapon"). The server does not send the
+    // scale, and the weapon runs once per command outside the prediction: the value is put into the state kept for
+    // that command and again whenever the command is run again.
+    void noteAimSpread(int commandTime, float aimSpread);
     void reset();
 
 private:
     std::map<int, game::PlayerState> history_;
+    std::map<int, float> aimSpreadNotes_; // by command time; dropped with the commands the server has run
+    ShotAim shotAim_{};
     int clientNum_ = -1, spawnCount_ = -1; // the identity of the last predicted player state (another one: respawn reset) // the state after the command with that serverTime
     game::PlayerState ps_{};
     int psTime_ = 0;  // serverTime of the last command in ps_ (0 none)

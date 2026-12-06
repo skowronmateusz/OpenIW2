@@ -510,6 +510,7 @@ public:
     struct MpKillcamView {
         bool active = false;
         Vec3 eye{}, angles{};
+        bool kickInView = false;   // the angles hold the followed client's view kick (ArchivedClient::kickInView)
         std::string weapon, hands; // weapon name; hands model ("" = the weapon's handModel)
         int killer = -1;           // the followed client's entity number
         int64_t frameTimeMs = 0;   // the archived frame's server time
@@ -582,6 +583,22 @@ public:
     // The shooter drew the snapshots sent between the frames: the rewind takes the places of mpRecordSentPlaces
     // (docs/spec/net.md section 10 "Snapshot rate") instead of the frame archive.
     bool fireAntilagFine = false;
+    // The spread point of the next clientFire call (docs/spec/net.md section 13 "Shot direction and spread"): -1 draws it
+    // from the world's random sequence; another value starts the shot's own sequence, so a network client's shot on the
+    // server and that client's prediction of it take the same point of the spread disc (netgame::fireShot). The shot
+    // takes it: the call after it draws from the world's sequence again.
+    int64_t fireSpreadSeed = -1;
+    // The next shots are a network client's prediction of its own fire (the client's weapon or its mounted gun): a hit on
+    // another player draws no flesh impact and plays no sound here; the server's hit event does, in the snapshot that
+    // brings the hit marker (docs/spec/net.md section 13 "Bullet hit events").
+    bool firePredicted = false;
+    // Every bullet fireWeaponShot starts (a pellet each), for tests: start, end and the spread seed (-1 without one).
+    struct FiredBullet {
+        int shooter = -1;
+        Vec3 start{}, end{};
+        int64_t seed = -1;
+    };
+    std::vector<FiredBullet>* firedBulletLog = nullptr;
     void mpRecordSentPlaces(int timeMs, std::vector<std::pair<int, Vec3>> places, std::vector<std::pair<int, Vec3>> leans = {}); // leans: {lean, stance, 0} per client
     // The archived origin of an MP client at `timeMs`, interpolated between the two server frames around it (0x8099dac).
     // `lean` (when given) takes the client's lean fraction and stance (0 stand, 1 crouch, 2 prone) the same way: interpolated / that of the nearer frame.
@@ -1572,6 +1589,9 @@ public:
     // FireWeapon for the player (0x531c40). spreadDeg is the aim spread angle (fireSpreadDegrees, pmove.h), gunOffset the
     // usercmd gun offset added to the eye. Returns the velocity the shooter loses (a projectile weapon: forward * 64).
     Vec3 playerFire(const Vec3& eye, const Vec3& forward, bool lastShot = false, float spreadDeg = 0, const Vec3& gunOffset = {0, 0, 0});
+    // The spread angle of a shot of that weapon in degrees: fireSpreadDegrees (pmove.h) with the weapon's hip spread
+    // ranges and adsSpread. aimSpread is the scale from before the command's move.
+    float weaponFireSpread(const std::string& weaponName, float viewHeight, float aimSpread, float adsFrac);
     // The same actions for any player entity (the local player's functions call these with the player; the network game
     // calls them for its clients, src/netgame/netcombat.cpp). shooter must be a player entity.
     Vec3 clientFire(Entity& shooter, const Vec3& eye, const Vec3& forward, bool lastShot = false, float spreadDeg = 0,
@@ -1609,6 +1629,11 @@ public:
     bool takesDamage(const Entity& e) const;
     void bulletImpact(Entity& shooter, const std::map<std::string, std::string>* def, const Vec3& start, const Vec3& end,
                       const TraceResult& tr, Entity* hit);
+    // The events of a damaged client (finishPlayerDamage; docs/spec/net.md section 13 "Bullet hit events"): the flesh impact
+    // for everybody but the victim and the victim's own sound, when the damage's weapon is a bullet weapon.
+    void mpClientHitEvents(Entity& victim, const Entity* inflictor, const Entity* attacker, const std::string& weaponName,
+                           const Vec3& at, const Vec3& dir);
+    void mpPushBulletHit(const MpState::BulletHit& h);
     // The sound and effects of one impact (the table type 0 small, 2 large, 4 shotgun, 6 armor piercing; `soundBase` the alias
     // prefix) and the tracer with its whiz-by, shared by the traced shot and the network client's impact events.
     void playBulletImpact(int type, int surface, const std::string& soundBase, const Vec3& at, const Vec3& normal, const Vec3& reflect,
@@ -1617,7 +1642,7 @@ public:
     int64_t lastBloodMs_ = -100000; // time of the last flesh impact with blood (0xf7e8c0)
     bool canSee(Entity& from, Entity& to);
     void noteAiShot(const Entity& shooter, const Entity* attacker);
-    struct Stats { int shots = 0, hits = 0, kills = 0, grenades = 0, grenadeExplosions = 0, bulletImpacts = 0, lookatTouches = 0, bulletPenetrations = 0, playerNoise = 0, actorNoise = 0, actorFoliage = 0, floatingActors = 0, groundHit = 0, groundMiss = 0, grenadeFlee = 0, grenadeCower = 0, grenadeFleeRetry = 0, rockets = 0, followLinks = 0, followReleases = 0, waterSplashes = 0, remoteBulletHits = 0; } stats;
+    struct Stats { int shots = 0, hits = 0, kills = 0, grenades = 0, grenadeExplosions = 0, bulletImpacts = 0, lookatTouches = 0, bulletPenetrations = 0, playerNoise = 0, actorNoise = 0, actorFoliage = 0, floatingActors = 0, groundHit = 0, groundMiss = 0, grenadeFlee = 0, grenadeCower = 0, grenadeFleeRetry = 0, rockets = 0, followLinks = 0, followReleases = 0, waterSplashes = 0, remoteBulletHits = 0, predictedPlayerHits = 0, fleshImpacts = 0; } stats;
     const PathGraph& paths() const { return paths_; }
     // Debug: the player-inventory calls the scripts made (giveweapon, takeweapon, takeallweapons, setweaponslotweapon), with the call
     // site; iw2game --inventory-check compares them with the inventory carried over a level change.
