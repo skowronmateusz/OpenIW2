@@ -561,10 +561,13 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             for (const auto& e : w.entities())
                 if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == number) {
                     m.mapNumber = e->number;
-                    // Its aim relative to its angles: angles2 pitch and yaw (the server's turret think).
+                    // Its aim relative to its angles: angles2 pitch and yaw (the server's turret think). The own gun
+                    // keeps the aim of the client's view (World::mpAimRemoteTurret; MP 0x4cc40f..0x4cc443).
                     if (e->turret) {
-                        e->turret->pitch = getF(es, 104);
-                        e->turret->yaw = getF(es, 108);
+                        if (!w.mpRemoteTurretAimed(*e)) {
+                            e->turret->pitch = getF(es, 104);
+                            e->turret->yaw = getF(es, 108);
+                        }
                         e->turret->firing = (getI(es, 8) & kEfTurretFiring) != 0; // its fire animation (World::turretDrawPose)
                     }
                 }
@@ -688,12 +691,14 @@ bool RemoteView::newerSnapshot(int messageNum, int& last, std::map<int, int>& se
     return true;
 }
 
-void RemoteView::predictTurret(game::World& w, PredictedTurret& pt, int commandTime, bool attack, const net::ClientSnapshot* latest) {
+void RemoteView::predictTurret(game::World& w, PredictedTurret& pt, int commandTime, bool attack, const net::ClientSnapshot* latest,
+                               const float* aim) {
     game::Entity* t = w.playerTurretEntity();
     if (!t) {
         pt.clear();
         return;
     }
+    if (aim) w.mpAimRemoteTurret(aim[0], aim[1]);
     const auto* def = w.weapon(t->turret->weapon);
     const auto key = [&](const char* k) -> std::string {
         if (!def) return {};

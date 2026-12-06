@@ -1470,8 +1470,28 @@ and the fire loop (the weapon's loopFireSound, docs/spec/turrets.md "Multiplayer
 stopFireSound plays. The server's shot events of that turret (section 11, drawn pair) stand for the predicted
 shots first and are not played again; one more than predicted is played; a predicted shot the server has not
 matched within 1000 ms of command time is given up. The bullets, their damage and the turret's aim for the other
-players stay the server's. Tests: tests/test_predictedturret.cpp (the rule), tests/test_mpturretview.cpp (a press
-before its snapshot flashes and starts the loop in that frame; every server shot is drawn once).
+players stay the server's.
+The own gun's aim on the client is the frame's view, not its entity state: the 1.3 cgame aims the turret the player
+state is locked to by the view angles minus the turret's angles (MP 0x4cc40f..0x4cc443) and every other turret by its
+entity state's angles2, so the gun, its tag_flash and the start of its tracers (0x4d7930) turn with the view at once.
+The entity state's aim is the view of a round trip and a game frame ago, with a command hold up to 100 ms older
+still: in a fast turn (320 degrees a second) that is 16 degrees per game frame of delay. openiw2
+(`World::mpAimRemoteTurret`, called by `RemoteView::predictTurret` with the view of the frame's command): the client's
+copy of its own turret takes that aim in every frame and keeps it until the next one; the snapshots do not put the
+entity state's aim back while the client is on that gun (`World::mpRemoteTurretAimed`). So a predicted shot is traced
+along the view of its command (the server's turret think aims the gun by the last command it has run when its frame
+fires), a server shot no prediction stood for along the client's last frame's view, and the tracers leave the muzzle
+as it is drawn. (Before, both were traced along the entity state's aim: tracers at an angle to the gun in a fast turn,
+wider with more delay.)
+The other clients' guns keep the entity state's aim; their tracers run from the gun's tag_flash to the server's
+impact point, whatever the aim. The own first-person rifle or submachine gun draws no tracer (0x4d7a50 skips the
+first-person client).
+Tests: tests/test_predictedturret.cpp (the rule), tests/test_mpturretview.cpp (a press
+before its snapshot flashes and starts the loop in that frame; every server shot is drawn once; firing in a sweep of
+16 degrees per game frame, every predicted shot and its tracer within the spread of the command's view, 0.45
+degrees, where the snapshot's aim is 16 degrees behind; a server shot without a prediction within 0.4 degrees of the
+client's last aim where the snapshot's is 32 degrees off; a watching client's tracers within 0.5 degrees of the
+gunner's view).
 
 ### Weapon selection
 

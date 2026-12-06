@@ -13513,7 +13513,13 @@ int main(int argc, char** argv) {
                 int shots = 0;
                 const net::UserCmd* weaponCmd = netClient && world->player() ? netClient->lastCommand() : nullptr;
                 // The own turret's fire, predicted on this command (cleared off a turret).
-                if (weaponCmd) netgame::RemoteView::predictTurret(*world, netPredictedTurret, weaponCmd->serverTime, (weaponCmd->buttons & 1) != 0, netClient->latest());
+                // The gun is aimed by this frame's view (the command's), as it is drawn: its shots and their tracers leave
+                // along the view, not along the aim of the newest snapshot.
+                if (weaponCmd) {
+                    const float gunAim[2] = {playerTurretPose ? playerTurretPose->first : 0.0f, playerTurretPose ? playerTurretPose->second : 0.0f};
+                    netgame::RemoteView::predictTurret(*world, netPredictedTurret, weaponCmd->serverTime, (weaponCmd->buttons & 1) != 0, netClient->latest(),
+                                                       onTurret && playerTurretPose ? gunAim : nullptr);
+                }
                 if (onTurret) {
                     if (weaponCmd) shots = netPredictedWeapon.idle(weaponCmd->serverTime);
                 } else if (weaponCmd) {

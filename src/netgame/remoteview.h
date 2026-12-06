@@ -97,8 +97,12 @@ public:
     // shots (flash, shake, impact) and the fire loop and its end, at once. Off a turret the prediction is cleared, and
     // so it is while the newest snapshot's player state has a pm_type of 4 or more (spectator, intermission, dead:
     // PM_Weapon does nothing then) or follows another client (a killcam: nothing is predicted, 0x4deae0), which also
-    // ends a running fire loop. latest: the newest snapshot (nullptr: none yet).
-    static void predictTurret(game::World& w, PredictedTurret& pt, int commandTime, bool attack, const net::ClientSnapshot* latest);
+    // ends a running fire loop. latest: the newest snapshot (nullptr: none yet). aim: the command's view on the gun,
+    // pitch and yaw relative to the turret's angles (World::playerTurretAnglesFor); the gun is aimed by it for this
+    // frame (World::mpAimRemoteTurret), so the predicted shots leave along the view the command carries and from the
+    // muzzle as it is drawn, not along the aim of the newest snapshot (nullptr: the gun keeps that aim).
+    static void predictTurret(game::World& w, PredictedTurret& pt, int commandTime, bool attack, const net::ClientSnapshot* latest,
+                              const float* aim = nullptr);
     // How far behind the players' drawn time the models with a trajectory are drawn (docs/spec/net.md section 11
     // "Trajectories"): with snapshots between the game frames, the part of a game frame the snapshot interval does not
     // cover, so that the frame that re-bases a path has been received when the drawn time reaches the hit.

@@ -757,6 +757,16 @@ public:
     // `trace` false: the flash, sound and shake alone; the impacts come as the server's bullet hit events (another
     // client's gun in a live view).
     void mpRemoteTurretFire(Entity& turret, bool trace = true);
+    // A network client's own turret is aimed by the frame's view, not by its entity state (the patch 1.3 MP executable
+    // 0x4cc40f..0x4cc443: the turret the player state is locked to takes the view angles minus its own angles; every
+    // other turret its entity state's angles2): pitch and yaw relative to the turret's angles, as playerTurretAnglesFor
+    // gives them. Its tags (the flash, the tracers' start) and the predicted shots follow the view at once; the entity
+    // state's aim is a round trip and a server frame old, more with a command hold, a wide angle in a fast turn.
+    // The aim stays until the next call or until the client is off that gun: the snapshots' aim of the own gun is not
+    // taken meanwhile (mpRemoteTurretAimed).
+    void mpAimRemoteTurret(float pitch, float yaw);
+    bool mpRemoteTurretAimed(const Entity& turret) const { return remoteTurretAimed_ && playerOnTurret() && playerTurret_ == &turret; }
+    bool remoteTurretAimed_ = false;
     // A network client's turret sounds (docs/spec/turrets.md "Multiplayer"): the loop of the turret's entity state
     // (loopSound, "" for none) and a stop sound event (0xb3) of its ring, played as named for the own turret too.
     void mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop);

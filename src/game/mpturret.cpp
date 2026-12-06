@@ -162,6 +162,13 @@ void World::mpRemoteTurretFire(Entity& turret, bool trace) {
     shootTurret(turret, trace); // the world applies no damage in a network client (World::damage)
 }
 
+void World::mpAimRemoteTurret(float pitch, float yaw) {
+    if (!mpRemote_ || !playerOnTurret() || !playerTurret_ || playerTurret_->obj->removed || !playerTurret_->turret) return;
+    playerTurret_->turret->pitch = pitch;
+    playerTurret_->turret->yaw = yaw;
+    remoteTurretAimed_ = true;
+}
+
 void World::mpSetRemoteTurretSound(Entity& turret, const std::string& loop, const std::string& stop) {
     if (!mpRemote_ || !turret.turret || turret.obj->removed) return;
     // The sounds are the ones the server names, for the own turret too: the loop is the entity state's loopSound, played for
@@ -186,8 +193,10 @@ void World::mpSetRemoteTurret(Entity* turret, uint32_t turretBits, int viewLocke
         playerTurret_ = nullptr;
         playerEFlags_ &= ~0x300u;
         playerViewLocked_ = 0;
+        remoteTurretAimed_ = false; // the gun takes the snapshots' aim again
         return;
     }
+    if (playerTurret_ != turret) remoteTurretAimed_ = false; // another gun: the snapshots' aim until the view aims it
     if (playerTurret_ && playerTurret_ != turret && playerTurret_->turret) {
         playerTurret_->turret->inUse = false;
         playerTurret_->turret->owner.reset();

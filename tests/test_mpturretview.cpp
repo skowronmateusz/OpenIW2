@@ -191,8 +191,14 @@ void run(fs::Vfs& vfs, bool listen) {
     // The own turret's fire is predicted on the client's commands (docs/spec/net.md section 10 "Predicted turret
     // fire"); predict() alone is a frame whose snapshots have not come yet.
     netgame::PredictedTurret pt;
+    // The gun is aimed by the view of the frame's command, as iw2view does it (World::mpAimRemoteTurret).
+    float gunAim[2] = {0, 0};
+    auto aimOfView = [&]() -> const float* {
+        return view.playerTurretAnglesFor({cg.pitch, cg.yaw, 0}, gunAim[0], gunAim[1]) ? gunAim : nullptr;
+    };
     auto predict = [&]() {
-        if (const net::UserCmd* lc = cg.net->lastCommand()) netgame::RemoteView::predictTurret(view, pt, lc->serverTime, (lc->buttons & 1) != 0, cg.net->latest());
+        if (const net::UserCmd* lc = cg.net->lastCommand())
+            netgame::RemoteView::predictTurret(view, pt, lc->serverTime, (lc->buttons & 1) != 0, cg.net->latest(), aimOfView());
         view.frame();
         for (const auto& f : view.takeFxEvents())
             if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
@@ -239,12 +245,15 @@ void run(fs::Vfs& vfs, bool listen) {
             if (gsnaps.size() > 4) gsnaps.erase(gsnaps.begin());
         }
     };
-    auto show = [&]() {
+    // The order of iw2view's frame: the snapshot, the turrets' events of it, then the frame's command on the own gun.
+    // predictShots false: a client that predicts no shot of its gun, so the server's shot events are played as they come.
+    auto show = [&](bool predictShots = true) {
         showWatcher();
         if (const net::ClientSnapshot* snap = cg.net->latest()) {
             rv.apply(view, *snap, cg.net->configstrings, gunner, view.timeMs());
-            if (const net::UserCmd* lc = cg.net->lastCommand()) netgame::RemoteView::predictTurret(view, pt, lc->serverTime, (lc->buttons & 1) != 0, cg.net->latest());
-            rv.turretEvents(view, *snap, cg.net->configstrings, &pt);
+            rv.turretEvents(view, *snap, cg.net->configstrings, predictShots ? &pt : nullptr);
+            if (const net::UserCmd* lc = cg.net->lastCommand())
+                netgame::RemoteView::predictTurret(view, pt, lc->serverTime, predictShots && (lc->buttons & 1) != 0, cg.net->latest(), aimOfView());
             psf = netgame::readPs(snap->ps);
             predicted = netgame::predictPlayer(view.collision(), psf, cg.net->commandsAfter(psf.commandTime), &predicted);
             view.frame();
@@ -470,6 +479,125 @@ void run(fs::Vfs& vfs, bool listen) {
         CHECK(!looping(gunLoop));
         CHECK(pt.pending() == 0);
         cg.buttons = 0;
+        for (int i = 0; i < 10; ++i) {
+            g.frame();
+            show();
+        }
+    }
+    // Firing while the view sweeps fast (16 degrees per game frame, 320 a second): every predicted shot and its tracer
+    // leave along the view of the frame's command, from the gun as that view aims it, not along the aim of the newest
+    // snapshot, which is the view of a round trip and a game frame ago (docs/spec/net.md section 10 "Predicted turret
+    // fire").
+    {
+        cg.buttons = 0;
+        cg.pitch = 0;
+        cg.yaw = ta[1] - 24.0f;
+        for (int i = 0; i < 6; ++i) {
+            g.frame();
+            show();
+        }
+        view.takeTracerEvents();
+        wview.takeTracerEvents();
+        float worstShot = 0, worstTracer = 0, worstStale = 0, worstStart = 0, worstWatched = 0;
+        int sweepShots = 0, sweepTracers = 0, watchedTracers = 0;
+        std::vector<float> views; // the gunner's view yaw of the last frames
+        float step = 16.0f;
+        cg.buttons = game::Button::Attack;
+        for (int i = 0; i < 24; ++i) {
+            if (std::fabs(cg.yaw + step - ta[1]) > 24.5f) step = -step;
+            cg.yaw += step;
+            const int before = view.stats.shots;
+            const float snapshotYaw = t->turret->yaw; // the server's aim in the snapshot the client reads in this frame
+            g.frame();
+            show();
+            const float yawRad = cg.yaw * 3.14159265f / 180.0f;
+            const game::Vec3 fwd{std::cos(yawRad), std::sin(yawRad), 0};
+            // The watcher: the tracers of the server's impact events run from his copy of the gun to the impact, along
+            // the view the server shot with (one of the gunner's last frames), whatever aim his copy of the gun has.
+            views.push_back(cg.yaw);
+            if (views.size() > 4) views.erase(views.begin());
+            for (const auto& tr : wview.takeTracerEvents()) {
+                ++watchedTracers;
+                const float along = std::atan2(tr.to[1] - tr.from[1], tr.to[0] - tr.from[0]) * 180.0f / 3.14159265f;
+                float off = 360.0f;
+                for (const float v : views) off = std::min(off, std::fabs(std::remainder(along - v, 360.0f)));
+                worstWatched = std::max(worstWatched, off);
+            }
+            if (view.stats.shots != before) {
+                ++sweepShots;
+                const auto& shot = view.lastTurretShot();
+                const game::Vec3 d{shot.end[0] - shot.start[0], shot.end[1] - shot.start[1], shot.end[2] - shot.start[2]};
+                const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                const float c = len > 0 ? (d[0] * fwd[0] + d[1] * fwd[1]) / len : 0.0f;
+                worstShot = std::max(worstShot, std::acos(std::min(1.0f, c)) * 180.0f / 3.14159265f);
+                worstStale = std::max(worstStale, std::fabs(std::remainder(ta[1] + snapshotYaw - cg.yaw, 360.0f)));
+                // The tracer of that shot: from the gun's tag_flash as the view aims it, along the view.
+                game::Vec3 flash{};
+                CHECK(view.playerTurretAnglesFor({cg.pitch, cg.yaw, 0}, gunAim[0], gunAim[1]) && vt && std::fabs(vt->turret->yaw - gunAim[1]) < 0.01f);
+                CHECK(view.entityTagPosition(vt->number, "tag_flash", flash));
+                for (const auto& tr : view.takeTracerEvents()) {
+                    ++sweepTracers;
+                    const float along = std::atan2(tr.to[1] - tr.from[1], tr.to[0] - tr.from[0]) * 180.0f / 3.14159265f;
+                    worstTracer = std::max(worstTracer, std::fabs(std::remainder(along - cg.yaw, 360.0f)));
+                    worstStart = std::max(worstStart, std::hypot(tr.from[0] - flash[0], tr.from[1] - flash[1], tr.from[2] - flash[2]));
+                }
+            }
+        }
+        std::cout << label << ": fast sweep: " << sweepShots << " predicted shots, off the view by up to " << worstShot << " degrees (the snapshot's aim was up to "
+                  << worstStale << " behind); " << sweepTracers << " tracers, off the view by up to " << worstTracer << " degrees, their start "
+                  << worstStart << " units from the gun's tag_flash; the watcher: " << watchedTracers << " tracers, off the gunner's view by up to "
+                  << worstWatched << " degrees\n";
+        CHECK(sweepShots >= 10 && sweepTracers >= 3);
+        CHECK(worstStale > 10.0f);  // the sweep is fast enough to tell the two aims apart
+        CHECK(worstShot < 3.0f);    // the weapon's spread only
+        CHECK(worstTracer < 3.0f);
+        CHECK(worstStart < 0.01f);
+        CHECK(watchedTracers >= 3 && worstWatched < 3.0f);
+        // A server shot of the own gun that no prediction stands for is played with the turrets' events of its snapshot,
+        // before the frame's command: the gun still has the aim of the client's last frame (the snapshot does not put
+        // its own, older aim back), and the shot is traced along that. A cycle of three game frames, one of them
+        // with a client frame of another view between two snapshots.
+        cg.buttons = 0;
+        for (int i = 0; i < 10; ++i) {
+            g.frame();
+            show();
+        }
+        cg.buttons = game::Button::Attack;
+        int unpredicted = 0, apart = 0;
+        float worstUnpredicted = 0, aimedYaw = cg.yaw;
+        const auto serverShot = [&](float yaw) {
+            const float aimedBefore = aimedYaw;
+            const float snapshotYaw = ta[1] + t->turret->yaw;
+            const int before = view.stats.shots;
+            cg.yaw = yaw;
+            g.frame();
+            show(false);
+            aimedYaw = cg.yaw;
+            if (view.stats.shots == before) return;
+            ++unpredicted;
+            if (std::fabs(std::remainder(snapshotYaw - aimedBefore, 360.0f)) > 10.0f) ++apart;
+            const auto& shot = view.lastTurretShot();
+            const float along = std::atan2(shot.end[1] - shot.start[1], shot.end[0] - shot.start[0]) * 180.0f / 3.14159265f;
+            worstUnpredicted = std::max(worstUnpredicted, std::fabs(std::remainder(along - aimedBefore, 360.0f)));
+        };
+        for (int i = 0; i < 8; ++i) {
+            serverShot(ta[1] - 20.0f);
+            // A client frame without a snapshot: the view has moved on, the gun with it.
+            cg.yaw = ta[1] + 12.0f;
+            if (const net::UserCmd* lc = cg.net->lastCommand()) netgame::RemoteView::predictTurret(view, pt, lc->serverTime, false, cg.net->latest(), aimOfView());
+            view.frame();
+            for (const auto& f : view.takeFxEvents())
+                if (f.path == ownFx && f.tag == "tag_flash") ++flashes;
+            aimedYaw = cg.yaw;
+            serverShot(ta[1] + 12.0f);
+            serverShot(ta[1] + 12.0f);
+        }
+        std::cout << label << ": server shots of the own gun without a prediction: " << unpredicted << ", " << apart
+                  << " of them with the snapshot's aim over 10 degrees from the client's; off the client's aim by up to " << worstUnpredicted << " degrees\n";
+        CHECK(unpredicted >= 6 && apart >= 2);
+        CHECK(worstUnpredicted < 3.0f);
+        cg.buttons = 0;
+        cg.yaw = ta[1];
         for (int i = 0; i < 10; ++i) {
             g.frame();
             show();
