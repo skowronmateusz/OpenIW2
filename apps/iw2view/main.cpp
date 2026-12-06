@@ -13639,6 +13639,8 @@ int main(int argc, char** argv) {
                         setInvalidCmd(e.weapon == "Frag Grenade" ? 2 : 3, cgNowMs());
                     }
                 }
+                // OpenIW2 extension: the grenade cooked in the hand is dropped live if the player dies with it (World::dropCookedGrenade).
+                if (world->player()) world->noteCooking(*world->player(), pweapon.viewWeaponName(), pweapon.cookedFuseMs());
                 float shockRatio = 0;
                 if (world)
                     if (const game::ShockRecord* rec = world->shellShockRecord()) {

@@ -82,6 +82,41 @@ void World::clientThrowGrenade(Entity& p, const std::string& weaponName, const V
     }
 }
 
+void World::noteCooking(Entity& p, const std::string& weaponName, int fuseMs) {
+    if (!p.obj) return;
+    if (weaponName.empty() || fuseMs <= 0 || !isAlive(p)) {
+        if (p.obj->get("$cookfuse").truthy()) p.obj->set("$cookfuse", Value());
+        return;
+    }
+    p.obj->set("$cookweapon", Value(weaponName));
+    p.obj->set("$cookfuse", Value(int32_t(fuseMs)));
+}
+
+// OpenIW2 extension (the shipped game lets a pulled-pin grenade vanish with its owner; PM_Weapon's dead branch 0x4dfc30, player_die 0x527d80):
+// a player who dies while cooking a grenade drops it live at the death spot with the fuse that is left. It is the same entity a throw
+// spawns (owner = the dead player, so kills and the killcam are credited to him), it falls from the hand with a small push along the
+// facing, and it uses up one round of the grenade's clip exactly as a throw does, so the scripts' dropOffhand (which runs after this and
+// counts the ammunition) does not also leave a pickup of that grenade.
+void World::dropCookedGrenade(Entity& p) {
+    if (!p.obj || mpRemote_) return;
+    const int fuseMs = p.obj->get("$cookfuse").isNumber() ? p.obj->get("$cookfuse").asInt() : 0;
+    const Value wv = p.obj->get("$cookweapon");
+    p.obj->set("$cookfuse", Value());
+    if (fuseMs <= 0 || !wv.isString() || wv.asString().empty()) return;
+    if (cvarFloat("iw2_grenadeCook", 1.0f) == 0.0f || cvarFloat("iw2_grenadeDropOnDeath", 1.0f) == 0.0f) return;
+    const std::string weaponName = wv.asString();
+    Inventory& inv = inventory(p);
+    int& clip = inv.clip[weaponField(weaponName, "clipName")];
+    if (clip <= 0) return; // the grenade is not there any more
+    --clip;
+    const Value ov = p.obj->get("origin"), av = p.obj->get("angles");
+    const Vec3 o = ov.isVector() ? ov.asVector() : Vec3{0, 0, 0};
+    const float yaw = (av.isVector() ? av.asVector()[1] : 0.0f) * float(M_PI) / 180.0f;
+    const Vec3 start{o[0], o[1], o[2] + 36.0f};
+    const Vec3 v{std::cos(yaw) * 40.0f, std::sin(yaw) * 40.0f, 0.0f};
+    spawnGrenade(p, weaponName, start, v, fuseMs);
+}
+
 // The melee blow (0x530f80 → 0x530de0): from the eye, locational traces (mask 0x280e831, priority map 0x5a9584, skipping the player) to
 // eye + forward·player_meleeRange (64) + right·player_meleeWidth (10)·a + up·player_meleeHeight (10)·b for
 // (a, b) = (0, 0), (1, 1), (1, −1), (−1, 1), (−1, −1) (table 0x58f7c4; only the centre when width or height ≤ 0);
@@ -170,6 +205,7 @@ void World::playerGrenadeInHand(const Vec3& eye, const std::string& weaponName) 
 
 void World::clientGrenadeInHand(Entity& p, const Vec3& eye, const std::string& weaponName) {
     if (!isAlive(p)) return;
+    noteCooking(p, std::string(), 0); // it went off in the hand: nothing is left to drop
     const Value ov = p.obj->get("origin");
     const Vec3 at = ov.isVector() ? ov.asVector() : eye;
     startSound("grenade_explode_default", &at, nullptr, {}, kWorldSoundOwner);

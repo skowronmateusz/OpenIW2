@@ -342,6 +342,7 @@ void World::mpPlayerDamage(Entity& target, Entity* inflictor, Entity* attacker, 
 // TODO(spec): the corpse contents and the dead pm_type.
 void World::mpPlayerDie(Entity& target, Entity* inflictor, Entity* attacker, int amount, const std::string& mod,
                         const std::string& weapon, const Vec3& dir, const std::string& location) {
+    dropCookedGrenade(target); // OpenIW2 extension: before the callback's dropOffhand counts the grenades
     vm_.notify(target.obj, "death", {attackerValue(attacker)});
     mpBotOnDamage(target, attacker, mod, true);
     const int deathAnimMs = mpDeathAnim(target);

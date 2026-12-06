@@ -1167,6 +1167,7 @@ void World::mpBotFrame(MpBot& b) {
         }
     }
     (void)b.weapon.takeSounds();
+    noteCooking(*e, b.weapon.viewWeaponName(), b.weapon.cookedFuseMs()); // a death while cooking drops the grenade live
     for (int shot = 0; shot < shotsNow; ++shot) {
         const std::string firedWeapon = b.weapon.name();
         // The shot leaves along the bot's view with the weapon's spread (mpBotFireShot): a spread weapon fires its pellets,

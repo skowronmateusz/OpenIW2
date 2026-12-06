@@ -168,6 +168,26 @@ TODO(spec): [stays: ties only] the qsort tie order of 0x51f320, 0x4f9f30 / 0x4fa
 the bounce sounds, the targets of 0x5285b0's five traces (Q3 CanDamage pattern assumed: the point and four ±15 offsets), the
 danger planes (+0x2050), the hit-entity call 0x5268b0 (handler type 3, hit entity +0x128 & 0x8000), the direction-byte quantisation of event 0xb8.
 
+## Dropping a cooked grenade on death (OpenIW2 extension, not original behaviour)
+In the patch 1.3 SP executable a grenade whose pin is pulled (the fuse in ps+0x3c running) simply disappears when its holder dies:
+the weapon step has a dead branch that does nothing with the offhand (PM_Weapon dead branch 0x4dfc30) and player_die (0x527d80) only
+tosses the current weapon item (0x527bd0). Since shipped weapons never cook, this never mattered; with the `iw2_grenadeCook` extension
+a pulled pin is routine, so OpenIW2 adds the option `iw2_grenadeDropOnDeath` (default 1; needs `iw2_grenadeCook` on). Off, or with the
+cook option off, nothing changes from the original.
+- A player who dies with a cooked grenade in hand (offhand state machine holding or about to throw, fuse left > 0) drops it live: the
+  same grenade entity a throw spawns (spawnGrenade), owner = the dead player, so every kill it makes is credited to him through the
+  usual obituary / score path (his own death by it is a suicide as for any own grenade), and the killcam names the grenade's weapon.
+- Spawn: the death spot, 36 units above the origin (the hand), with a small push of 40 units/s along the facing and no upward speed,
+  so it falls from the hand. Its fuse is what was left in the hand at the last weapon step (at most one server step stale).
+- It uses up one round of the grenade's clip, exactly as a throw does (clientThrowGrenade). The MP gametype scripts run their offhand
+  drop (counting the ammunition) after the death callback starts, so the drop runs first: a player left with 0 grenades leaves no
+  pickup, one left with 2 drops the remaining 2 as usual, and the cooked one is never both live and a pickup.
+- A grenade that went off in the hand (event 200) was already used: it is not dropped. A grenade thrown or put away before the death
+  is not in the hand: nothing is dropped.
+- Port: `World::noteCooking` (the weapon drivers publish the cooked grenade every step: the MP clients' `NetCombat`, the bots, the
+  single-player loop) and `World::dropCookedGrenade` (called at the start of the MP death path `mpPlayerDie` and in the SP player's
+  die path, before the death notify and callbacks). Test: tests/test_cookdrop.cpp.
+
 ## Cooked fuse and bounce angular re-base (decoded)
 Cooking itself only happens for weapons with `cookOffHold` (see controls.md); the shipped grenades all have it at 0, so the
 client fuse is always `fuseTime` there. openiw2 deviates by default: the option `iw2_grenadeCook` (default 1) lets frag grenades

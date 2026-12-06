@@ -611,6 +611,7 @@ void World::damage(Entity& target, Entity* attacker, int amount, const Vec3& dir
         vm_.notify(target.obj, "death", {attackerValue(attacker), Value(mod)});
         actorDie(target, attacker);
     } else if (target.isPlayer) {
+        dropCookedGrenade(target); // OpenIW2 extension: a grenade cooked in the hand is dropped live
         vm_.notify(target.obj, "death", {attackerValue(attacker)});
         print("player killed at " + std::to_string(timeMs_) + " ms by " +
               (attacker ? attacker->classname + " " + attacker->obj->get("targetname").toString() : std::string("world")) + " (" + mod + ")");

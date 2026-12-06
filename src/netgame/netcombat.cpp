@@ -255,6 +255,7 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
     const bool alive = hp.isNumber() && hp.asFloat() > 0;
     // Not in the game (spectator, dead, intermission): nothing in hand; the next life starts with a fresh weapon state.
     if (!alive || e->obj->get("sessionstate").toString() != "playing") {
+        if (alive) w.noteCooking(*e, std::string(), 0); // (a dead player's published grenade was used by the death path)
         if (weapon_.equipped() || weapon_.holstered()) reset();
         lastCmdWeapon_ = cmdWeapon;
         return;
@@ -385,6 +386,7 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
     }
     (void)weapon_.takeSounds();  // the clients play the sounds from the events
     e = w.mpClientEntity(client);
+    if (e) w.noteCooking(*e, weapon_.viewWeaponName(), weapon_.cookedFuseMs()); // a death while cooking drops the grenade live
     if (e && weapon_.equipped() && alive) {
         e->obj->set("$weapon", script::Value(weapon_.name()));
         written_ = weapon_.name();

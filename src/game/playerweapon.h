@@ -153,6 +153,8 @@ public:
         if (!offhandActive_ || defValue(offDef_, "weaponType") != "grenade") return false;
         return defNumber(offDef_, "cookOffHold") != 0 || (grenadeCook && defValue(offDef_, "offhandClass") == "Frag Grenade");
     }
+    // The grenade being cooked (pin pulled, not thrown): its fuse left in ms, 0 when none (OpenIW2 drop on death, World::noteCooking).
+    int cookedFuseMs() const { return cooking() && fuse_ > 0 ? fuseMs() : 0; }
     // The throw consumes ps+0x3c (0x527625 stores 0 after the grenade takes it as its fuse); returns the cooked fuse in ms.
     bool hasBrassPending() const { return brassInChamber_; } // ps+0x530 bit of the equipped weapon
     int takeFuseMs() { const int ms = fuseMs(); fuse_ = 0; return ms; }

@@ -1133,6 +1133,7 @@ int main(int argc, char** argv) {
                     std::printf("controls t=%.2f event %d %s (state %d, weapon %s, stance %d)\n", f * 0.05f, int(e.kind),
                                 e.weapon.c_str(), pweapon.stateNumber(), pweapon.name().c_str(), input.stance());
                 }
+                world.noteCooking(*world.player(), pweapon.viewWeaponName(), pweapon.cookedFuseMs());
                 if (!throwClass.empty()) {
                     static int seenG = 0, seenX = 0;
                     if (world.stats.grenades != seenG || world.stats.grenadeExplosions != seenX) {

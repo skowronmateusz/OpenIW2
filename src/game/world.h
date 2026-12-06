@@ -822,6 +822,7 @@ public:
     const AccuracyGraph* debugAccuracyGraph(const std::string& weapon, bool targetClient) { return accuracyGraph(weapon, targetClient); }
     size_t debugTouchCount() const { return actorTouches_.size(); }
     void debugFree(Entity& e) { freeEntity(e); }
+    void debugDamage(Entity& target, Entity* attacker, int amount, const std::string& mod) { damage(target, attacker, amount, {0, 0, 0}, target.obj->get("origin").asVector(), mod); }
     MoverChannel& debugMoverPos(Entity& e) { return movers_[e.number].pos; }
     const CollisionWorld& debugCollision() const { return *collision_; }
     void debugReleaseCorpseObject(Entity& e) { releaseCorpseObject(e); }
@@ -1569,6 +1570,11 @@ public:
     void clientThrowGrenade(Entity& p, const std::string& weaponName, const Vec3& eye, const Vec3& viewAngles,
                             const Vec3& playerVelocity, int cookedFuseMs = 0);
     void clientGrenadeInHand(Entity& p, const Vec3& eye, const std::string& weaponName);
+    // OpenIW2 extension (docs/spec/grenades.md "Dropping a cooked grenade on death"): the weapon drivers publish the grenade a player
+    // is cooking (noteCooking, every step; weapon "" or fuse 0 clears it); a player who dies with one in hand drops it live
+    // (dropCookedGrenade, called from the death paths before the death scripts run). Options iw2_grenadeCook and iw2_grenadeDropOnDeath.
+    void noteCooking(Entity& p, const std::string& weaponName, int fuseMs);
+    void dropCookedGrenade(Entity& p);
     std::string clientOffhandFor(Entity& p, const std::string& offhandClass);
     // Player weapon events (src/game/playeractions.cpp): the melee blow, the offhand throw and the offhand pick.
     void playerMelee(const Vec3& eye, const Vec3& viewAngles);
