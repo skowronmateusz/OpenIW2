@@ -128,8 +128,9 @@ PlayoutRun runPlayout(bool playout, int periodMs, int darkMs, int fromMs, int to
             UserCmd c;
             c.serverTime = path[next].second;
             if (playout) p.packet(now, c.serverTime);
-            if (playout && p.holding()) p.push(c);
-            else think(c);
+            std::vector<UserCmd> first;
+            if (!playout || !p.accept(c, now, first)) think(c);
+            CHECK(first.empty()); // no action, nothing let go
         }
         if (now % 50 == 0) {
             if (playout)
@@ -153,14 +154,22 @@ PlayoutRun runPlayout(bool playout, int periodMs, int darkMs, int fromMs, int to
 // by order): every 6 s a storm of 17 dark stretches of 100..158 ms with 17..40 ms open between them. Counted from
 // fromMs on: the frames in which the player got nothing or less than a fifth of a frame's commands, those in which he
 // got more than two frames' worth at once, and the frames with a hold.
+// tapMs > 0: the player also fires, one command with the attack button every tapMs (docs/spec/net.md section 10
+// "Commands on a bursty path", actions are not held); actionTailMs as CommandPlayout's. Counted then too: the commands
+// with the button that had to wait, the times an action let waiting commands go and how many of them at most, and the
+// frames outside the storms (from 300 ms after one to the next) that did not get 30 to 70 ms of commands.
 struct StormPlayout {
     int frames = 0, starved = 0, bursts = 0, held = 0, maxHold = 0, ran = 0, sent = 0;
     bool holdingAtEnd = false;
+    int fired = 0, firedHeld = 0, releases = 0, maxReleased = 0, unevenOutside = 0;
+    bool inOrder = true;
 };
-StormPlayout runPlayoutStorm(int stretchGapMs, int toMs, int lastStormMs) {
+StormPlayout runPlayoutStorm(int stretchGapMs, int toMs, int lastStormMs, int tapMs = 0, int actionTailMs = CommandPlayout::kActionTailMs) {
     StormPlayout r;
     CommandPlayout p;
     p.window.stretchGapMs = stretchGapMs;
+    p.actionTailMs = actionTailMs;
+    std::vector<std::pair<int, int>> storms; // [first dark ms, end of the last dark stretch)
     std::vector<std::pair<int, int>> dark;
     uint32_t seed = 7;
     auto rnd = [&](int a, int b) { seed = seed * 1664525u + 1013904223u; return a + int((seed >> 8) % uint32_t(b - a + 1)); };
@@ -171,6 +180,7 @@ StormPlayout runPlayoutStorm(int stretchGapMs, int toMs, int lastStormMs) {
             dark.push_back({x, x + d});
             x += d + rnd(17, 40);
         }
+        storms.push_back({t, dark.back().second});
     }
     std::vector<std::pair<int, int>> path; // (arrival, command time), in order
     for (int t = 0; t < toMs; t += 8) {
@@ -181,31 +191,46 @@ StormPlayout runPlayoutStorm(int stretchGapMs, int toMs, int lastStormMs) {
     }
     r.sent = int(path.size());
     size_t next = 0;
-    int lastRun = -61, lastAtFrame = -61;
+    int lastRun = -61, lastAtFrame = -61, nextTap = 2600;
+    auto think = [&](const UserCmd& c) {
+        r.inOrder = r.inOrder && c.serverTime > lastRun; // each once, none before an earlier one
+        lastRun = c.serverTime;
+        ++r.ran;
+    };
+    std::vector<UserCmd> first;
     for (int now = 0; now < toMs; now += 5) {
         for (; next < path.size() && path[next].first <= now; ++next) {
             UserCmd c;
             c.serverTime = path[next].second;
+            if (tapMs > 0 && c.serverTime + 60 >= nextTap) c.buttons = 1, nextTap += tapMs;
             p.packet(now, c.serverTime);
-            if (p.holding()) p.push(c);
-            else lastRun = c.serverTime, ++r.ran;
+            const bool waits = p.accept(c, now, first);
+            if (!first.empty()) ++r.releases, r.maxReleased = std::max(r.maxReleased, int(first.size()));
+            for (const UserCmd& w : first) think(w);
+            if (c.buttons) ++r.fired, r.firedHeld += waits;
+            if (!waits) think(c);
         }
         if (now % 50 == 0) {
-            for (const UserCmd& c : p.due(now)) lastRun = c.serverTime, ++r.ran;
+            for (const UserCmd& c : p.due(now)) think(c);
             if (now >= 2500) {
                 ++r.frames;
                 if (lastRun - lastAtFrame < 10) ++r.starved;
                 if (lastRun - lastAtFrame > 100) ++r.bursts;
                 if (p.holdMs() > 0) ++r.held;
                 r.maxHold = std::max(r.maxHold, p.holdMs());
+                bool outside = true;
+                for (const auto& st : storms) outside = outside && (now < st.first || now >= st.second + 300);
+                if (outside && (lastRun - lastAtFrame < 30 || lastRun - lastAtFrame > 70)) ++r.unevenOutside;
             }
             lastAtFrame = lastRun;
         }
     }
     r.holdingAtEnd = p.holding();
-    r.ran += int(p.flush().size());
+    for (const UserCmd& c : p.flush()) think(c);
     return r;
 }
+
+void playoutActionTests();
 
 void playoutTests() {
     // Scan storms: counted only 200 ms apart (stretchGapMs out of reach) a storm is one late stretch and nothing is
@@ -239,7 +264,7 @@ void playoutTests() {
     CHECK(ours.maxHold >= 60 && ours.maxHold <= 100);
     CHECK(ours.ran == ours.sent && plain.ran == plain.sent);
     // 220 ms dark out of every 520 ms: with a hold limit of 250 ms the same, the hold near the dark stretch. The default
-    // limit (100 ms: every shot and use command waits as long as the hold) smooths only part of it, never holding more.
+    // limit (100 ms: the others see the player's movement that much later) smooths only part of it, never holding more.
     const PlayoutRun radio = runPlayout(true, 520, 220, 5000, 16000, 1 << 30, 250);
     CHECK(radio.minStep >= 40 && radio.maxStep <= 60 && radio.maxHold <= 250);
     const PlayoutRun radioDefault = runPlayout(true, 520, 220, 5000, 16000);
@@ -323,6 +348,337 @@ void playoutTests() {
         }
         CHECK(p.due(950).size() == 600 - p.maxQueue);
         CHECK(p.flush().size() == p.maxQueue && p.waiting() == 0);
+    }
+    playoutActionTests();
+}
+
+// docs/spec/net.md section 10 "Commands on a bursty path", actions are not held. A client sends a command every 8 ms
+// (command time = real time - 60) through a path that holds everything back until openAt(send time); the server reads
+// its socket every 5 ms, looks at the hold at every read (as with snapshots between the game frames) and runs a game
+// frame every 50 ms. Kept: per command when its packet was read and when it ran, the hold after every read, how many
+// waiting commands an action let go at a read, and per game frame how far the last command run moved on.
+struct ActionRun {
+    struct Cmd {
+        int time = 0, buttons = 0, read = -1, ran = -1;
+    };
+    std::vector<Cmd> cmds;
+    std::vector<int> hold, released; // index: real time / 5
+    std::vector<int> advance;        // index: real time / 50
+    bool inOrder = true;
+    // The command sent at this real time (a multiple of 8).
+    const Cmd& sentAt(int ms) const { return cmds[size_t(ms / 8)]; }
+    // The largest wait between the read and the run of the commands sent in [fromMs, toMs).
+    int maxWait(int fromMs, int toMs) const {
+        int w = 0;
+        for (int t = (fromMs + 7) / 8 * 8; t < toMs; t += 8) w = std::max(w, sentAt(t).ran - sentAt(t).read);
+        return w;
+    }
+};
+template <class OpenAt, class Buttons>
+ActionRun runActions(int toMs, OpenAt openAt, Buttons buttons, int actionTailMs = CommandPlayout::kActionTailMs) {
+    ActionRun r;
+    CommandPlayout p;
+    p.actionTailMs = actionTailMs;
+    std::vector<int> arrival;
+    for (int t = 0; t < toMs; t += 8) {
+        ActionRun::Cmd c;
+        c.time = t - 60, c.buttons = buttons(t);
+        r.cmds.push_back(c);
+        arrival.push_back(std::max(t + 2, int(openAt(t + 2))));
+    }
+    size_t next = 0;
+    int lastRun = -61, lastAtFrame = -61;
+    std::vector<UserCmd> first;
+    for (int now = 0; now < toMs; now += 5) {
+        auto think = [&](const UserCmd& u) {
+            ActionRun::Cmd& c = r.cmds[size_t((u.serverTime + 60) / 8)];
+            r.inOrder = r.inOrder && u.serverTime > lastRun && c.ran < 0; // each once, none before an earlier one
+            c.ran = now;
+            lastRun = u.serverTime;
+        };
+        int released = 0;
+        for (; next < r.cmds.size() && arrival[next] <= now; ++next) { // one packet per command, read in order
+            UserCmd u;
+            u.serverTime = r.cmds[next].time, u.buttons = r.cmds[next].buttons;
+            r.cmds[next].read = now;
+            p.packet(now, u.serverTime);
+            const bool waits = p.accept(u, now, first);
+            released += int(first.size());
+            for (const UserCmd& w : first) think(w);
+            if (!waits) think(u);
+        }
+        for (const UserCmd& u : p.due(now)) think(u);
+        r.hold.push_back(p.holdMs());
+        r.released.push_back(released);
+        if (now % 50 == 0) {
+            r.advance.push_back(lastRun - lastAtFrame);
+            lastAtFrame = lastRun;
+        }
+    }
+    return r;
+}
+
+void playoutActionTests() {
+    // What an action is: one of the six buttons down, the command after it (the release), another weapon.
+    {
+        const UserCmd none;
+        CHECK(!CommandPlayout::isAction(none, none));
+        for (const int32_t bit : {0x1, 0x4, 0x8, 0x20, 0x10000, 0x20000}) { // attack, melee, use, use / reload, frag, smoke
+            UserCmd down;
+            down.buttons = bit | 0x1400; // with the sights up, in a jump
+            CHECK(CommandPlayout::isAction(down, none) && CommandPlayout::isAction(down, down) && CommandPlayout::isAction(none, down));
+        }
+        for (const int32_t bit : {0x2, 0x10, 0x40, 0x80, 0x100, 0x200, 0x400, 0x1000, 0x2000, 0x4000, 0x8000}) { // reload, lean, stance, jump, sights ...
+            UserCmd down;
+            down.buttons = bit;
+            CHECK(!CommandPlayout::isAction(down, none) && !CommandPlayout::isAction(down, down) && !CommandPlayout::isAction(none, down));
+        }
+        UserCmd rifle, pistol;
+        rifle.weapon = 3, pistol.weapon = 5;
+        CHECK(CommandPlayout::isAction(pistol, rifle) && !CommandPlayout::isAction(rifle, rifle));
+        UserCmd moved = rifle; // the walk, the view and the byte after the weapon are no action
+        moved.serverTime = 50, moved.forwardmove = 127, moved.rightmove = -127, moved.angles[0] = 300, moved.angles[1] = 9000, moved.offhand = 9;
+        CHECK(!CommandPlayout::isAction(moved, rifle));
+    }
+    const auto spikes = [](int at) { return at % 500 < 85 ? at - at % 500 + 85 : at; }; // 85 ms dark out of every 500 ms
+    const auto tapAt = [](int tap) { return [tap](int t) { return t == tap ? 1 : 0; }; };
+    const auto ceil5 = [](int ms) { return (ms + 4) / 5 * 5; };
+    // A shot under a full hold. The commands before it were waiting about 85 ms; the shot's command is read at 6405.
+    {
+        const ActionRun r = runActions(9000, spikes, tapAt(6400));
+        CHECK(r.inOrder);
+        CHECK(r.hold[6400 / 5] >= 60 && r.maxWait(6100, 6300) >= 60); // held like every command before
+        const ActionRun::Cmd& shot = r.sentAt(6400);
+        // The flush and the order: the waiting commands run at that read, the shot behind them (inOrder), nothing waits.
+        CHECK(shot.read == 6405 && shot.ran == 6405);
+        CHECK(r.released[6405 / 5] >= 5);
+        for (int t = 0; t < 6400; t += 8) CHECK(r.sentAt(t).ran >= 0 && r.sentAt(t).ran <= 6405);
+        CHECK(r.hold[6405 / 5] == 0);
+        // The tail: the release (read at 6410) is the last action, so until 6710 every command runs when it is read,
+        // also the ones the dark stretch from 6500 held back until 6585, although the path is as bursty as before.
+        CHECK(r.sentAt(6408).ran == r.sentAt(6408).read);
+        CHECK(r.maxWait(6400, 6700) == 0);
+        CHECK(r.sentAt(6504).read == 6585 && r.sentAt(6504).ran == 6585);
+        for (int now = 6405; now < 6710; now += 5) CHECK(r.hold[size_t(now / 5)] == 0 && (now == 6405 || r.released[size_t(now / 5)] == 0));
+        // The return: after the tail the hold comes back for the stretch that came late after the shot, from 0, by
+        // at most half of the real time (3 ms per read of 5 ms), and is back at its size 200 ms later ...
+        CHECK(r.hold[6710 / 5] <= 3);
+        for (int now = 6710; now < 7000; now += 5) CHECK(r.hold[size_t(now / 5)] >= r.hold[size_t(now / 5) - 1] && r.hold[size_t(now / 5)] - r.hold[size_t(now / 5) - 1] <= 3);
+        CHECK(r.hold[6950 / 5] >= 60 && r.hold[6950 / 5] <= 100);
+        // ... while the player keeps moving: at half his pace at the least, never more than a frame's worth.
+        for (int f = 6750 / 50; f <= 7000 / 50; ++f) CHECK(r.advance[size_t(f)] >= 20 && r.advance[size_t(f)] <= 60);
+        // Then he is held as before the shot: every frame a frame's worth, through the dark stretches as well.
+        CHECK(r.maxWait(7200, 8900) >= 60);
+        for (int f = 7300 / 50; f < 8900 / 50; ++f) CHECK(r.advance[size_t(f)] >= 40 && r.advance[size_t(f)] <= 60);
+        std::printf("a shot under a hold of %d ms: %d waiting commands ran before it at its read; hold 0 for the tail, back at %d ms 240 ms after it\n",
+                    r.hold[6400 / 5], r.released[6405 / 5], r.hold[6950 / 5]);
+    }
+    // The same press with the rule off (actionTailMs < 0, IW2_CMD_ACTION=-1): it waits like the commands around it.
+    {
+        const ActionRun r = runActions(9000, spikes, tapAt(6400), -1);
+        CHECK(r.inOrder && r.sentAt(6400).ran - r.sentAt(6400).read >= 60 && r.released[6405 / 5] == 0);
+    }
+    // Shots in a row 250 ms apart are one release: the hold does not come back between them (each is inside the tail
+    // of the one before), so only the first lets waiting commands go; 300 ms after the last one it may.
+    {
+        const ActionRun r = runActions(9000, spikes, [](int t) { return t == 6400 || t == 6648 || t == 6896 || t == 7144 ? 1 : 0; });
+        CHECK(r.inOrder && r.released[6405 / 5] >= 5);
+        for (int now = 6410; now < 7450; now += 5) CHECK(r.hold[size_t(now / 5)] == 0 && r.released[size_t(now / 5)] == 0);
+        CHECK(r.maxWait(6400, 7440) == 0);
+        CHECK(r.hold[7700 / 5] >= 60);
+    }
+    // A tail of 0: only the commands with the action run at once; the next movement command may wait again.
+    {
+        const ActionRun r = runActions(9000, spikes, tapAt(6480), 0);
+        CHECK(r.inOrder && r.sentAt(6480).ran == r.sentAt(6480).read && r.sentAt(6488).ran == r.sentAt(6488).read);
+        CHECK(r.hold[6700 / 5] >= 60); // back for the stretch from 6500, without the wait of the tail
+    }
+    // The path gets even at 8000. Without a shot the hold stays for as long as the window remembers the dark stretches
+    // and then runs down; a shot at 8100 ends it at once and for good: no packet comes late after it, so nothing comes
+    // back that the next shot would have to let go (the player would slow down and step forward with every shot).
+    {
+        const auto until8000 = [&](int at) { return at < 8000 ? spikes(at) : at; };
+        const ActionRun quiet = runActions(12000, until8000, [](int) { return 0; });
+        CHECK(quiet.hold[8400 / 5] >= 60 && quiet.hold[9000 / 5] >= 20 && quiet.hold[11900 / 5] == 0);
+        const ActionRun r = runActions(12000, until8000, [](int t) { return t == 8104 || t == 8504 || t == 9304 ? 1 : 0; });
+        CHECK(r.inOrder && r.released[ceil5(8106) / 5] >= 5);
+        for (int now = ceil5(8106); now < 12000; now += 5) CHECK(r.hold[size_t(now / 5)] == 0 && (now == ceil5(8106) || r.released[size_t(now / 5)] == 0));
+        CHECK(r.maxWait(8104, 11990) == 0);
+        for (int f = 8200 / 50; f < 12000 / 50; ++f) CHECK(r.advance[size_t(f)] >= 40 && r.advance[size_t(f)] <= 60);
+    }
+    // Scan storms with a shot every 400 ms (the walking player fires a self-loading rifle): no shot waits, every command
+    // runs once and in order, and outside the storms he moves as evenly as without the hold. With the rule off most
+    // shots of the storms and of the seconds after them wait.
+    {
+        const StormPlayout quiet = runPlayoutStorm(50, 30000, 30000);
+        const StormPlayout fire = runPlayoutStorm(50, 30000, 30000, 400);
+        const StormPlayout before = runPlayoutStorm(50, 30000, 30000, 400, -1);
+        const StormPlayout plain = runPlayoutStorm(1 << 30, 30000, 30000);
+        std::printf("scan storms, a shot every 400 ms: %d shots; rule off: %d held, %d starved frames, %d backlogs; rule on: %d held, %d releases "
+                    "(%d commands at most), %d starved, %d backlogs, %d uneven frames outside the storms (%d without shots, %d without the hold)\n",
+                    fire.fired, before.firedHeld, before.starved, before.bursts, fire.firedHeld, fire.releases, fire.maxReleased, fire.starved,
+                    fire.bursts, fire.unevenOutside, quiet.unevenOutside, plain.unevenOutside);
+        CHECK(fire.fired >= 60 && fire.firedHeld == 0 && fire.inOrder && fire.ran == fire.sent);
+        CHECK(before.firedHeld * 2 > before.fired && before.inOrder && before.ran == before.sent);
+        CHECK(before.starved == quiet.starved && before.bursts == quiet.bursts && before.held == quiet.held); // the shots change nothing then
+        CHECK(fire.releases > 0 && fire.unevenOutside <= plain.unevenOutside + 2);
+        // The price: while he fires that fast he moves as the path delivers, as without the hold.
+        CHECK(fire.starved <= plain.starved && fire.bursts <= plain.bursts);
+        // A bolt rifle's pace (a shot every 1300 ms) leaves the hold most of its work between the shots.
+        const StormPlayout bolt = runPlayoutStorm(50, 30000, 30000, 1300);
+        std::printf("scan storms, a shot every 1300 ms: %d shots, %d held, %d releases, %d starved, %d backlogs, %d frames with a hold\n", bolt.fired,
+                    bolt.firedHeld, bolt.releases, bolt.starved, bolt.bursts, bolt.held);
+        CHECK(bolt.firedHeld == 0 && bolt.inOrder && bolt.ran == bolt.sent);
+        CHECK(bolt.held * 2 > quiet.held && bolt.starved * 2 < plain.starved + quiet.starved);
+        // Shots 250 ms apart: with the tail of 300 ms the hold stays off between them; without a tail it comes back
+        // and is let go again more than twice as often.
+        const StormPlayout fast = runPlayoutStorm(50, 30000, 30000, 250), fastNoTail = runPlayoutStorm(50, 30000, 30000, 250, 0);
+        std::printf("scan storms, a shot every 250 ms: %d releases with the tail, %d without\n", fast.releases, fastNoTail.releases);
+        CHECK(fast.firedHeld == 0 && fastNoTail.firedHeld == 0 && fast.releases * 2 < fastNoTail.releases);
+        // What the tail's length does (the table of docs/spec/net.md): per pace of fire and tail, the frames without
+        // commands and the times an action let waiting commands go. Whatever the tail, no shot waits.
+        for (const int tap : {250, 400, 700, 1300}) {
+            std::printf("scan storms, a shot every %4d ms, tail: starved frames / releases:", tap);
+            for (const int tail : {0, 100, 200, 300, 500, 1000}) {
+                const StormPlayout t = runPlayoutStorm(50, 30000, 30000, tap, tail);
+                std::printf(" %d: %d / %d%s", tail, t.starved, t.releases, tail == 1000 ? "\n" : ",");
+                CHECK(t.firedHeld == 0 && t.inOrder && t.ran == t.sent && t.starved <= plain.starved && t.starved >= quiet.starved);
+            }
+        }
+    }
+}
+
+// The same through the server itself (Server::parseMove and its hold): a network client whose datagrams to the server
+// pass a path of the in-memory network that keeps them back for 85 ms out of every 500 ms and can lose one. The game
+// notes every command it is given with the time.
+struct HeldPath {
+    UdpSocket front, back; // the client talks to front, back to the server
+    NetAddress server, client;
+    bool haveClient = false;
+    bool loseNext = false; // the next datagram towards the server is lost
+    std::vector<std::pair<int64_t, std::vector<uint8_t>>> up; // towards the server: when the path lets it through
+    static int64_t opensAt(int64_t ms) { return ms % 500 < 85 ? ms - ms % 500 + 85 : ms; }
+    void pump(int64_t now) {
+        static uint8_t buf[0x10000];
+        NetAddress from;
+        for (int n; (n = front.receive(buf, sizeof buf, from, 0)) > 0;) {
+            client = from, haveClient = true;
+            if (std::exchange(loseNext, false)) continue;
+            up.emplace_back(opensAt(now), std::vector<uint8_t>(buf, buf + n));
+        }
+        size_t k = 0;
+        for (; k < up.size() && up[k].first <= now; ++k) back.sendTo(server, up[k].second.data(), int(up[k].second.size()));
+        up.erase(up.begin(), up.begin() + std::ptrdiff_t(k));
+        for (int n; (n = back.receive(buf, sizeof buf, from, 0)) > 0;)
+            if (haveClient) front.sendTo(client, buf, n);
+    }
+};
+struct ThinkGame : StubGame {
+    struct Think {
+        int time, buttons;
+        int64_t at;
+    };
+    const int64_t* now = nullptr;
+    std::vector<Think> log;
+    void clientThink(int slot, const UserCmd& cmd) override {
+        StubGame::clientThink(slot, cmd);
+        log.push_back({cmd.serverTime, cmd.buttons, *now});
+    }
+};
+
+void playoutServerTest() {
+    for (const bool rule : {true, false}) {
+        MemoryUdp network;
+        ThinkGame game;
+        Server server(game, 11);
+        server.maxClients = 4;
+        server.serverId = 77;
+        if (!rule) server.commandActionTailMs = -1; // IW2_CMD_ACTION=-1
+        if (!server.open(0)) return;
+        HeldPath path;
+        CHECK(path.front.open(0x7f000001, 0) && path.back.open(0x7f000001, 0));
+        NetAddress::parse("127.0.0.1:" + std::to_string(server.port()), path.server, 28960);
+        NetAddress addr;
+        NetAddress::parse("127.0.0.1:" + std::to_string(path.front.localPort()), addr, 28960);
+        GameClient client;
+        client.name = "walker";
+        int64_t now = 10000;
+        game.now = &now;
+        CHECK(client.connect(addr, now));
+        // The client sends a command every 8 ms (command time = real time - 60); the attack button is down in the
+        // commands sent at the times of `shots`, and the datagram sent at a time of `lost` does not arrive.
+        const std::vector<int64_t> shots = {16400, 18400}, lost = {18392};
+        int sent = 0;
+        auto run = [&](int64_t until) {
+            while (now < until) {
+                ++now;
+                client.poll(now, 0);
+                if (client.state() >= ClientState::Primed && now % 8 == 0) {
+                    UserCmd u;
+                    u.serverTime = int(now) - 60;
+                    u.forwardmove = 127;
+                    u.buttons = std::count(shots.begin(), shots.end(), now) ? 1 : 0;
+                    path.loseNext = std::count(lost.begin(), lost.end(), now) != 0;
+                    client.sendCommand(u, now);
+                    ++sent;
+                }
+                path.pump(now);
+                server.poll(now, 0);
+                path.pump(now);
+            }
+        };
+        const CommandPlayout& playout = server.client(0).playout;
+        // When the game was given the command sent at that time (-1: not yet).
+        auto ranAt = [&](int64_t sentMs) {
+            for (const auto& t : game.log)
+                if (t.time == int(sentMs) - 60) return t.at;
+            return int64_t(-1);
+        };
+        auto inOrder = [&] {
+            for (size_t i = 1; i < game.log.size(); ++i)
+                if (game.log[i].time <= game.log[i - 1].time) return false;
+            return true;
+        };
+        run(16399);
+        CHECK(client.state() == ClientState::Active);
+        // Walking through the dark stretches: held by about their length.
+        CHECK(playout.holdMs() >= 60 && playout.waiting() >= 5);
+        CHECK(ranAt(16200) - 16200 >= 60);
+        const size_t waiting = playout.waiting();
+        run(16400); // the shot's packet is read
+        if (rule) {
+            // The waiting commands ran in that read, in order, the shot last; nothing waits and the hold is off.
+            CHECK(game.log.size() == size_t(sent) && inOrder());
+            CHECK(game.log.back().time == 16340 && game.log.back().buttons == 1 && game.log.back().at == 16400);
+            for (size_t i = 0; i <= waiting; ++i) CHECK(game.log[game.log.size() - 1 - i].at == 16400);
+            CHECK(playout.waiting() == 0 && playout.holdMs() == 0);
+            // The tail: every command runs when its packet is read, the ones of the dark stretch from 16500 at 16585.
+            run(16700);
+            for (int64_t t = 16408; t <= 16696; t += 8) CHECK(ranAt(t) == HeldPath::opensAt(t));
+            CHECK(ranAt(16504) == 16585 && playout.holdMs() == 0);
+            // The return of the hold, for that stretch: from nothing, at most half of the real time.
+            run(16712);
+            CHECK(playout.holdMs() <= 4);
+            run(16960);
+            CHECK(playout.holdMs() >= 60 && playout.holdMs() <= 100);
+            run(18399);
+            CHECK(ranAt(18200) - 18200 >= 60 && playout.waiting() >= 5);
+            // A packet with two new commands (the one before it was lost): the movement command, then the shot, both
+            // behind the waiting ones in that read.
+            run(18400);
+            CHECK(game.log.size() == size_t(sent) && inOrder() && playout.waiting() == 0);
+            CHECK(ranAt(18392) == 18400 && game.log.back().time == 18340 && game.log.back().at == 18400);
+        } else {
+            // The rule off: the shot waits behind the others for the hold.
+            CHECK(game.log.back().time != 16340 && playout.waiting() == waiting + 1);
+            run(16600);
+            CHECK(inOrder() && ranAt(16400) - 16400 >= 60);
+        }
+        run(19090); // (the path is open: nothing on its way)
+        CHECK(path.up.empty() && inOrder() && game.log.size() + playout.waiting() == size_t(sent));
+        std::printf("server, a shot of a held client with the rule %s: its command ran %lld ms after its packet was read\n", rule ? "on" : "off",
+                    static_cast<long long>(ranAt(16400) - 16400));
+        client.disconnect();
     }
 }
 
@@ -624,6 +980,7 @@ int main() {
     listenTimeJumpTest();
     baselineOnceTest();
     playoutTests();
+    playoutServerTest();
     snapshotRateTest();
     MemoryUdp network;
     StubGame game;

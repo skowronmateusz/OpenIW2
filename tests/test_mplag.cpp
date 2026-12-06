@@ -25,6 +25,11 @@
 // relay mode. The server's NETTRACE
 // counters (docs/debug-flags.md) are printed. The evenness checks (loopback, spike) leave out the second after each
 // stall of the machine (this process or the server descheduled, see kStallMs): on a busy machine they measured it.
+// IW2_LAG_HITMARK=1 (ctest mplag_hitmark, profile scan: the storms on the shooter's path) is another run: B taps a
+// self-loading rifle every 400 ms, sights up, at the walking A, who cannot die. It fails when B's hit marker comes late
+// after the press (kMaxMarkerP50 / kMaxMarkerP90), when the server held a command with the attack button, or when a
+// hit of the server has no marker in B's snapshots (docs/spec/net.md section 10 "Commands on a bursty path", actions
+// are not held); the movement checks are left to the other runs.
 //
 // Environment: IW2_MAIN (required), IW2_LAG_SERVER (the iw2server binary, set by CMake); docs/debug-flags.md lists the
 // IW2_LAG_* options.
@@ -56,7 +61,9 @@
 #include "game/pmove.h"
 #include "game/world.h"
 #include "net/gameclient.h"
+#include "net/netfields.h"
 #include "net/oob.h"
+#include "net/playerstate.h"
 #include "net/udp.h"
 #include "netgame/netcombat.h"
 #include "netgame/netmove.h"
@@ -75,6 +82,9 @@ constexpr float kDrawnJump = 2.5f; // B draws A moved by more than this in one f
                                    // longer frame of a busy machine)
 constexpr int kMaxDrawnJumps = 3;  // profile spike, per 10 s
 constexpr int kMaxScanStandPercent = 6;  // profile scan: frames in which B draws the walking A without a move
+// IW2_LAG_HITMARK: B's attack press to the frame that shows the hit marker, ms (profile scan; with every command of the
+// storms held the two were about 115 and 210).
+constexpr int kMaxMarkerP50 = 45, kMaxMarkerP90 = 160;
 
 // A stall of the machine: a loop iteration of this process (it aims at its frame time, 8 ms) or a game frame of the
 // server (IW2_NET_TRACE=2 `NETTRACE frame ... late=`) that came more than kStallMs late. This process runs both clients
@@ -113,6 +123,7 @@ struct ServerProcess {
     std::vector<std::string> status;  // lines after a status command
     bool collect = false;
     std::map<std::string, int> trace;
+    int shotsHeld = 0;       // `NETTRACE shot` lines of an attack press that waited in the command hold
     int64_t lateFrameMs = 0; // when a frame of the server more than kStallMs late was read
     void command(const std::string& l) {
         const std::string t = l + "\n";
@@ -161,6 +172,7 @@ struct ServerProcess {
             if (l.rfind("NETTRACE ", 0) == 0) {
                 const std::string kind = l.substr(9, l.find(' ', 9) - 9);
                 ++trace[kind];
+                if (kind == "shot" && l.find(", held") != std::string::npos) ++shotsHeld;
                 if (kind == "frame") { // IW2_NET_TRACE=2: a frame of the server that ran late (a stall of its process)
                     const auto at = l.find(" late=");
                     if (at != std::string::npos && std::atoll(l.c_str() + at + 6) > kStallMs) lateFrameMs = nowMs();
@@ -361,6 +373,7 @@ struct NetClient {
     std::map<std::string, std::string> cvars;
     std::map<int, game::Vec> predicted;  // command time -> predicted origin after it
     float yaw = 0;
+    float pitch = 0; // B with IW2_LAG_BAIM: at the middle of A's body
     int lastSnapMsg = -1;
     int lastSnapTime = 0;
     netgame::NetWeaponSelection selection;  // IW2_LAG_ASWITCH
@@ -402,6 +415,39 @@ void loadLevel(NetClient& c) {
         return an && !an->looping ? an->length() : 0.0f;
     };
 }
+
+// The hit marker in a snapshot's player state: the gametype's damage feedback element, a script HUD element whose fade
+// from 1 to 0 starts again with every hit the server counted (_damagefeedback.gsc:25). Returns the fade's start (server
+// time); 0: the element is not there or has never faded.
+int markerFadeStart(const net::ClientSnapshot& s, const std::map<int, std::string>& configstrings) {
+    auto word = [&](int off) {
+        int32_t v = 0;
+        std::memcpy(&v, s.ps.data() + off, 4);
+        return v;
+    };
+    for (const int base : {net::kPsArchivalHudElemsOffset, net::kPsHudElemsOffset})
+        for (int i = 0; i < net::kPsHudElemCount; ++i) {
+            const int at = base + i * net::kHudElemSize;
+            if (at + net::kHudElemSize > int(s.ps.size()) || word(at) == 0) break; // type 0 ends the array
+            const int material = word(at + 60);
+            const auto cs = material > 0 ? configstrings.find(netgame::kMaterialConfigstrings + material - 1) : configstrings.end();
+            if (cs != configstrings.end() && cs->second == "damage_feedback") return word(at + 40);
+        }
+    return 0;
+}
+
+// IW2_LAG_HITMARK: B's presses against its hit markers. A marker is a new fade start in B's snapshots; it is shown by
+// the frame that reads that snapshot (RemoteView::apply puts the element into the view world in the same frame). The
+// hit's sound comes as a reliable server command (`s`, the alias MP_hit_alert; _damagefeedback.gsc:32) once per hit
+// the server counted and cannot be lost, so the sounds are the server's hits.
+struct HitMarks {
+    int presses = 0, markers = 0, sounds = 0, leftOut = 0;
+    std::vector<int> delay; // press -> the frame with the marker, ms of wall time
+    int64_t pressMs = -1;   // the last press; taken by the first marker after it
+    bool pressSettled = false;
+    int lastMsg = -1, fade = 0;
+    bool haveFade = false;
+};
 
 // How far a track falls back from the furthest point it reached along the walk direction in the current leg (a
 // rubber band, however many frames it is drawn over).
@@ -487,6 +533,8 @@ struct Run {
     std::deque<std::pair<int, int64_t>> bPresses; // B's fire presses: command time, wall time
     bool bPrevBtn = false;
     int64_t bTapNext = 0; // IW2_LAG_BTAP
+    int64_t aTapNext = 0; // IW2_LAG_AFIRE
+    HitMarks hit;         // IW2_LAG_HITMARK
     int bSeq = -1, shotCmd = 0;
     int64_t shotWall = 0, deathShotWall = 0, aDamageWall = 0;
     bool aDamageKilled = false; // the press of B's last fired shot; of the shot that killed A // B's command time -> wall time sent
@@ -521,6 +569,10 @@ struct Run {
             const auto tok = net::tokenize(sc);
             if (tok.empty() || tok[0].size() != 1) continue;
             if (tok[0][0] == 'a') ++gSelectCommands;
+            if (tok[0][0] == 's' && tok.size() >= 2 && c.name == "lagB") { // a local sound: the hit's alert (HitMarks)
+                const auto cs = c.gc->configstrings.find(netgame::kSoundConfigstrings - 1 + std::atoi(tok[1].c_str()));
+                if (cs != c.gc->configstrings.end() && cs->second == "MP_hit_alert") ++hit.sounds;
+            }
             if (tok[0][0] == 'a' && !std::getenv("IW2_LAG_OLDSELECT")) netgame::NetWeaponSelection::serverCommand(tok, c.gc->configstrings, c.select);
             if (tok[0][0] == 't' && tok.size() >= 2) {
                 const auto cs = c.gc->configstrings.find(netgame::kMenuConfigstrings + std::atoi(tok[1].c_str()));
@@ -538,6 +590,9 @@ struct Run {
         c.answeredMenu = top;
         if (top.rfind("serverinfo_", 0) == 0) respondMenu(c, "close");
         else if (top.rfind("team_", 0) == 0) respondMenu(c, "autoassign");
+        // IW2_LAG_BSEMI: B takes the side's self-loading rifle (a shot per tap without the bolt's wait).
+        else if (top.rfind("weapon_", 0) == 0 && c.name == "lagB" && std::getenv("IW2_LAG_BSEMI"))
+            respondMenu(c, top == "weapon_german" ? "g43_mp" : top == "weapon_russian" ? "SVT40_mp" : "m1garand_mp");
         else if (top.rfind("weapon_", 0) == 0) respondMenu(c, top == "weapon_german" ? "kar98k_mp" : top == "weapon_russian" ? "mosin_nagant_mp" : top == "weapon_british" ? "enfield_mp" : "m1garand_mp");
     }
 
@@ -558,6 +613,24 @@ struct Run {
         for (const auto& [n, val] : netgame::RemoteView::syncedDvars(c.gc->configstrings)) c.view->cvars[n] = val;
         const net::ClientSnapshot* last = c.gc->latest();
         if (last) c.rv.apply(*c.view, *last, c.gc->configstrings, c.gc->clientNum, c.view->timeMs(), nullptr);
+        // B's hit marker (HitMarks): every snapshot read since the last frame, for a new fade start.
+        if (i == 1 && last)
+            for (const net::ClientSnapshot* sn : c.gc->snapshotsFrom(-1e18)) {
+                if (!sn->valid || (hit.lastMsg >= 0 && sn->messageNum <= hit.lastMsg && hit.lastMsg - sn->messageNum < 1000)) continue;
+                hit.lastMsg = sn->messageNum;
+                if (netgame::RemoteView::following(*sn)) continue; // another client's elements (a killcam)
+                const int fade = markerFadeStart(*sn, c.gc->configstrings);
+                if (std::exchange(hit.haveFade, true) && fade == hit.fade) continue;
+                hit.fade = fade;
+                if (fade == 0) continue;
+                ++hit.markers;
+                // Timed against the press before it; not after a stall of the machine (as the evenness checks).
+                if (hit.pressMs < 0 || now - hit.pressMs > 1500) continue;
+                if (hit.pressSettled && stalledMs < hit.pressMs) hit.delay.push_back(int(now - hit.pressMs));
+                else ++hit.leftOut;
+                if (std::getenv("IW2_LAG_TRACE")) std::printf("marker t=%lld fade start %d, %lld ms after the press\n", (long long)netNow, fade, (long long)(now - hit.pressMs));
+                hit.pressMs = -1;
+            }
         c.view->frame();
         (void)c.view->takeMpObituaries();
         (void)c.view->takeFxEvents();
@@ -623,9 +696,13 @@ struct Run {
             btn = 0;
             if (gFireOn && now >= bTapNext) btn = 1, bTapNext = now + bTap;
         }
+        // IW2_LAG_BADS: B aims down the sights while measuring (no hip spread: the bullet goes where B aims).
+        static const bool bAds = std::getenv("IW2_LAG_BADS") != nullptr;
+        const uint32_t adsBtn = bAds && gFireOn && i == 1 ? game::Button::Ads : 0u;
         if (i == 1 && btn && (!hitPressMs || now - hitPressMs > 1500)) hitPressMs = now, hitPressCmd = clientTime;
         if (i == 1) {
             if (btn && !bPrevBtn) bPresses.emplace_back(clientTime, now);
+            if (btn && !bPrevBtn) ++hit.presses, hit.pressMs = now, hit.pressSettled = settled(now);
             bPrevBtn = btn != 0;
             while (bPresses.size() > 64) bPresses.pop_front();
         }
@@ -647,6 +724,14 @@ struct Run {
         // second use press to the snapshot without the turret bits.
         uint32_t aBtn = 0;
         float aPitch = 0;
+        // IW2_LAG_AFIRE=<ms>: the walking A presses attack while measuring, in one command every that many ms (0: held
+        // down), so its commands carry an action (what the server's command hold does with a client that fires).
+        static const char* aFire = std::getenv("IW2_LAG_AFIRE");
+        if (aFire && i == 0 && gFireOn && c.menuStack.empty()) {
+            const int every = std::atoi(aFire);
+            if (every <= 0) aBtn = 1;
+            else if (now >= aTapNext) aBtn = 1, aTapNext = now + every;
+        }
         static const char* turretSpec = std::getenv("IW2_LAG_TURRET");
         if (turretSpec && i == 0) {
             float ty = 0, tp = 0;
@@ -684,7 +769,7 @@ struct Run {
                 if (ph > 6000) turretPhaseMs = 0, useSeenMs = firePressMs = fireSeenMs = offPressMs = offSeenMs = 0;
             }
         }
-        net::UserCmd uc = netgame::makeUserCmd(clientTime, btn | aBtn, fwd, 0, aPitch, c.yaw, weaponByte);
+        net::UserCmd uc = netgame::makeUserCmd(clientTime, btn | aBtn | adsBtn, fwd, 0, i == 1 ? c.pitch : aPitch, c.yaw, weaponByte);
         if (const net::ClientSnapshot* ds = c.gc->latest()) {
             const netgame::PsFields df = netgame::readPs(ds->ps);
             for (int k = 0; k < 3; ++k) uc.angles[k] = (uc.angles[k] - df.deltaAngles[k]) & 0xffff;
@@ -934,8 +1019,8 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
     Run run(vfs);
     run.addClient("lagA", relay.addLink());
     const uint16_t portB = relay.addLink();
-    const int64_t deadline = nowMs() + 90000;
-    bool ok = true;
+    const int64_t deadline = nowMs() + std::max<int64_t>(90000, int64_t(seconds * 1000) + 60000);
+    bool ok = true, clientDropped = false;
     int64_t measureStart = 0, measureEnd = 0;
     while (nowMs() < deadline) {
         const int64_t now = nowMs();
@@ -974,10 +1059,14 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
             if (std::getenv("IW2_LAG_BAIM") && run.haveOther) { // B faces A (and walks at it with IW2_LAG_BWALK)
                 const auto& me = run.clients[1]->ps.origin;
                 run.clients[1]->yaw = std::atan2(run.lastOther[1] - me[1], run.lastOther[0] - me[0]) * 180.0f / float(M_PI);
+                // ... at the middle of his body from B's eye (60 above its origin); a positive pitch looks down.
+                run.clients[1]->pitch = -std::atan2(run.lastOther[2] + 36.0f - (me[2] + 60.0f), std::hypot(run.lastOther[0] - me[0], run.lastOther[1] - me[1])) * 180.0f / float(M_PI);
             }
             run.frame(1, bWalk && measureStart ? 1.0f : 0.0f, measuring, now);
         }
-        if (measureStart && now >= measureEnd) break;
+        // (The hit marker run goes on for a second without shots: the last hit's marker and its sound are on their way.)
+        static const bool hitmarkRun = std::getenv("IW2_LAG_HITMARK") != nullptr;
+        if (measureStart && now >= measureEnd + (hitmarkRun ? 1000 : 0)) break;
         // The server's ping of both clients (status) half way through.
         if (measureStart && !server.collect && now > measureStart + int64_t(seconds * 500)) {
             server.collect = true;
@@ -990,7 +1079,7 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
             std::cerr << "relay " << relay.sent << " queued " << relay.queue.size() << " port " << server.port << "; a client dropped:";
             for (const auto& c : run.clients) std::cerr << " [" << c->gc->error << "]";  // the second client may not have joined yet
             std::cerr << "\n";
-            ok = false;
+            ok = false, clientDropped = true;
             break;
         }
         // About 125 frames a second, the relay pumped in between.
@@ -1161,6 +1250,39 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
         std::printf("%s: selection commands from the server: %d\n", prof.name.c_str(), gSelectCommands);
         if (!ok) std::printf("FAIL %s: no weapon change pressed or no selection command (the spawn weapon) received\n", prof.name.c_str());
     }
+    if (std::getenv("IW2_LAG_HITMARK")) {
+        // The hit marker run checks only the marker (docs/spec/net.md section 10 "Commands on a bursty path", actions
+        // are not held): its result replaces the others.
+        const HitMarks& h = run.hit;
+        std::vector<int> d = h.delay;
+        std::sort(d.begin(), d.end());
+        const int p50 = d.empty() ? -1 : d[d.size() / 2], p90 = d.empty() ? -1 : d[std::min(d.size() - 1, d.size() * 9 / 10)];
+        std::printf("%s: hit marker: %d presses, %d hits of the server (hit sounds), %d markers in B's snapshots; press to the frame with the marker: "
+                    "%zu timed (%d left out after stalls), p50 %d ms, p90 %d ms, max %d ms; attack presses the server read %d, held %d\n",
+                    prof.name.c_str(), h.presses, h.sounds, h.markers, d.size(), h.leftOut, p50, p90, d.empty() ? -1 : d.back(), server.trace["shot"],
+                    server.shotsHeld);
+        if ((!ok && !clientDropped) || notJudged) std::printf("%s: (the movement checks above are not part of the hit marker run's result)\n", prof.name.c_str());
+        ok = !clientDropped, notJudged = false;
+        const size_t need = size_t(seconds * 0.5); // about 1.1 hits a second on an idle machine
+        if (d.size() < need && h.leftOut > 0) {
+            std::printf("%s: too few hits away from the machine's stalls: the hit marker is not judged in this run\n", prof.name.c_str());
+            notJudged = true;
+        } else if (d.size() < need) {
+            std::printf("FAIL %s: too few hits\n", prof.name.c_str());
+            ok = false;
+        } else if (p50 > kMaxMarkerP50 || p90 > kMaxMarkerP90) {
+            std::printf("FAIL %s: the hit marker comes late after the press (limits: p50 %d ms, p90 %d ms)\n", prof.name.c_str(), kMaxMarkerP50, kMaxMarkerP90);
+            ok = false;
+        }
+        if (server.shotsHeld > 0 || server.trace["shot"] == 0) {
+            std::printf("FAIL %s: the server held a command with the attack button (or traced none)\n", prof.name.c_str());
+            ok = false;
+        }
+        if (h.markers != h.sounds) {
+            std::printf("FAIL %s: the server's hits and the markers in B's snapshots differ\n", prof.name.c_str());
+            ok = false;
+        }
+    }
     if (s.presses > 0) {
         std::printf("%s: A's weapon: %d presses, %d selection changes without a press, %d weapon changes in the snapshots\n", prof.name.c_str(), s.presses, s.selectFlips, s.serverWeaponChanges);
         if (s.selectFlips > 0) {
@@ -1182,6 +1304,14 @@ int main() {
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    // IW2_LAG_HITMARK: B taps a self-loading rifle every 400 ms, sights up, aimed at A; the server (which gets this
+    // environment) keeps A alive and puts the two in sight of each other on the default map, A's walk across B's view.
+    if (std::getenv("IW2_LAG_HITMARK")) {
+        for (const char* on : {"IW2_LAG_BFIRE", "IW2_LAG_BAIM", "IW2_LAG_BSEMI", "IW2_LAG_BADS"}) setenv(on, "1", 0);
+        setenv("IW2_LAG_BTAP", "400", 0);
+        setenv("IW2_MP_DEMIGOD", "lagA", 0);
+        setenv("IW2_MP_PLACE", "lagA=1234,2433,111;lagB=1000,2233,111", 0);
+    }
     fs::Vfs vfs;
     vfs.mountDirectory(mainDir);
     gStart = nowMs();

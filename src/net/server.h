@@ -139,6 +139,9 @@ public:
     // Commands of a client on a bursty path run on an even schedule (docs/spec/net.md section 10 "Commands on a bursty
     // path"); false (IW2_CMD_PLAIN=1): every command runs when its packet is read, as in the original.
     bool commandPlayout = true;
+    // ... except the commands that carry an action, and every command for this long after one ("Actions are not
+    // held" in that section). Negative (IW2_CMD_ACTION=-1): they wait like the others, the rule before.
+    int commandActionTailMs = CommandPlayout::kActionTailMs;
     int checksumFeed = 0;
     int serverId = 0;            // low byte of sv_serverid in configstring 1
     // Snapshot flags: 4 on the first map (observed with the 1.3 server); flipped on every new map as the classic

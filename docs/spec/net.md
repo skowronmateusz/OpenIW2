@@ -785,10 +785,12 @@ drawn on the client's clock: his shots and their hits, a kill, a turret he uses 
 from a client on the internet against a dedicated server on a home connection whose ping varied a lot (5 to 200 ms,
 38 ms on average): the server held that client's commands, so his command was acknowledged 215 ms after it was sent
 at the median (49 ms with `IW2_CMD_PLAIN=1`), and his clock drew the other players 160 to 174 ms before the newest
-snapshot (57 ms with `IW2_CLOCK_PLAIN=1`). The two add up for a shot: the server runs it later by the hold, and the
+snapshot (57 ms with `IW2_CLOCK_PLAIN=1`). The two added up for a shot: the server ran it later by the hold, and the
 client draws its result later by the window. So both are limited now: the window never puts the clock more than 100 ms
 (`ClientClock::maxBehindMs`) behind the window's least delayed snapshot, and the hold never exceeds 100 ms
-(`CommandPlayout::maxHoldMs`, 250 before). 100 ms keeps the spikes of 85 ms (the measured radio path) smooth: the
+(`CommandPlayout::maxHoldMs`, 250 before). Since then the hold has been taken out of a shot, a use and a grenade
+altogether (section 10, "Actions are not held"); its limit is now the limit of how much later the others see his
+movement. 100 ms keeps the spikes of 85 ms (the measured radio path) smooth: the
 `spike` and `radio` relay profiles still pass and the clock never stands or leaps; the 220 ms dark stretches out of
 every 520 ms are only partly smoothed: the clock runs past the newest snapshot in 130 of 750 frames there (112 with
 the plain rule, none without the limit) and the hold covers 100 of the 220 ms. Against the same server, the client
@@ -957,7 +959,8 @@ by the size of his late stretches and runs them on an even schedule.
   bursty one (1 to 3 holds per 10 s with the process stopped for 20 to 80 ms every 0.2 to 1 s; none since). Otherwise, and for every client with `IW2_CMD_PLAIN=1` in the server's environment,
   the commands run on arrival as in the original.
 - While the path is bursty the accepted commands (the command loop's tests are made on arrival) wait in the client's
-  queue. Before each game frame the server runs those whose time is not after `frame time - least delay - hold`
+  queue, all but those that carry an action ("Actions are not held" below). Before each game frame the server runs
+  those whose time is not after `frame time - least delay - hold`
   (the least delay of the last 500 ms). The hold moves towards the largest lateness in the window (100 ms at most, see
   "Limits" below; 250 before): up by at most half of the
   real time that passes, down by a tenth, so the player is never stopped or moved at once by the hold itself. When the
@@ -966,8 +969,10 @@ by the size of his late stretches and runs them on an even schedule.
   dropped client discard them. More than 64 waiting commands run at the next frame whatever their time (the limit of
   the hold at a high frame rate: a 1.3 client predicts from its last 128 commands; openiw2's client keeps 512).
 The player then moves the same distance in every snapshot, for every other client and for the server's own hit
-tests. The price is paid by the client on the bursty path: the server's state of him is older by the hold, so what he
-does takes effect that much later and he can be hit where he no longer sees himself, as with a higher ping. His own
+tests. The price is paid by the client on the bursty path: the server's place of him is older by the hold, so he can
+be hit where he no longer sees himself, as with a higher ping. What he does (a shot, a use, a grenade) is not kept
+back with his movement ("Actions are not held" below; until that rule every command waited and the answer to a shot
+came up to 100 ms later). His own
 view is not changed: the prediction starts from the snapshot's `commandTime` and replays the commands the server has
 not run, and the antilag rewinds to the command's own time. What he predicts against things that move (another
 player's body in his way) is run by the server that much later, against a later place of theirs, so a bump into
@@ -976,6 +981,103 @@ earlier build of the hold: 90 corrections over 1 unit, 30 units at most, against
 the runs where they did not meet). Not done on the watching client instead (drawing a player ahead along his velocity while his commands are missing):
 that draws him where the server does not have him, so shots at the drawn player miss, and it steps back when he
 turned or stopped in the late stretch.
+
+**Actions are not held** (`CommandPlayout::accept`, called by `Server::parseMove`). The hold is for the player's
+movement as the others see it. What he does is answered by the server, and no prediction replaces the answer: the
+hit of a shot is shown by the gametype's damage feedback element and its sound, both made in the command run that
+did the damage (`_damagefeedback.gsc:25-33`, started from the damage callback at `dm.gsc:274`); a use by the door, the
+gun or the item; a grenade by its flight. Held like the movement, a shot in a scan storm and in the up to 2.5 s after it
+(the window's 1.5 s and the second in which the hold runs down) ran up to 100 ms late, and its answer then often
+missed the stretch in which the radio was on its channel and waited for the next one.
+- A command carries an action when one of the buttons attack (0x1), melee (0x4), use (0x8), use / reload (0x20), frag
+  (0x10000) or smoke (0x20000) is down in it or was down in the command accepted before it (the release counts: a
+  held grenade leaves the hand with it), or when its weapon byte differs from that command's (a weapon change).
+  These are the buttons the server's weapon step and its use test read (src/netgame/netcombat.cpp).
+- Such a command runs when its packet is read, as in the original. Before it, in the same pass, the waiting commands
+  of that client run in the order they were accepted. Nothing is skipped or run out of order, so the state the
+  action starts from is the one his earlier commands left (his place, his sights, his weapon's timers), which is the
+  state his own prediction acted in.
+- The hold is 0 from then on, and for 300 ms after the arrival of the last such command (the tail) none of his
+  commands waits, however the path delivers.
+- After the tail the hold may come back: from 0, by the usual rise (at most half of the real time that passes, so
+  the player moves at about half his pace at the least and is never stopped or moved at once by it), and only up to the
+  largest lateness of the packets that came late after the last action. What the window remembers from before no
+  longer counts. Without that, on a path that has become even again, the hold would rise during the tail's rest of
+  those 2.5 s only to be let go by the next shot: the player would slow down and step forward with every shot on a
+  path that delivers evenly (`playoutTests`: an even path after dark stretches, three shots; the hold stays 0 after
+  the first and every frame moves him by a frame's worth).
+- Everything else waits as before: movement, view angles, stance, lean, jump, reload (0x10), the sights (0x1000),
+  hold breath, binoculars. The client predicts those and nothing comes back from the server for them that the
+  player waits for; the queue keeps their order, so when an action is let through the server has raised the sights,
+  changed the stance and finished the reload as the commands said. A change of the sights was considered as an
+  action and left out for that reason: it would let the hold go whenever a walking player aims and make nothing
+  arrive sooner.
+  The user command's byte after the weapon (section 6, `offhand`; the name is inferred) is not looked at: the server's
+  think does not read it, the grenades come by their buttons.
+- `IW2_CMD_ACTION=<ms>` in the server's environment sets the tail; `-1` turns the rule off (docs/debug-flags.md).
+
+What the others see of a player who acts: with his first action he moves at once by what was waiting, at most the
+hold's 100 ms of his movement (19 units at a walk; more only where the path had just delivered a late stretch, which
+without the hold moves him at once as well). While he goes on and for the tail he moves as his path delivers, as
+without the hold; between actions further apart the hold comes back as described.
+The return of the hold is no step: it rises by at most half of the real time, so the waiting commands still run at
+about half the pace (`playoutTests`: 20 to 60 ms of commands per 50 ms frame while it comes back, the commands 8 ms
+apart), and the one step is the one at the action.
+
+The tail. No action waits whatever the tail (`playoutTests`: tails of 0 to 1000 ms); it decides what happens to
+the commands between two actions. Without a tail the hold starts to come back with the command after the shot: 200 ms
+later the player's movement (his step back behind the corner) is run up to 100 ms late again, and a quick series lets
+waiting commands go with every shot, each time a step of the player for the others. A long tail never lets the hold
+come back between shots that are far apart. `playoutTests` (the scan storms below, 550 server frames; 161 of them
+without commands when nothing is held, 44 with the hold and no action) gives per pace of fire and tail the frames
+without commands / the times an action let waiting commands go:
+
+| a shot every | tail 0 ms | 100 ms | 200 ms | 300 ms | 500 ms | 1000 ms |
+|---|---|---|---|---|---|---|
+| 250 ms | 140 / 43 | 140 / 43 | 159 / 20 | 161 / 17 | 161 / 0 | 161 / 0 |
+| 400 ms | 116 / 29 | 116 / 29 | 136 / 29 | 150 / 27 | 161 / 0 | 161 / 0 |
+| 700 ms | 85 / 20 | 85 / 20 | 94 / 20 | 109 / 20 | 146 / 20 | 161 / 0 |
+| 1300 ms | 67 / 13 | 67 / 13 | 71 / 13 | 77 / 13 | 95 / 13 | 142 / 13 |
+
+300 ms is used. It covers a self-loading rifle fired as fast as it is usually clicked (three to four shots a second:
+one step for the series instead of one per shot), it leaves the player the 300 ms after his last shot with his
+movement run on arrival, and a slow weapon (a bolt rifle's 1.3 s) keeps most of the hold's work between its shots.
+The figures move little between 0 and 300 ms: the larger part of the price is the release itself and the 200 ms of
+the rise, which no tail saves.
+
+The price is the walk of a player who fires in a storm, as the others see it. Measured through the relay
+(tests/test_mplag.cpp profile `scana`: the storms on the walking client's path, about 2.7 of every 6 s; the walking
+client fires with `IW2_LAG_AFIRE`; 60 s, one run each), the watcher's drawn frames in which the walking player did
+not move / moved by more than 2.5 units (the largest step) / how much later the watcher draws him than he drew
+himself (median):
+
+| the walking player | without a move | with a step | seen later by |
+|---|---|---|---|
+| does not fire | 4.1 % | 2.7 % (8.8 units) | 137 ms |
+| a shot every 1300 ms | 11.5 % | 5.0 % (17.6) | 103 ms |
+| a shot every 700 ms | 15.9 % | 5.9 % (15.3) | 87 ms |
+| a shot every 400 ms | 22.2 % | 6.2 % (16.9) | 82 ms |
+| attack held | 22.3 % | 5.6 % (17.0) | 79 ms |
+| a shot every 400 ms, tail 0 | 17.1 % | 6.2 % (16.2) | 91 ms |
+| a shot every 400 ms, the rule off (`IW2_CMD_ACTION=-1`) | 4.2 % | 2.7 % (8.9) | 137 ms |
+| does not fire, nothing held (`IW2_CMD_PLAIN=1`) | 21.8 % | 5.6 % (19.1) | 79 ms |
+
+So a player who keeps firing through a storm moves for the others as he did before the hold existed (and is seen as
+early as then); the slower he fires, the more of the hold is left, and a player who does not fire keeps all of it.
+Not done to save that: running the action ahead of the waiting commands (the shot would start from a place and a
+view up to 100 ms old, not from where the player aimed), and holding only the place the others are shown while the
+commands run on arrival (the lag of "Player positions in a snapshot" below grown to the hold's size: the others'
+hit tests would have to follow the shown place; a larger change, open).
+
+Measured through the relay (tests/test_mplag.cpp profile `scan` with `IW2_LAG_HITMARK=1`: the storms on the
+shooter's path, a self-loading rifle tapped every 400 ms for 40 s at a walking player who cannot die; from the attack
+press to the drawn frame that reads the snapshot with the marker's new fade, hits only, 53 to 58 of 100 presses):
+with the rule 24 to 26 ms at the median and 118 to 142 ms at the 90 % point (nine runs), no attack press held by the
+server's trace; with the rule off (`IW2_CMD_ACTION=-1`, four runs) 112 to 117 ms and 187 to 201 ms, 69 to 72 of 100
+presses held; with nothing held at all (`IW2_CMD_PLAIN=1`, one run) 24 ms and 125 ms. What is left at the 90 % point
+is the path itself: a press made in a dark stretch leaves at its end. The ctest `mplag_hitmark` fails over 45 ms at
+the median or 160 ms at the 90 % point, when an attack press was held, or when the server's hits (its hit sound
+commands, which are reliable) and the markers in the shooter's snapshots differ in number.
 
 Measured with the two machines above (the wired client's view of the radio client, steps counted as in "Client time
 on a bursty path", 163 s each): through the `spike` relay 44 with the commands run on arrival and 3 with the hold
@@ -1001,11 +1103,20 @@ its frames in late stretches): without the order rule the server held nothing, t
 23 / 122 / 168 ms ahead of the last one the server had answered (p50 / p95 / p99) and the prediction replayed 3 / 15 /
 20 commands per frame; with it 31 % of the snapshots were sent with a hold (100 ms at most), the answers were 25 /
 180 / 240 ms behind and 3 / 22 / 29 commands were replayed. The view was corrected by more than 1 unit once
-without the rule (4.7 units) and twice with it (5.8 and 3.6 units).
+without the rule (4.7 units) and twice with it (5.8 and 3.6 units). (A client that only moves; an action and the
+tail after it are answered on arrival, "Actions are not held" above.)
 Tests: tests/test_net_server.cpp (`playoutTests`: 85 ms
 dark out of every 500 ms, the last command run moves on by 0 to 104 ms per server frame on arrival and by 48 to 56 ms
 with the hold; an even path never holds, nor one whose client clock slides by 60 ms in 2 s; the hold runs down when
-the path is even again) and tests/test_mplag.cpp profile `spike`. tests/test_mppredict.cpp (a client on the loopback)
+the path is even again; `playoutActionTests`: which commands carry an action; a shot under the full hold runs at
+its read behind the waiting commands in their order, nothing waits in the tail whatever the path does, the hold comes
+back from 0 without a step and holds again; the rule off; two shots 250 ms apart let go once; a tail of 0; an even
+path after dark stretches is not held again; the storms with a shot every 250, 400, 700 and 1300 ms and the table of
+tails above, every command run once and in order; `playoutServerTest`: the same through `Server::parseMove` on a path
+of the in-memory network, a shot in a packet behind a lost one, and the rule off) and tests/test_mplag.cpp profile
+`spike`; profile `scan` with `IW2_LAG_HITMARK=1` (ctest `mplag_hitmark`: the press to the hit marker at the median
+and the 90 % point, no attack press held by the server's trace, as many markers as hits).
+tests/test_mppredict.cpp (a client on the loopback)
 must see no hold: its prediction runs without the weapon's speed scale and is right only over the one or two commands
 a loopback server has not run yet.
 
@@ -1456,11 +1567,14 @@ The 1.3 client does not predict a map turret: the server fires it in its game fr
 every frame and, with attack held, a timer below 1 restarts at fireTime and shoots; docs/spec/turrets.md
 "Multiplayer"), and the client shows the shot when the turret's event arrives (MP 0x4d7143: the flash of the own
 turret). So the own turret's first shot comes a round trip, up to a game frame and the client's event delay after
-the press; with openiw2's command hold on a bursty path (section 10 "Commands on a bursty path") up to 100 ms more.
+the press. (openiw2's command hold on a bursty path, section 10 "Commands on a bursty path", added up to 100 ms to
+that until the commands with an action were taken out of it.)
 Measured with tests/test_mplag.cpp's turret mode on an idle machine (attack press to the first snapshot with the
 shot, one 2 s burst every 6 s for 60 s): wifi 34..82 ms, wifiburst 46..102 ms, wan 93..140 ms, spike (2..4 ms each
-way, 85 ms dark every 500 ms) 92..140 ms, almost all of it the command hold, which the server's trace shows engaged
-for those presses, and the game frame; radio (220 ms dark) 116..357 ms. openiw2 rule (`PredictedTurret`, src/netgame/predictedturret.h; `RemoteView::predictTurret`): while
+way, 85 ms dark every 500 ms) 92..140 ms while the hold kept the attack command back (the server's trace showed it
+engaged for those presses; 97..151 ms with `IW2_CMD_ACTION=-1` on a busy machine) and 16..115 ms since, 41 to 49 ms
+at the median of four runs (the large ones are presses made in a dark stretch); radio (220 ms dark) 116..357 ms,
+measured with the hold. openiw2 rule (`PredictedTurret`, src/netgame/predictedturret.h; `RemoteView::predictTurret`): while
 the player state says the client is on a turret (the 0x300 eFlags bits and viewLockEntity), every command runs the
 server's rule on the command's own time: the first command with attack after the timer ran out shoots at once, and
 while attack is held the shots follow every 50 · ceil(fireTime / 50) ms (the server's interval), a long command
@@ -1475,7 +1589,8 @@ The own gun's aim on the client is the frame's view, not its entity state: the 1
 state is locked to by the view angles minus the turret's angles (MP 0x4cc40f..0x4cc443) and every other turret by its
 entity state's angles2, so the gun, its tag_flash and the start of its tracers (0x4d7930) turn with the view at once.
 The entity state's aim is the view of a round trip and a game frame ago, with a command hold up to 100 ms older
-still: in a fast turn (320 degrees a second) that is 16 degrees per game frame of delay. openiw2
+still (while the gunner does not fire: a command with attack is not held): in a fast turn (320 degrees a second)
+that is 16 degrees per game frame of delay. openiw2
 (`World::mpAimRemoteTurret`, called by `RemoteView::predictTurret` with the view of the frame's command): the client's
 copy of its own turret takes that aim in every frame and keeps it until the next one; the snapshots do not put the
 entity state's aim back while the client is on that gun (`World::mpRemoteTurretAimed`). So a predicted shot is traced

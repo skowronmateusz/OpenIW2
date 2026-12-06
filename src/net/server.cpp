@@ -32,6 +32,7 @@ constexpr int kClcEnd = 3;
 
 Server::Server(ServerGame& game, uint32_t seed) : game_(game), oob_(seed) {
     if (std::getenv("IW2_CMD_PLAIN")) commandPlayout = false;
+    if (const char* tail = std::getenv("IW2_CMD_ACTION")) commandActionTailMs = std::atoi(tail);
 }
 
 bool Server::open(uint16_t port) {
@@ -541,14 +542,15 @@ void Server::parseMove(int slot, Msg& msg, bool delta, int64_t nowMs) {
     // "Client time") the client's clock is reset back and its commands fall behind the last one run. The first command
     // more than kClockResetMs older than the last one runs then, once per client and jump; otherwise the 1.3 rule holds,
     // so old commands sent again never run twice.
-    // openiw2: on a bursty path the accepted commands wait for their turn (runDueCommands) instead of running now.
-    bool hold = false;
+    // openiw2: on a bursty path the accepted commands wait for their turn (runDueCommands) instead of running now. A
+    // command that carries an action does not: it runs now, behind the waiting ones ("Actions are not held").
     if (commandPlayout) {
         // A packet read after a pause of the server's own socket reads (a long frame) says nothing about the path.
         if (lastNowMs_ > 0 && nowMs - lastNowMs_ <= kLateReadMs) c.playout.packet(packetArrivalMs_, cmds.back().serverTime);
-        hold = c.playout.holding();
+        c.playout.actionTailMs = commandActionTailMs;
     }
     ++c.tracePackets;
+    std::vector<UserCmd> waiting; // the held commands an action lets go, to run before it
     for (const UserCmd& cmd : cmds) {
         if (cmd.serverTime > cmds.back().serverTime) continue;
         if (cmd.serverTime <= c.lastUsercmdTime) {
@@ -561,12 +563,18 @@ void Server::parseMove(int slot, Msg& msg, bool delta, int64_t nowMs) {
         }
         c.lastUsercmdTime = cmd.serverTime;
         ++c.traceCmds;
-        if (hold) c.playout.push(cmd);
-        else game_.clientThink(slot, cmd);
+        const bool hold = commandPlayout && c.playout.accept(cmd, packetArrivalMs_, waiting);
         // IW2_NET_TRACE: an attack press (the button's rising edge) is timed from the read of its packet to the snapshot
         // that carries its result (docs/debug-flags.md).
         if ((cmd.buttons & 1) && !(c.traceButtons & 1)) c.shotReadMs = nowMs, c.shotHeld = hold;
         c.traceButtons = cmd.buttons;
+        // (Last: a command may drop its own client, which clears the slot.)
+        for (const UserCmd& earlier : waiting) {
+            game_.clientThink(slot, earlier);
+            if (c.state != ServerClientState::Active) return;
+        }
+        if (!hold) game_.clientThink(slot, cmd);
+        if (c.state != ServerClientState::Active) return;
     }
 }
 

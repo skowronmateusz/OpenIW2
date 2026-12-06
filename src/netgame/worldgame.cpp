@@ -685,6 +685,10 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
             }
         }
     }
+    // Debug: IW2_MP_DEMIGOD=<name>[;...]: the network client of that name never falls below 1 health (the demigod cheat's
+    // flag), so a test can hit him again and again (docs/debug-flags.md).
+    if (static const char* dg = std::getenv("IW2_MP_DEMIGOD"); dg && !e->obj->get("$demigod").truthy())
+        if ((std::string(";") + dg + ";").find(";" + e->obj->get("name").toString() + ";") != std::string::npos) e->obj->set("$demigod", Value(true));
     // Debug: IW2_MP_DROP=weapon@dx,dy,dz[;...] drops those weapon items at the offset from a playing client's origin, once per spawn
     // (a weapon on the ground in front of the client, for checking the pickup hint).
     if (const char* dr = std::getenv("IW2_MP_DROP"); dr && m.dropSpawn != spawns && e->obj->get("sessionstate").toString() == "playing") {

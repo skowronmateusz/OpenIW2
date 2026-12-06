@@ -68,9 +68,10 @@ public:
     struct Stats {
         bool bursty = false; // two separate stretches of late messages
         int lateness = 0;    // the largest delay of a message against its reference
+        int lateAfter = 0;   // the same of the late messages received after afterMs only
         int reference = 0;   // the least delayed offset of the last referenceMs before atMs
     };
-    Stats stats(int64_t atMs, int referenceMs) const {
+    Stats stats(int64_t atMs, int referenceMs, int64_t afterMs = INT64_MIN) const {
         Stats st;
         if (offsets_.empty()) return st;
         std::deque<std::pair<int64_t, int>> lead; // candidates for the reference: offsets falling towards the back
@@ -84,6 +85,7 @@ public:
             const int late = lead.front().second - o.second;
             st.lateness = std::max(st.lateness, late);
             if (late > spreadMs) {
+                if (o.first > afterMs) st.lateAfter = std::max(st.lateAfter, late);
                 if (o.first - lastLate >= gapMs) ++apart, ++inOrder;
                 else if (inTimeSince && o.first - lastLate >= stretchGapMs) ++inOrder;
                 lastLate = o.first;

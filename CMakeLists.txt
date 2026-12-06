@@ -1507,6 +1507,11 @@ if(IW2_TEST_MAIN)
   add_test(NAME mplag_scan COMMAND test_mplag)
   set_tests_properties(mplag_scan PROPERTIES TIMEOUT 240 ENVIRONMENT
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=scan;IW2_LAG_SECONDS=20")
+  # The hit marker of a client whose own path has the scan storms: its shots do not wait in the server's command hold
+  # (docs/spec/net.md section 10 "Commands on a bursty path", actions are not held).
+  add_test(NAME mplag_hitmark COMMAND test_mplag)
+  set_tests_properties(mplag_hitmark PROPERTIES TIMEOUT 300 ENVIRONMENT
+    "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=scan;IW2_LAG_SECONDS=40;IW2_LAG_HITMARK=1")
   add_test(NAME mplag_weapon COMMAND test_mplag)
   set_tests_properties(mplag_weapon PROPERTIES TIMEOUT 240 ENVIRONMENT
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=wan;IW2_LAG_ASWITCH=150;IW2_LAG_SECONDS=12;IW2_NET_WAN=1")
