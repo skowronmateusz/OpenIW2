@@ -194,10 +194,14 @@ public:
     // the tag while they live and are not spawned when the attachment is invalid (0x485bf0).
     void playBolted(const std::shared_ptr<const assets::EfxEffect>& fx, std::shared_ptr<FxBolt> bolt, const FxAxes& axes, int64_t nowMs);
     void playAxes(const std::shared_ptr<const assets::EfxEffect>& fx, const FVec& origin, const FxAxes& axes, int64_t nowMs);
-    // The viewer for the per-element spawnRange / cullrange gate (0x485300): origin and tan(fovX / 2) / tan(40 deg)
-    // (view struct +0x14 / +0xf4, 0x486e00). While viewValid is false the gate passes. Set by the host each frame.
+    // The viewer for the per-element spawnRange / cullrange gate (0x485300): origin and tan(40 deg) / tan(fovX / 2)
+    // (view struct +0x14 / +0xf4, 0x486dd0), so a narrower (zoomed) view lengthens the ranges. While viewValid is false the
+    // gate passes. Set by the host each frame; setViewFov fills both scales from the refdef's fovX.
     FVec viewOrigin{};
     float viewScale = 1.0f;
+    // tan(fovX / 2) / tan(40 deg), the renderer's LOD factor (0x10025b10), the opposite ratio: the Cylinder ring count uses it.
+    float viewLodScale = 1.0f;
+    void setViewFov(float fovXDeg);
     bool viewValid = false;
     // The view frustum planes (view struct +0x90.., stride 0x10, count +0xf0; 0x486e90): normal and distance, inward
     // normals. An element with spawn flag frustumCull (0x400) is skipped when n·origin − d < −radius for any plane, radius

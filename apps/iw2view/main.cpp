@@ -11830,9 +11830,9 @@ int main(int argc, char** argv) {
                           << " eye " << killcamView->eye[0] << " " << killcamView->eye[1] << " " << killcamView->eye[2] << " cam " << cam.pos.x << " " << cam.pos.y << "\n";
             fxRight = cam.right();
             fxUp = cross(cam.right(), cam.forward());
-            // The per-element spawnRange / cullrange gate (0x485300): view origin and tan(fovX / 2) / tan(40 deg) (0x486e00).
+            // The per-element spawnRange / cullrange gate (0x485300): view origin and tan(40 deg) / tan(fovX / 2) (0x486dd0).
             fxSystem.viewOrigin = {cam.pos.x, cam.pos.y, cam.pos.z};
-            fxSystem.viewScale = std::tan(cam.fovX43 * 0.5f * float(M_PI) / 180.0f) / std::tan(0.6981317f);
+            fxSystem.setViewFov(cam.fovX43);
             fxSystem.viewValid = true;
             setFxFrustum(fxSystem, cam, float(width) / float(height));
             setFxFar(fxSystem, cam, (world ? world->clientFog.current(cgNowMs()) : game::FogParams{}), world ? world->cullDist() : 0.0f);
@@ -14436,9 +14436,9 @@ int main(int argc, char** argv) {
             }
             fxRight = cam.right();
             fxUp = cross(cam.right(), cam.forward());
-            // The per-element spawnRange / cullrange gate (0x485300): view origin and tan(fovX / 2) / tan(40 deg) (0x486e00).
+            // The per-element spawnRange / cullrange gate (0x485300): view origin and tan(40 deg) / tan(fovX / 2) (0x486dd0).
             fxSystem.viewOrigin = {cam.pos.x, cam.pos.y, cam.pos.z};
-            fxSystem.viewScale = std::tan(cam.fovX43 * 0.5f * float(M_PI) / 180.0f) / std::tan(0.6981317f);
+            fxSystem.setViewFov(cam.fovX43);
             fxSystem.viewValid = true;
             setFxFrustum(fxSystem, cam, float(width) / float(height));
             setFxFar(fxSystem, cam, (world ? world->clientFog.current(cgNowMs()) : game::FogParams{}), world ? world->cullDist() : 0.0f);

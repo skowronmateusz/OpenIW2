@@ -132,7 +132,7 @@ int main() {
         iw2::game::FxSystem wide;
         wide.viewValid = true;
         wide.viewOrigin = {0, 0, 0};
-        wide.viewScale = 10.0f;
+        wide.viewLodScale = 10.0f;
         wide.play(cylFx, {0, 0, 0}, {0, 0, 1}, 0);
         const auto ws = wide.sprites(100);
         CHECK(ws.size() == 1 && ws[0].segments == 16);
@@ -399,6 +399,31 @@ int main() {
             CHECK(std::fabs(ms[0].angles[1] - 20.0f) < 1e-3f);  // yaw 0 + the y draw
             CHECK(std::fabs(ms[0].angles[2] - 30.0f) < 1e-3f);  // 30 from `angle` alone: no roll from the rolled basis
         }
+    }
+
+    // The spawnRange / cullrange gate scales its ranges by tan(40°) / tan(fovX / 2) (0x486dd0 +0xf4, used by 0x485300): a zoomed
+    // view (a sniper scope) lengthens them, so an explosion far away is still spawned; a wider view shortens them. The
+    // renderer-LOD factor is the opposite ratio.
+    {
+        auto gated = std::make_shared<iw2::assets::EfxEffect>(iw2::assets::parseEfx(
+            "Particle\n{\n\tlife 1000\n\tspawnRange 0 1000\n\tshaders\n\t[\n\t\tgfx_a\n\t]\n}\n"));
+        auto spawnedAt = [&](float fovX, float dist) {
+            iw2::game::FxSystem g;
+            g.viewValid = true;
+            g.viewOrigin = {0, 0, 0};
+            g.setViewFov(fovX);
+            g.play(gated, {dist, 0, 0}, {0, 0, 1}, 0);
+            return g.count() == 1;
+        };
+        iw2::game::FxSystem f;
+        f.setViewFov(80.0f);
+        CHECK(f.viewScale == 1.0f && f.viewLodScale == 1.0f);
+        f.setViewFov(20.0f);
+        CHECK(std::fabs(f.viewScale - std::tan(0.6981317f) / std::tan(0.17453293f)) < 1e-4f);
+        CHECK(std::fabs(f.viewLodScale * f.viewScale - 1.0f) < 1e-4f);
+        CHECK(spawnedAt(80.0f, 900.0f) && !spawnedAt(80.0f, 1100.0f));
+        CHECK(spawnedAt(20.0f, 3000.0f) && !spawnedAt(20.0f, 5000.0f)); // scoped: range 1000 -> about 4760
+        CHECK(!spawnedAt(120.0f, 600.0f) && spawnedAt(120.0f, 400.0f)); // wide: range about 484
     }
 
     if (failures) return 1;

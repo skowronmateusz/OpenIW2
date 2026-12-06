@@ -170,9 +170,22 @@ FVec FxSystem::spawnPoint(const assets::EfxElement& e, const FVec& origin, FxAxe
     return pos;
 }
 
+// The view scales from the refdef's fov_x (0x486dd0): +0xf4 = 1 when fovX is exactly 80, else tan(40°) / tan(fovX / 2) (the
+// operands are loaded in the order tan 40°, tan(fovX / 2) and divided as st(1) / st(0), the same de f9 divide as the renderer's
+// LOD factor at 0x10025bc2 but with the operands the other way round), so a zoomed view (a scope) scales the gate ranges up.
+void FxSystem::setViewFov(float fovXDeg) {
+    if (fovXDeg == 80.0f) {
+        viewScale = viewLodScale = 1.0f;
+        return;
+    }
+    const float t = std::tan(fovXDeg * 0.5f * float(M_PI) / 180.0f), t40 = std::tan(0.6981317f);
+    viewScale = t40 / t;
+    viewLodScale = t / t40;
+}
+
 // 0x485300: the per-element gate against the viewer. `spawnRange` parses "min max" into +0x60 / +0x64 and `cullrange` sets
 // +0x64; with +0x60 ≠ 0 an element nearer than min · scale is skipped, with +0x64 ≠ 0 one farther than max · scale is
-// skipped, scale = tan(fovX / 2) / tan(40°) (0x486e00, the view struct +0xf4) and the distance from the view origin
+// skipped, scale = tan(40°) / tan(fovX / 2) (view struct +0xf4, setViewFov) and the distance from the view origin
 // (+0x14) to the effect origin. Without a host-provided view the gate passes.
 bool FxSystem::inRange(const assets::EfxElement& e, const FVec& origin) const {
     if (!viewValid) return true;
@@ -1194,7 +1207,7 @@ std::vector<FxSprite> FxSystem::sprites(int64_t nowMs) {
             if (viewValid) {
                 const FVec m = sub(mul(add(s.beamA, s.beamB), 0.5f), viewOrigin);
                 const float dist = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-                const float lodScale = viewScale, lodBias = 0.0f; // viewScale = tan(fovX / 2) / tan(40°), set by the caller
+                const float lodScale = viewLodScale, lodBias = 0.0f; // viewLodScale = tan(fovX / 2) / tan(40°), set by setViewFov
                 const double x = double((1.0f - (dist * lodScale + lodBias) * 0.0009765625f) * 32.0f) + 9.313225746154785e-10;
                 n = int(std::nearbyint(x));
                 n = n < 8 ? 8 : n > 32 ? 32 : n;

@@ -263,6 +263,18 @@ mid(r) = (max − min) · 0.5 + min:
   `IW2_NO_OUTDOOR`). TODO(spec): the outdoor sampler's filter / address mode (point sampling, clamped here); surface
   bounds are taken from the soup's indexed vertices. zfeather_outdoor reads the same map (see "$floatz" below).
 
+## Range gate and the view's field of view
+
+The per-element gate 0x485300 (`spawnRange min max`, `cullrange max`) compares the squared distance from the view origin
+(view struct +0x14) to the effect origin with (min · k)² and (max · k)², k = view struct +0xf4. 0x486dd0 copies the refdef
+into the view struct and sets k = 1 when the refdef fov_x is exactly 80, else k = tan(40°) / tan(fov_x / 2): the constants are
+loaded in the order tan 40°, tan(fov_x / 2) and divided with the same `de f9` divide as the renderer's LOD factor (0x10025bc2),
+whose operands are loaded the other way round. The ranges therefore grow when the view is zoomed: through a sniper scope
+(refdef fov_x set from adsZoomFov) a grenade explosion 3000 units away still passes `spawnRange 0 1000`, and a wider view
+shortens them. OpenIW2: `FxSystem::setViewFov` (`viewScale` for the gate, `viewLodScale` = the inverse for the Cylinder ring count),
+called by the host with the drawn view's fov each frame. Before this was written the gate used the inverse ratio, which cut every
+ranged element of a distant explosion in the scope.
+
 ## Cylinder elements (type 4, no shipped effect uses one)
 
 - Spawn 0x48d6c0 (vtable 0x57c7b8, 0x278 bytes): common init, randoms 0x48ce70 (the spawn point becomes the position +0x4),
@@ -272,7 +284,7 @@ mid(r) = (max − min) · 0.5 + min:
   type 9 (A = ent+0x3c, B = ent+0x48, ent+0x64 = size, ent+0x68 = size2 result). Cull 0x4833f0: capsule A–B (0x486ef0).
 - DLL 0x100401f0 (0x100405e0 instead when the dvar at 0x101ce710 is 2): n = clamp(round((1 − (|(A + B)/2 − view| ·
   lodScale + lodBias) / 1024) · 32 + 9.3e-10), 8, 32) (0x1019bf58, 0x1019bf20, 0x1019be00); lodScale / lodBias = r_lodScale
-  (default 1) / r_lodBias (default 0) · tan(40°) / tan(fovX / 2) when fovX ≠ 80 (0x10025b76, view record +0x24 / +0x28).
+  (default 1) / r_lodBias (default 0) · tan(fovX / 2) / tan(40°) when fovX ≠ 80 (0x10025b76, view record +0x24 / +0x28).
   d = normalize(A − B); p1 = (d.z, −d.x, d.y) minus its d part, normalised, p2 = p1 × d (0x10059bd0). Per step k < n
   ((cos, sin) start (1, 0) and turn by 2π/n each step, t starts 0 and grows by 1/n): vertex A + (p1·sin + p2·cos) · ent+0x68
   with texcoord (t, 1) and B + (p1·sin + p2·cos) · ent+0x64 with (t, 0); triangles (b, b+1, b+3), (b+3, b+2, b); then a
