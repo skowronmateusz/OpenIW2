@@ -2,6 +2,7 @@
 // and bots behind net::Server and netgame::WorldGame) is found by the LAN browser, a network client connects and
 // applies the snapshots to a remote World. It must see the bots, its health, weapon and ammo, HUD elements, an
 // obituary in the kill feed and a chat line. Also the HUD element wire round trip. Needs IW2_MAIN.
+#include "game/hitmarker.h"
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
@@ -129,6 +130,36 @@ void hudRoundTrip() {
         std::memcpy(&fs, buf + 40, 4);
         CHECK(fs == 20000);
     }
+    // The kill marker (src/game/hitmarker.h): the killer's damage feedback element is stamped with the game time of the kill; it goes
+    // out red when the script's fade restart is the same time, and the decoder restores the stamp. A later non-lethal hit (a newer
+    // fade start) and any other element go out as they are.
+    {
+        const script::Vec3 kRed{1, 0, 0};
+        auto hm = vm.newObject("hudelem");
+        hm->set("$shader", Value("damage_feedback"));
+        hm->set("alpha", Value(0.0f));
+        hm->set("$fadealpha", Value(0.0f));
+        hm->set("$fadetime", Value(1000.0f));
+        hm->set("$fadestart", Value(30000.0f));
+        hm->set("$killms", Value(30000.0f));
+        netgame::encodeHudElem(buf, *hm, hs);
+        d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 0);
+        CHECK(d && d->get("color").asVector() == kRed && d->get("$fadecolor").asVector() == kRed);
+        CHECK(d && game::hitMarkerHudKill(*d) && game::hitMarkerHudKill(*hm));
+        d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 250); // the clock offset moves both times
+        CHECK(d && game::hitMarkerHudKill(*d));
+        hm->set("$fadestart", Value(31000.0f)); // a later hit that did not kill
+        netgame::encodeHudElem(buf, *hm, hs);
+        d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 0);
+        CHECK(d && !game::hitMarkerHudKill(*d) && !game::hitMarkerHudKill(*hm) && d->get("color").asVector() != kRed);
+        auto other = vm.newObject("hudelem"); // another material with the same fields stays as it is
+        other->set("$shader", Value("white"));
+        other->set("$fadestart", Value(30000.0f));
+        other->set("$killms", Value(30000.0f));
+        netgame::encodeHudElem(buf, *other, hs);
+        d = netgame::decodeHudElem(buf, [&] { return vm.newObject("hudelem"); }, cs, 0);
+        CHECK(d && d->get("color").asVector() != kRed && !game::hitMarkerHudKill(*d));
+    }
 }
 
 } // namespace
@@ -207,7 +238,7 @@ int main() {
     view.mpStartRemote();
     netgame::RemoteView rv;
     bool sawModels = false, sawBots = false, sawHud = false, sawHealth = false, sawWeapon = false, sawObit = false, sawChat = false;
-    bool joined = false, killed = false, said = false;
+    bool joined = false, killed = false, said = false, shotKill = false, sawKillMark = false;
     for (int i = 0; i < 400; ++i) {
         client.poll(now, 1);
         hostFrame();
@@ -259,11 +290,29 @@ int main() {
                 killed = true;
             }
         }
+        // The kill marker for a network client (src/game/hitmarker.h): the client's shot kills bot 2 through the damage callback's two calls
+        // (finishPlayerDamage, then updateDamageFeedback). The client's own damage feedback element, decoded from its snapshots, is a kill.
+        if (joined && i > 140 && !shotKill) {
+            game::Entity* v = host.mpClientEntity(2);
+            game::Entity* a = host.mpClientEntity(me);
+            if (v && a && v->obj->get("sessionstate").toString() == "playing" && a->obj->get("sessionstate").toString() == "playing") {
+                std::vector<Value> args{Value(a->obj), Value(a->obj), Value(int32_t(100000)), Value(int32_t(0)), Value("MOD_RIFLE_BULLET"), Value("none"),
+                                        Value(script::Vec3{0, 0, 0}), Value(script::Vec3{0, 0, 0}), Value("none"), Value(int32_t(0))};
+                script::Thread t;
+                script::CallContext cc{host.vm(), t, Value(v->obj), std::span<Value>(args)};
+                host.vm().builtin("finishplayerdamage")(cc);
+                host.vm().start("maps/mp/gametypes/_damagefeedback.gsc", "updateDamageFeedback", {}, Value(a->obj));
+                shotKill = true;
+            }
+        }
+        if (shotKill)
+            for (const auto& ob : view.hudElems())
+                if (game::hitMarkerHudShader(*ob) && game::hitMarkerHudKill(*ob)) sawKillMark = true;
         if (joined && i > 100 && !said) {
             client.addReliableCommand("say hello lan");
             said = true;
         }
-        if (sawBots && sawHud && sawHealth && sawWeapon && sawObit && sawChat) break;
+        if (sawBots && sawHud && sawHealth && sawWeapon && sawObit && sawChat && sawKillMark) break;
     }
     // The client states list every client (the host's own player included) for the scoreboard, by server client number.
     if (const net::ClientSnapshot* snap = client.latest()) {
@@ -316,6 +365,7 @@ int main() {
     CHECK(sawWeapon);
     CHECK(sawObit);
     CHECK(sawChat);
+    CHECK(shotKill && sawKillMark); // the kill reaches the network client as a kill marker
     client.disconnect();
     for (const auto& e : host.vm().errors()) std::cerr << "host script error: " << e << "\n";
     if (failures) std::cerr << failures << " check(s) failed\n";

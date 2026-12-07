@@ -1,7 +1,9 @@
 #include "ui/iw2options.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <memory>
 #include <strings.h>
 
 #include "ui/updatecheck.h"
@@ -48,19 +50,11 @@ std::string openIw2MenuSource(bool multiplayer) {
         s += row("iw2_key_god", "@IW2_OPT_KEY_GOD", 14, kCheatCmdGod, "", 60, kOnWithCheats);
         s += row("iw2_key_noclip", "@IW2_OPT_KEY_NOCLIP", 14, kCheatCmdNoclip, "", 75, kOnWithCheats);
     }
-    // The note under the rows: word-wrapped decoration text inside the page's width. In single player it sits below the key rows
-    // while Cheats is on and right below the Cheats row while it is off (two copies, shown one at a time).
-    const auto note = [](const char* name, int y, const char* gate) {
-        return std::string("\titemDef\n\t{\n\t\tname ") + name + "\n\t\ttype 0\n\t\ttext \"@IW2_OPT_NOTE\"\n\t\trect 0 " + std::to_string(y) +
-               " 300 13\n\t\torigin 50 120\n\t\ttextalignx 0\n\t\ttextaligny 11\n\t\ttextscale .22\n" + gate +
-               "\t\tforecolor .7 .7 .7 1\n\t\tautowrapped\n\t\tvisible 1\n\t\tdecoration\n\t}\n";
-    };
-    if (multiplayer) s += note("iw2_note", 62, "");
-    else {
-        s += note("iw2_note", 62, "\t\tdvartest \"iw2_cheats\"\n\t\thideDvar { \"1\" }\n");
-        s += note("iw2_note_keys", 97, "\t\tdvartest \"iw2_cheats\"\n\t\tshowDvar { \"1\" }\n");
-    }
-    // "Open log folder" (docs/logging.md "Menu"): a button below the note in both menu sets; its command iw2_openlogs opens the
+    // The note above the rows, under the title (as on the enhanced page): word-wrapped decoration text inside the page's width, one
+    // copy in both menu sets, shown whatever the Cheats option says.
+    s += "\titemDef\n\t{\n\t\tname iw2_note\n\t\ttype 0\n\t\ttext \"@IW2_OPT_NOTE\"\n\t\trect 0 -36 300 13\n\t\torigin 50 120\n"
+         "\t\ttextalignx 0\n\t\ttextaligny 11\n\t\ttextscale .22\n\t\tforecolor .7 .7 .7 1\n\t\tautowrapped\n\t\tvisible 1\n\t\tdecoration\n\t}\n";
+    // "Open log folder" (docs/logging.md "Menu"): a button below the rows in both menu sets; its command iw2_openlogs opens the
     // log folder in Finder (iw2view).
     s += "\titemDef\n\t{\n\t\tname iw2_openlogs\n\t\ttype 1\n\t\ttext \"@IW2_OPT_OPENLOGS\"\n\t\trect 0 140 200 13\n\t\torigin 50 120\n"
          "\t\ttextstyle 3\n\t\ttextalignx 0\n\t\ttextaligny 11\n\t\ttextscale .25\n\t\tstyle 1\n\t\tbackcolor 0 0 0 0\n\t\tforecolor .9 .9 .9 1\n"
@@ -248,10 +242,43 @@ std::vector<std::pair<std::string, std::string>> openIw2StringOverrides(const st
             {"MENU_TOGGLE_AIM_DOWN_THE_SIGHT", "Sta\xB3" "e celowanie przez przyrz\xB9" "dy"}};
 }
 
+// One options menu for both sets. The two entries "Set default controls" and "Reset system defaults" go (they do not work in openiw2:
+// the second is a hardware table a Mac has no counterpart for, see menuhide.cpp), and the navigation column is laid out the same way
+// whichever set it comes from: entries 15 apart (all entries of one line share it, they are alternatives gated by dvars), a section
+// header (the x = 385 entries "Controls" and "System") 20 below the last entry above it, the first line where the column starts, and
+// Back at the same place. The shipped sets differ in their gaps and in the place of Back (380 / 360): the multiplayer one has an
+// entry of the Multiplayer page (gated by a dvar test that never lets it show) whose line stays open, so it does not take part (it
+// keeps its place, as before).
+constexpr float kOptionsBackY = 380; // Back of the single-player set
+void unifyOptionsMenu(Menu& m) {
+    std::erase_if(m.items, [](const std::unique_ptr<Item>& it) {
+        const std::string t = lowerCopy(it->text);
+        return it->type == 1 && (t == "@menu_set_default_controls" || t == "@menu_reset_system_defaults");
+    });
+    // The column: buttons of the two navigation x positions with the height of one line (not Back, which is at the bottom).
+    std::vector<Item*> nav;
+    for (const auto& it : m.items)
+        if (it->type == 1 && (it->rect.x == 385 || it->rect.x == 400) && it->rect.h == 13 && it->rect.y >= 120 && it->rect.y < 340 &&
+            lowerCopy(it->text) != "@menu_back" && lowerCopy(it->text) != "@menu_multiplayer")
+            nav.push_back(it.get());
+    for (const auto& it : m.items)
+        if (it->type == 1 && it->rect.x == 385 && lowerCopy(it->text) == "@menu_back") it->rect.y = kOptionsBackY;
+    std::stable_sort(nav.begin(), nav.end(), [](const Item* a, const Item* b) { return a->rect.y < b->rect.y; });
+    float oldLine = 0, newLine = 0;
+    for (size_t i = 0; i < nav.size(); ++i) {
+        const float y = nav[i]->rect.y;
+        if (i == 0) newLine = y;
+        else if (y != oldLine) newLine += nav[i]->rect.x == 385 ? 20.0f : 15.0f;
+        oldLine = y;
+        nav[i]->rect.y = newLine;
+    }
+}
+
 bool addOpenIw2Options(MenuLibrary& lib, bool multiplayer) {
     Menu* options = lib.find("options_menu");
     if (!options) return false;
     if (lib.find("iw2_options")) return true; // already added
+    unifyOptionsMenu(*options);
     const Item* tmpl = nullptr;
     for (const auto& it : options->items)
         if (it->type == 1 && lowerCopy(it->text) == "@menu_game_options" && it->rect.x == 400) tmpl = it.get();

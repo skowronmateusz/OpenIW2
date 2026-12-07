@@ -224,9 +224,12 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t
     // vertalign bits 0..2 of +0x1c; a new element has all of them 0 (0x525320): left / top, subleft / subtop.
     putI(out, 24, enumIndex(kAlignX, h.get("alignx"), 0) << 2 | enumIndex(kAlignY, h.get("aligny"), 0));
     putI(out, 28, enumIndex(kHorz, h.get("horzalign"), 0) << 3 | enumIndex(kVert, h.get("vertalign"), 0));
-    putI(out, 32, int32_t(packColor(h.get("color"), num(h.get("alpha"), 1.0f))));
+    // The kill marker (src/game/hitmarker.h): a damage feedback element whose last hit was a kill goes out red (colour and fade colour).
+    const bool killMark = game::hitMarkerHudShader(h) && game::hitMarkerHudKill(h);
+    const Value red(script::Vec3{1, 0, 0});
+    putI(out, 32, int32_t(packColor(killMark ? red : h.get("color"), num(h.get("alpha"), 1.0f))));
     if (h.get("$fadestart").isNumber()) {
-        putI(out, 36, int32_t(packColor(h.get("$fadecolor"), num(h.get("$fadealpha"), 1.0f))));
+        putI(out, 36, int32_t(packColor(killMark ? red : h.get("$fadecolor"), num(h.get("$fadealpha"), 1.0f))));
         putI(out, 40, at("$fadestart", "$fadetime"));
         putI(out, 44, std::clamp(int(num(h.get("$fadetime"))), 0, 0xffff));
     }
@@ -334,6 +337,9 @@ script::ObjectPtr decodeHudElem(const uint8_t* in, const std::function<script::O
     }
     h->set("sort", Value(getF(in, 120)));
     if (getI(in, 124)) h->set("foreground", Value(int32_t(1)));
+    // The kill marker's carrier (see encodeHudElem): a red damage feedback element is a kill; the restored stamp equals its fade start.
+    if (game::hitMarkerHudShader(*h) && h->get("$fadestart").isNumber() && h->get("color").isVector() && h->get("color").asVector() == script::Vec3{1, 0, 0})
+        h->set("$killms", h->get("$fadestart"));
     return h;
 }
 

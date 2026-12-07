@@ -125,7 +125,9 @@ const HideRule kSpRules[] = {
     {"options_sound", "", "", "ui_mss_3d_provider"},
     {"options_sound", "", "@MENU_SOUND_PROVIDER"},
     // "Reset system defaults": its confirm popup runs setRecommended (hardware-detected graphics settings), which openiw2 does not
-    // implement. TODO(spec): the command (0x40d0f0 -> 0x42dc80 with 1) reads configure.csv and sets cvars by the machine's CPU speed, memory and graphics card; a Mac has no counterpart table. The entry is the last of its column, so nothing moves.
+    // implement. The command (0x40d0f0 -> 0x42dc80 with 1) reads configure.csv and sets cvars by the machine's CPU speed, memory and
+    // graphics card; a Mac has no counterpart table. Closed by decision, not by spec: the entry is not offered (the multiplayer set loses
+    // it in addOpenIw2Options, iw2options.cpp, together with "Set default controls"). It is the last of its column, so nothing moves.
     {"options_menu", "", "@MENU_RESET_SYSTEM_DEFAULTS"},
 };
 // clang-format on

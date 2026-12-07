@@ -345,6 +345,9 @@ void World::mpPlayerDie(Entity& target, Entity* inflictor, Entity* attacker, int
     dropCookedGrenade(target); // OpenIW2 extension: before the callback's dropOffhand counts the grenades
     vm_.notify(target.obj, "death", {attackerValue(attacker)});
     mpBotOnDamage(target, attacker, mod, true);
+    // Kill marker (src/game/hitmarker.h): stamp the killer's damage feedback element; the script restarts its fade right after this.
+    if (attacker && attacker != &target && mpClientOf(*attacker) >= 0)
+        if (const Value hud = attacker->obj->get("hud_damagefeedback"); hud.isObject()) hud.asObject()->set("$killms", Value(float(timeMs_)));
     const int deathAnimMs = mpDeathAnim(target);
     if (&target == player_) playerDeadYaw_ = mpDeadYaw(target, inflictor, attacker);
     const bool hasDir = dir[0] != 0 || dir[1] != 0 || dir[2] != 0;

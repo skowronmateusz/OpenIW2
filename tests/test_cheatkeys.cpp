@@ -133,13 +133,9 @@ void optionsPage() {
             CHECK(label && label->decoration && label->dvarTest == "iw2_cheats" && it && label->rect.y == it->rect.y);
             if (it) { CHECK(it->rect.y == prevY + 15); prevY = it->rect.y; }
         }
-        // The note moves below the rows while they are shown (two copies in single player, one in multiplayer).
+        // The note stays at the top of the page, above the rows, whatever the Cheats option says (one copy).
         const ui::Item* note = byName(*page, "iw2_note");
-        const ui::Item* noteKeys = byName(*page, "iw2_note_keys");
-        CHECK(note != nullptr && (noteKeys == nullptr) == mp);
-        if (!mp && note && noteKeys) {
-            CHECK(note->hideDvar.size() == 1 && noteKeys->showDvar.size() == 1 && noteKeys->rect.y > prevY);
-        }
+        CHECK(note != nullptr && byName(*page, "iw2_note_keys") == nullptr && note->dvarTest.empty() && byName(*page, "iw2_hitmarker") && note->rect.y < byName(*page, "iw2_hitmarker")->rect.y);
         // Texts exist in English and Polish.
         for (const char* lang : {"english", "polish"}) {
             std::map<std::string, std::string> t;

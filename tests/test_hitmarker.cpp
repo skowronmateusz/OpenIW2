@@ -51,6 +51,35 @@ int main() {
     CHECK((hitMarkerColor(HitMarkerMode::On, 5000, 5000) == std::array<uint8_t, 3>{255, 255, 255}));         // mode 1: always white
     CHECK(look.size == 24.0f && look.offset == -12.0f && look.fadeMs == 1000); // multiplayer: 24 x 24 at (-12, -12), fadeOverTime(1)
 
+    // Multiplayer: the script's damage feedback element is tinted by the client's option (src/game/hitmarker.h). Red only for a hit
+    // that is the kill (the stamp equals the fade start) in "red on kill"; white in the other modes whatever the carrier colour.
+    {
+        iw2::script::Object el;
+        el.set("$shader", iw2::script::Value(std::string("damage_feedback")));
+        el.set("$fadestart", iw2::script::Value(5000.0f));
+        iw2::script::Vec3 col{0.3f, 0.3f, 0.3f};
+        hitMarkerHudTint(el, HitMarkerMode::RedOnKill, col);
+        CHECK((col == iw2::script::Vec3{1, 1, 1})); // no kill stamp
+        el.set("$killms", iw2::script::Value(5000.0f));
+        col = {1, 0, 0};
+        hitMarkerHudTint(el, HitMarkerMode::RedOnKill, col);
+        CHECK((col == iw2::script::Vec3{1, 0, 0}));
+        hitMarkerHudTint(el, HitMarkerMode::On, col);
+        CHECK((col == iw2::script::Vec3{1, 1, 1})); // mode 1: white even for a kill
+        el.set("$fadestart", iw2::script::Value(5050.0f)); // a later non-lethal hit
+        hitMarkerHudTint(el, HitMarkerMode::RedOnKill, col);
+        CHECK((col == iw2::script::Vec3{1, 1, 1}));
+        el.set("$fadestart", iw2::script::Value(-250.0f)); // a network client's clock can be behind the server's: negative times
+        el.set("$killms", iw2::script::Value(-250.0f));
+        hitMarkerHudTint(el, HitMarkerMode::RedOnKill, col);
+        CHECK((col == iw2::script::Vec3{1, 0, 0}));
+        iw2::script::Object other;
+        other.set("$shader", iw2::script::Value(std::string("white")));
+        col = {0.2f, 0.4f, 0.6f};
+        hitMarkerHudTint(other, HitMarkerMode::RedOnKill, col);
+        CHECK((col == iw2::script::Vec3{0.2f, 0.4f, 0.6f})); // other elements are left alone
+    }
+
     // Off by default, and archived (saved in the profile).
     CHECK(iw2::ui::registeredDefault("iw2_hitMarker") == "0");
     CHECK(iw2::ui::isArchivedCvar("iw2_hitMarker"));

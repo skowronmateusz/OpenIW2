@@ -175,6 +175,46 @@ int checkNavigation(MenuLibrary& lib) {
     return pages.empty() ? 0 : fewest;
 }
 
+// The two sets' options menus come out alike: the entries that do not work (set default controls, reset system defaults) are gone and
+// the column is laid out the same, whatever gaps the shipped file has. Synthetic stand-ins for the shapes of both files: the single
+// player one (defaults at 205, System at 225) and the multiplayer one (a gated Multiplayer entry and the defaults both at 205, System
+// at 240, a hidden Voice slot already closed up).
+std::string columnMenu(bool multiplayer) {
+    auto item = [](const char* text, float x, float y, const char* extra = "") {
+        return std::string("\titemDef\n\t{\n\t\tvisible 1\n\t\ttype 1\n\t\ttext \"") + text + "\"\n\t\tname resume\n\t\trect " + std::to_string(int(x)) + " " +
+               std::to_string(int(y)) + " 130 13\n" + extra + "\t\taction { play \"mouse_click\"; }\n\t}\n";
+    };
+    std::string m = "{\nmenuDef\n{\n\tname options_menu\n\trect 0 0 640 480\n";
+    m += item("@MENU_CONTROLS", 385, 130) + item("@MENU_LOOK", 400, 145) + item("@MENU_MOVE", 400, 160) + item("@MENU_SHOOT", 400, 175);
+    m += item("@MENU_INTERACT", 400, 190);
+    if (multiplayer) m += item("@MENU_MULTIPLAYER", 400, 205, "\t\tdvartest \"ui_multiplayer\"\n\t\tshowDvar { \"1\" }\n");
+    m += item("@MENU_SET_DEFAULT_CONTROLS", 400, 205);
+    const float sys = multiplayer ? 240 : 225;
+    m += item("@MENU_SYSTEM", 385, sys) + item("@MENU_GRAPHICS", 400, sys + 15) + item("@MENU_SOUND", 400, sys + 30) + item("@MENU_GAME_OPTIONS", 400, sys + 45);
+    m += item("@MENU_RESET_SYSTEM_DEFAULTS", 400, sys + 60) + item("@MENU_BACK", 385, 380);
+    return m + "}\n}\n";
+}
+
+void checkUnifiedColumn() {
+    std::map<std::string, float> ys[2];
+    for (int mp = 0; mp < 2; ++mp) {
+        iw2::fs::Vfs vfs;
+        MenuLibrary lib(vfs);
+        lib.parseSource(columnMenu(mp != 0), "ui/options.menu");
+        Menu* opt = lib.find("options_menu");
+        CHECK(opt && addOpenIw2Options(lib, mp != 0));
+        if (!opt) return;
+        CHECK(!byText(*opt, "@MENU_SET_DEFAULT_CONTROLS") && !byText(*opt, "@MENU_RESET_SYSTEM_DEFAULTS"));
+        for (const auto& it : opt->items) ys[mp][it->text] = it->rect.y;
+        CHECK(ys[mp]["@MENU_CONTROLS"] == 130 && ys[mp]["@MENU_INTERACT"] == 190);
+        CHECK(ys[mp]["@MENU_SYSTEM"] == 210 && ys[mp]["@MENU_GRAPHICS"] == 225 && ys[mp]["@MENU_SOUND"] == 240 && ys[mp]["@MENU_GAME_OPTIONS"] == 255);
+        CHECK(ys[mp]["@IW2_OPT_TITLE"] == 270 && ys[mp]["@MENU_BACK"] == 380); // OpenIW2 follows Game Options; Back stays
+    }
+    for (const char* k : {"@MENU_CONTROLS", "@MENU_LOOK", "@MENU_MOVE", "@MENU_SHOOT", "@MENU_INTERACT", "@MENU_SYSTEM", "@MENU_GRAPHICS", "@MENU_SOUND",
+                          "@MENU_GAME_OPTIONS", "@IW2_OPT_TITLE", "@MENU_BACK"})
+        CHECK(ys[0][k] == ys[1][k]); // same lines in both sets
+}
+
 void checkSet(bool multiplayer) {
     iw2::fs::Vfs vfs;
     MenuLibrary lib(vfs);
@@ -221,10 +261,13 @@ void checkSet(bool multiplayer) {
         const Item* fps = byName(*page, "iw2_showfps");
         CHECK(fps && fps->type == 11 && fps->dvar == "iw2_showFps" && fps->dvarTest.empty() && fps->rect.y == 135);
         CHECK(byName(*page, "iw2_showfps_label") && byName(*page, "iw2_showfps_label")->decoration);
-        // The note: wrapped decoration text inside the page.
+        // The note: wrapped decoration text inside the page, at the top (above every row, under the title), one copy, never hidden.
         const Item* note = byName(*page, "iw2_note");
         CHECK(note && note->decoration && note->autoWrapped && note->text == "@IW2_OPT_NOTE" && note->rect.x + note->rect.w <= page->rect.w);
-        // Open log folder: a button below the note in both sets that runs iw2_openlogs (docs/logging.md "Menu").
+        CHECK(note && note->dvarTest.empty() && byName(*page, "iw2_note_keys") == nullptr);
+        for (const auto& it : page->items)
+            if (it.get() != note && it->name != "iw2_title" && note) CHECK(it->rect.y >= note->rect.y + 26);
+        // Open log folder: a button below the rows in both sets that runs iw2_openlogs (docs/logging.md "Menu").
         const Item* logs = byName(*page, "iw2_openlogs");
         CHECK(logs && logs->type == 1 && logs->text == "@IW2_OPT_OPENLOGS" && hasCommand(logs->action, "exec", "iw2_openlogs") &&
               logs->rect.y > note->rect.y + 26 && !logs->decoration);
@@ -381,6 +424,7 @@ menuDef
 int main() {
     checkSet(false);
     checkSet(true);
+    checkUnifiedColumn();
     {
         iw2::fs::Vfs vfs;
         MenuLibrary empty(vfs);
@@ -494,6 +538,27 @@ int main() {
     if (const char* main = std::getenv("IW2_MAIN")) {
         iw2::fs::Vfs game;
         game.mountDirectory(main);
+        // The shipped single-player and multiplayer options menus come out the same: the same entries on the same lines (Back included),
+        // none of the defaults entries.
+        std::vector<std::pair<std::string, float>> column[2];
+        for (const bool mp : {false, true}) {
+            MenuLibrary lib(game);
+            lib.loadList(mp ? "ui_mp/menus.txt" : "ui/menus.txt");
+            CHECK(addOpenIw2Options(lib, mp));
+            const Menu* om = lib.find("options_menu");
+            CHECK(om != nullptr);
+            if (!om) continue;
+            for (const auto& it : om->items) {
+                if (it->type != 1 || it->rect.x < 385 || it->rect.y < 120) continue;
+                CHECK(it->text != "@MENU_SET_DEFAULT_CONTROLS" && it->text != "@MENU_RESET_SYSTEM_DEFAULTS");
+                // The entries that show in both sets: not the Multiplayer-page entry (it never shows) nor the shipped leftovers below Back.
+                if (it->rect.h == 13 && it->text != "@MENU_MULTIPLAYER" && it->rect.y < 400) column[mp].emplace_back(it->text, it->rect.y);
+            }
+            std::sort(column[mp].begin(), column[mp].end(), [](const auto& x, const auto& y) { return x.second < y.second || (x.second == y.second && x.first < y.first); });
+            column[mp].erase(std::unique(column[mp].begin(), column[mp].end()), column[mp].end()); // the dvar-gated variants of one entry share its line
+        }
+        CHECK(!column[0].empty() && column[0] == column[1]);
+        CHECK(!column[0].empty() && column[0].back().first == "@MENU_BACK" && column[0].back().second == 380);
         for (const bool mp : {false, true}) {
             MenuLibrary lib(game);
             lib.loadList(mp ? "ui_mp/menus.txt" : "ui/menus.txt");

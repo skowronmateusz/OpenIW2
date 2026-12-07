@@ -417,6 +417,12 @@ cannot hide an entry on their own. A table in `menuhide.cpp` is applied to every
   fills columns by index) is marked hidden (`Item::Column::hidden`, not drawn) while its neighbours take its place.
 - Rules run in table order on the positions left by the earlier rules. The parser has already added an item's `origin` to its rect.
 
+**One options menu.** The two sets' options menus (`ui/options.menu`, `ui_mp/options.menu`) differ in gaps and in the place of Back, and
+the multiplayer one reserves a line for the Multiplayer-page entry that its dvar test never shows. `addOpenIw2Options`
+(`src/ui/iw2options.cpp`, `unifyOptionsMenu`) makes them alike: it removes the "Set default controls" and "Reset system defaults"
+entries (they do not work in openiw2), lays the column out 15 apart with a 20 gap before the section header "System", and puts Back at
+380. Test: tests/test_iw2options.cpp (`checkUnifiedColumn`, and the shipped files with IW2_MAIN).
+
 To hide something else: add one line to `kRules` (item) or one name to `kHiddenMenus` (screen), and check it with
 `IW2_HIDE_TRACE=1 test_menuhide` (lists what was removed) and `IW2_HIDE_DUMP=<menu>` (lists the items left, with positions).
 

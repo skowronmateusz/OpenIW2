@@ -9229,6 +9229,7 @@ int main(int argc, char** argv) {
                     if (wd != 0.0f && al > 0.0f) sprite(p, wd, o->get("$waypointconst").asInt() != 0, 0.0f, o->get("$shader").asString(), al);
                 }
             }
+            const auto hitMode = game::hitMarkerMode(float(std::atof(menuEnv.getCvar("iw2_hitMarker").c_str())));
             if (world) {
                 hudElemStart = out.size();
                 std::vector<script::ObjectPtr> elems = world->hudElems();
@@ -9246,6 +9247,7 @@ int main(int argc, char** argv) {
                         if (o->get("$fadecolor").isVector())
                             for (int k = 0; k < 3; ++k) color[k] = o->get("$fadecolor").asVector()[k] + (color[k] - o->get("$fadecolor").asVector()[k]) * t;
                     }
+                    game::hitMarkerHudTint(*o, hitMode, color); // the multiplayer hit marker: red on a kill only in "red on kill"
                     if (alpha <= 0.001f) continue;
                     float x = field(o, "x", 0), y = field(o, "y", 0);
                     if (const float t = lerpOver(o, "$movestart", "$movetime"); t < 1) {
@@ -10372,20 +10374,16 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            // Hit marker (openiw2 option iw2_hitMarker, src/game/hitmarker.h): the multiplayer damage feedback material at the screen centre,
-            // 24 x 24, fading over a second after each hit on an enemy actor. Drawn here, after the script elements and the scope overlay
-            // (which is spliced in below them), so it shows over a scope as the multiplayer script element does. No sound. Hidden with
-            // menus open, while paused and while the player is dead.
-            if (world && world->player() && frontStack.empty() && menuEnv.getCvar("cl_paused") != "1" &&
-                game::hitMarkerMode(float(std::atof(menuEnv.getCvar("iw2_hitMarker").c_str()))) != game::HitMarkerMode::Off &&
+            // Hit marker (option iw2_hitMarker, src/game/hitmarker.h), single player: drawn after the script elements and the scope
+            // overlay; hidden with menus open, while paused and while the player is dead.
+            if (world && world->player() && frontStack.empty() && menuEnv.getCvar("cl_paused") != "1" && hitMode != game::HitMarkerMode::Off &&
                 !(world->player()->obj->get("health").isNumber() && world->player()->obj->get("health").asInt() <= 0)) {
                 const game::HitMarkerLook look;
                 if (const float ha = game::hitMarkerAlpha(cgNowMs(), world->playerHitMarkerMs(), look); ha > 0) {
                     Quad2D q{left43 + (320.0f + look.offset) * sc, (240.0f + look.offset) * sc, 0, 0};
                     q.x1 = q.x0 + look.size * sc;
                     q.y1 = q.y0 + look.size * sc;
-                    const auto col = game::hitMarkerColor(game::hitMarkerMode(float(std::atof(menuEnv.getCvar("iw2_hitMarker").c_str()))),
-                                                          world->playerHitMarkerMs(), world->playerHitMarkerKillMs());
+                    const auto col = game::hitMarkerColor(hitMode, world->playerHitMarkerMs(), world->playerHitMarkerKillMs());
                     std::copy(col.begin(), col.end(), q.rgba);
                     q.rgba[3] = uint8_t(std::clamp(ha, 0.0f, 1.0f) * 255.0f + 0.5f);
                     q.texture = materialTexture("damage_feedback");

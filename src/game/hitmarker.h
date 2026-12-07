@@ -7,12 +7,18 @@
 // enemy drone (a script_model with a team, maps/_drones.gsc). A drone has huge health and its script plays the death on the first
 // "damage", so that first hit counts as the kill; later hits on the falling body show nothing.
 // Kill marker (iw2_hitMarker 2, also an openiw2 deviation, from multiplayer too): the same marker tinted red when the hit killed
-// the enemy. Multiplayer draws it white in every case.
+// the enemy. The original multiplayer draws it white in every case. In multiplayer the marker is the script's HUD element
+// (shader "damage_feedback"; dm.gsc:268 applies the damage, dm.gsc:274 then calls updateDamageFeedback, whose fade restart is _damagefeedback.gsc:29-31); the kill is known first (the death happens inside
+// finishPlayerDamage), so the server stamps the killer's element with `$killms` (the game time of the kill) and the hit is a kill
+// when that equals the element's `$fadestart` (the time the script restarted its fade). The server's snapshot carries the stamp as
+// a red colour of the element (the wire has no field for it) and the decoder restores it.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <string>
+
+#include "script/value.h"
 
 namespace iw2::game {
 
@@ -52,6 +58,17 @@ inline bool hitMarkerIsKill(int64_t hitMs, int64_t killMs) { return hitMs >= 0 &
 inline std::array<uint8_t, 3> hitMarkerColor(HitMarkerMode mode, int64_t hitMs, int64_t killMs) {
     if (mode == HitMarkerMode::RedOnKill && hitMarkerIsKill(hitMs, killMs)) return {255, 0, 0};
     return {255, 255, 255};
+}
+
+// The multiplayer script element of the marker: its shader, and whether this hit of it was a kill (see above).
+inline bool hitMarkerHudShader(const script::Object& o) { return o.get("$shader").isString() && o.get("$shader").asString() == "damage_feedback"; }
+inline bool hitMarkerHudKill(const script::Object& o) {
+    // Equal times; not hitMarkerIsKill, whose never-hit value -1 would be a valid time here (a network client's decoded times are on its own clock and can be negative).
+    return o.get("$killms").isNumber() && o.get("$fadestart").isNumber() && o.get("$killms").asFloat() == o.get("$fadestart").asFloat();
+}
+// The element's colour as the client draws it: red on a kill in RedOnKill mode, white otherwise (the server's red is only the carrier).
+inline void hitMarkerHudTint(const script::Object& o, HitMarkerMode mode, script::Vec3& color) {
+    if (hitMarkerHudShader(o)) color = mode == HitMarkerMode::RedOnKill && hitMarkerHudKill(o) ? script::Vec3{1, 0, 0} : script::Vec3{1, 1, 1};
 }
 
 // Alpha of the marker `nowMs - hitMs` after the last hit (hitMs < 0: never hit).

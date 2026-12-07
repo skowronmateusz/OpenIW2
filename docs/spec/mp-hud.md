@@ -241,6 +241,16 @@ Implemented: `setWayPoint` marks the element; iw2view projects it like the head 
   tests/test_mpnetcombat.cpp (a network client's fall flashes; spawn count and identity change).
 - The hit marker for the attacker is script: `_damagefeedback.gsc` shows `damage_feedback` on a client HUD element and
   plays `MP_hit_alert` with `playLocalSound`.
+- openiw2 option `iw2_hitMarker` 2 ("red on kill"; docs/debug-flags.md): in multiplayer the marker is that script element, so the
+  kill has to reach the client's draw. The script gives the order: the damage callback applies the damage with
+  `finishPlayerDamage` (`dm.gsc:268`), which can kill, and only then calls `updateDamageFeedback`
+  (`dm.gsc:274`; `_damagefeedback.gsc:29-31` sets the alpha and restarts the fade at the level time). The death path therefore
+  stamps the killer's `hud_damagefeedback` element with the game time of the kill (`$killms`, `World::mpPlayerDie`), and the
+  hit is a kill when the stamp equals the element's `$fadestart`. A snapshot has no field for it: `encodeHudElem` sends the
+  element's colour and fade colour red for a kill, and `decodeHudElem` restores the stamp from that. The client draws the
+  element white in every mode but 2 (`hitMarkerHudTint`), so the red carrier never shows by itself. A later hit that does not
+  kill restarts the fade at a time the stamp does not equal. Tests: tests/test_mpkillmarker.cpp (server stamp),
+  tests/test_mplisten.cpp (wire round trip, network client), tests/test_hitmarker.cpp (tint).
 
 ## Low-health overlay
 
