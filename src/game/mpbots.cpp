@@ -1090,11 +1090,19 @@ void World::mpBotFrame(MpBot& b) {
             }
             const bool smokeTarget = fighting || (b.enemy >= 0 && now - b.enemySeenMs < 3000);
             const float smokeDist = fighting ? enemyDist : dist3(b.enemyLastPos, b.ps.origin);
+            // Any gametype: a bot hit by an enemy in the last 3 s that has one 500..1500 units away, or one in sight at
+            // 700..1500 units while the bot stands in the open (not in cover), screens itself with its smoke at the
+            // skill's grenade chance (docs/spec/mp-bots.md "Smoke").
+            if (!smokeRole && smokeTarget && !b.inCover) {
+                const bool underFire = now - b.hurtMs < 3000 && smokeDist >= 500.0f;
+                const bool openGround = fighting && smokeDist >= 700.0f;
+                if ((underFire || openGround) && float(nextRand()) / 32768.0f < sk.grenadeChance) smokeRole = true;
+            }
             auto toward = [&](const Vec3& to, float part) {
                 return Vec3{b.ps.origin[0] + (to[0] - b.ps.origin[0]) * part, b.ps.origin[1] + (to[1] - b.ps.origin[1]) * part,
                             b.ps.origin[2] + (to[2] - b.ps.origin[2]) * part + 8.0f};
             };
-            if (smokeRole && smokeTarget && smokeDist > 400.0f && smokeDist < 1500.0f) {
+            if (smokeRole && smokeTarget && smokeDist > 400.0f && smokeDist <= 1500.0f) {
                 mpBotGrenade(b, *e, eye, true, toward(fighting ? v3(enemy->obj->get("origin")) : b.enemyLastPos, 1.0f / 3.0f));
             } else if (sdAttack && obj.valid && (b.objective == "plant" || b.objective == "push zone")) {
                 const float zd = dist3(obj.pos, b.ps.origin);

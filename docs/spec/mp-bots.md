@@ -486,7 +486,11 @@ inventory of the gametype's loadout, the weapon state machine (docs/spec/weapons
   (attacking team before the plant) and ctf (the flag carrier, or an attacker) a bot with a smoke grenade and an enemy
   in sight, or known in the last 3 s, 400..1500 units away throws it once per life at the point a third of the way to
   the enemy. An sd attacker on its way to a bomb zone (plant, push zone) 500..1200 units ahead throws it two thirds of
-  the way to the zone, to cover its approach. Smoke hides what is behind it from every bot ("Perception").
+  the way to the zone, to cover its approach. In every gametype (dm, tdm and hq too) a bot that has a smoke grenade and no
+  such role also screens itself, once per life and at the skill's grenade chance each time it is checked (every 2 s), when it
+  is not in cover and either an enemy hit it in the last 3 s and one is known 500..1500 units away, or an enemy is in sight
+  700..1500 units away (open ground). The point is a third of the way to the enemy, as above; the frag rules are unchanged.
+  Smoke hides what is behind it from every bot ("Perception").
 - **Corner checks** (hardened and veteran). Walking with no known enemy, every 1.5–3 s the bot looks for 700 ms along the
   most open of the four directions 45° and 90° left and right of its walk (sight traces of 512 units from the eye).
 - **Looking around.** A bot that stands with nobody known (a guard on its objective, a bot planting or defusing)

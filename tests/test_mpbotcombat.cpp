@@ -760,6 +760,18 @@ int combatTests(iw2::fs::Vfs& vfs) {
         CHECK(g.w.vm().errors().empty());
     }
 
+    // 1c. Smoke outside the objective roles: in a plain deathmatch (no sd / ctf role) bots with smgs, which the gametype gives
+    //     smoke grenades, throw them when hit at range or in sight on open ground (docs/spec/mp-bots.md "Smoke").
+    {
+        Game g(vfs, "mp_toujane", "dm", 6, 2);
+        for (int c : g.bots) g.w.mpBotSetWeaponClass(c, "smg");
+        for (int f = 0; f < 20 * 240; ++f) g.w.frame();
+        const MpBotStats s = g.sum();
+        print("dm smoke", s);
+        CHECK(s.smokes > 0);
+        CHECK(g.w.vm().errors().empty());
+    }
+
     // 2. Pistol: a bot whose main weapon has no round left switches to the pistol of its other slot and fires it at an
     //    enemy 250-450 units away in sight.
     {

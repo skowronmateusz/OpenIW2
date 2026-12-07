@@ -408,6 +408,13 @@ constant 0.5 at 0x815a3d8) and flies along the player's yaw (pitch and roll 0) a
 current time; the dropper is the item's owner (+0x90) until a think one second later (0x8106130) clears it. Until then the dropper cannot grab it; Touch_Item
 (0x8105cac) also suppresses the "can't get" message for the dropper's own item.
 
+What is dropped of the grenades: the killed callbacks call `dropOffhand` (`_weapons.gsc:420-430`), which drops only the
+*current offhand* weapon (`getcurrentoffhand`, builtin 0x537b00) when it has ammunition. `giveGrenades` (`_weapons.gsc:323-394`) selects
+the frag grenade as the current offhand (`switchToOffhand`, `:393`) and gives the smoke grenades only as a second offhand
+weapon; throwing one never changes the selection (docs/spec/controls.md "Offhand"). So a killed player leaves one pickup
+for the frag grenades (all that remain) and none for smoke grenades; only a player with no frag grenade at all (frags disabled)
+has the smoke as the current offhand and drops that. Test: tests/test_cookdrop.cpp (frag), tests/test_mpdrop.cpp.
+
 `dropItem`'s optional second argument names a tag (default `tag_weapon_right`, 0x80fb0f8). When the dropper's model has the
 tag (0x81068a1), the item is moved from the dropper's box centre to the tag by a trace with the item's box (the dropper
 passes) and takes the tag's angles; without the tag it keeps the dropper's angles (0x81069bf); the roll gains 90 degrees in both
