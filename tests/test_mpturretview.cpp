@@ -691,6 +691,12 @@ void run(fs::Vfs& vfs, bool listen) {
         }
         pg->obj->set("origin", Value(behind));
         cg.yaw = ta[1];
+        // The use tests the gun after the command's move and needs the ground (lnxded 0x812110c -> 0x810c358): the client
+        // put there lands first, as before the first use.
+        for (int i = 0; i < 20; ++i) {
+            g.frame();
+            show();
+        }
         cg.buttons = game::Button::Activate;
         for (int i = 0; i < 2; ++i) g.frame();
         cg.buttons = 0;
@@ -748,7 +754,7 @@ void run(fs::Vfs& vfs, bool listen) {
         if (!p) return;
         p->obj->set("origin", Value(behind));
         cv.yaw = ta[1];
-        for (int i = 0; i < 4; ++i) { // the use search picks the turret from there
+        for (int i = 0; i < 20; ++i) { // he lands and the use search picks the turret from there
             g.frame();
             show();
         }
