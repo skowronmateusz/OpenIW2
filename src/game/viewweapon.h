@@ -300,4 +300,10 @@ private:
     W up_, down_;
 };
 
+// The MP view calculation takes the player state's origin and angles as they are for movement type 5 (intermission) and goes
+// straight to its end (VAs in the patch 1.3 MP executable: 0x4cf98a..0x4cf9ea); the first-person offsets function returns at
+// once for that type as well (0x4cee1b..0x4cee21). So the intermission view has no weapon view kick, bob, damage kick, scope
+// sway or screen shake; the springs are not cleared, only not applied (docs/spec/mp-spectate.md "Intermission").
+constexpr bool viewOffsetsApply(int pmType) { return pmType != 5; }
+
 } // namespace iw2::game

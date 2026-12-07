@@ -21,6 +21,9 @@ bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
 } // namespace
 
 int main() {
+    // The intermission view (pm_type 5) gets no kick, bob or shake; every other type keeps the offsets.
+    CHECK(!viewOffsetsApply(5));
+    for (int t : {0, 1, 2, 3, 4, 6, 7}) CHECK(viewOffsetsApply(t));
     CHECK(ViewImpulses::landDip(12.0f) == 0 && ViewImpulses::landDip(5) == 0);
     CHECK(ViewImpulses::landDip(38.0f) == 8);   // ((26/26) + 1) * 4
     CHECK(ViewImpulses::landDip(500.0f) == 24); // capped

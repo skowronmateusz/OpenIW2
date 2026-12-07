@@ -236,5 +236,10 @@ it sets `cg_objectiveText` on each client, so the scoreboard shows it above the 
 does not move; the 2D pass draws only the scoreboard. The view input is ignored as well: the mouse does not turn the view, which keeps the spawn's angles
 (a network client takes them from the server's player state; the move's view-angle routine returns at once for
 movement type 5, MP 0x519340 at 0x51934e, docs/spec/net.md section 10 "View angles", and skips the command angles for
-the dead types, as SP 0x50b12b does). After the script's delay `exitLevel` goes to the next map
+the dead types, as SP 0x50b12b does). The view calculation also takes the state's origin and angles as they are for movement
+type 5 and goes straight to its end (VAs in the patch 1.3 MP executable: 0x4cf98a..0x4cf9ea), and the first-person offsets
+function returns at once for that type (0x4cee1b..0x4cee21): the intermission camera has no weapon view kick, bob, damage
+kick, scope sway or screen shake, so the recoil of the shot that ended the round does not play on it. The springs are not
+cleared, only not applied. Implemented: `viewOffsetsApply` (src/game/viewweapon.h), used by iw2view's camera in a listen
+host and a network client alike. After the script's delay `exitLevel` goes to the next map
 (docs/spec/mp.md).

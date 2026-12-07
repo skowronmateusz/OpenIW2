@@ -14436,6 +14436,7 @@ int main(int argc, char** argv) {
                 cam.pitch += dk[0];
                 cam.roll += dk[1];
             }
+            if (!game::viewOffsetsApply(mpIntermissionView ? 5 : 0)) cam.pitch = camBase.pitch, cam.yaw = camBase.yaw, cam.roll = camBase.roll; // pm_type 5
             // Killcam: the killer's archived view replaces the camera for this frame (restored with the live view at the end).
             const Vec3 killcamLivePos = cam.pos;
             const float killcamLiveFov = cam.fovX43;
