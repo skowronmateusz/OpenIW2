@@ -179,6 +179,14 @@ over animation (0x80dd1b2). The move types are named by the table at 0x81848c0 (
 `playeranim.script` blocks of 18, 19 and 21..30 play `pb_climbup`, `pb_climbdown` and the `mp_mantle_*` animations on both
 body parts (`playeranim.script:703-806`). A mantle is in the air, so the footsteps step chooses nothing over it.
 
+The mantle move is part of the move, which does not run for a client on a turret, so a mounted client never plays a
+mantle type: the turret rule decides. openiw2 takes the climb and mantle input from the client's recorded view state,
+which keeps what the last move before the use recorded; it now ignores both while the client is on a turret
+(`World::mpAnimContext`). Before, a client whose last move was a mantle (the use is tested after the move, see
+docs/spec/mp.md "Use search of every client"; before that test was in place, a use and a jump in one command next to
+the .30 cal of mp_carentan started a mantle and got him on the gun) kept the mantle type on the gun: no turret pose,
+so not placed, 5 units above the floor for as long as he stayed.
+
 openiw2 applies the climb and the mantle types, the 300 ms hold after a jump on a ladder and the airborne hold: the
 server's clients carry their ground state in the recorded view state (`MpViewState::onGround`, from the movement of
 bots, network clients and the host alike), and while it is false and the client neither climbs nor mantles the driver

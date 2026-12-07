@@ -4,6 +4,8 @@
 
 #include "game/world.h"
 
+#include "game/mpbots.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -132,7 +134,18 @@ bool World::mpClientTurret(size_t client, bool usePressed) {
     } else if (usePressed && isAlive(*player_) && player_->obj->get("sessionstate").toString() == "playing") {
         // What the client's last use search picked (mpClientUseSearch, player state +0x5a0).
         Entity* e = cl.useEntity >= 0 ? entityByNumber(cl.useEntity) : nullptr;
-        if (e && !e->obj->removed && e->turret) {
+        // The use (lnxded 0x8121054) tests a turret again right before it (0x812110c -> 0x810c358: not in use, the arcs, no
+        // fuse, on the ground) and does nothing when it fails: of two clients whose last search picked the same free gun
+        // and who press use in the same frame, only the first gets on (docs/spec/mp.md "Use search of every client").
+        bool onGround = cl.onGround;
+        int fuse = cl.grenadeFuseMs;
+        if (bots_)
+            for (const MpBot& b : bots_->bots)
+                if (b.client == int(client)) {
+                    if (b.psValid) onGround = b.ps.onGround;
+                    fuse = 0;
+                }
+        if (e && !e->obj->removed && e->turret && turretUsableBy(*e, player_->obj->get("origin").asVector(), fuse, onGround)) {
             usePlayerEntity(*e); // "trigger" with the client, then the turret use
             taken = true;
         }

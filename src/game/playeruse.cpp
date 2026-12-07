@@ -664,7 +664,9 @@ void World::runPlayerUse() {
         } else if (playerUseState_ != 0) {
             playerUseState_ = playerOnTurret() ? 2 : 0;
         } else if (!playerCmd_.mantling && playerUseEntity_ >= 0) {
-            if (Entity* e = entityByNumber(playerUseEntity_); e && !e->obj->removed) usePlayerEntity(*e);
+            // Multiplayer: a turret is tested again right before the use (lnxded 0x812110c -> 0x810c358), so a gun another client
+            // got on earlier in the frame is not taken over (World::mpClientTurret).
+            if (Entity* e = entityByNumber(playerUseEntity_); e && !e->obj->removed && !(mp_ && e->turret && !turretUsableByPlayer(*e))) usePlayerEntity(*e);
         }
     }
     thinkPlayerTurret();

@@ -528,11 +528,22 @@ A press of use then uses the found entity. openiw2 runs this for every non-local
 bots included) and sends it in the network client's player state; a press of use (+activate or +usereload, a tap between two server frames
 counting) fires the picked use trigger or takes the picked weapon item.
 A press on a picked turret gets the client on it (src/game/mpturret.cpp); on the turret the search gives the drop
-hint. Network clients give the search their weapon state, grenade fuse and mantle; pm_flags 4 is taken as the mantle.
+hint. The use of a press (0x8121314, called by ClientThink at 0x80f65f0, after the command's move at 0x80f63de) goes
+through 0x8121264 to 0x8121054, which for a turret (entity type 9) runs the usable test 0x810c358 again (0x812110c) and
+does nothing when it fails (no "trigger" either). So the use is tested with the state after the move of its own
+command: of two clients whose last search picked the same free gun and who press use in the same server frame, only the
+first gets on; and a press of use together with a jump does nothing (the jump has left the ground; a mantle as well),
+the client gets on with a press once he has landed. openiw2 had used the picked turret without the test: both clients
+of such a frame were put on the gun (the second took it over, the first stood where the gun had placed him and was
+dropped from it a frame later without being put back), and a client got on in the air, in the middle of a jump or a
+mantle. `World::mpClientTurret` and the listen server's own use (`World::runPlayerUse`, multiplayer only) now test
+`World::turretUsableBy` before the use. Test `tests/test_mpgunplace.cpp`. Network clients give the search their weapon state, grenade fuse and mantle; pm_flags 4 is taken as the mantle.
 
 ### Triggers for every client
 In the MP game every client entity touches triggers each server frame and can use `trigger_use` / `trigger_use_touch`
-(the SP code does this for the single player only). Implemented for the non-local clients in `World::mpClientTriggers`:
+(the SP code does this for the single player only). Implemented for the non-local clients in `World::mpClientTriggers`
+(it walks the entity list by index: a trigger_hurt that kills the client adds entities while it runs, which crashed a
+server whose bot was killed by one):
 the client's stance box (origin + (-15,-15,0)..(15,15,h), h 70 standing, 50 crouched, 30 prone, the same box as the
 local player's) against trigger_multiple, trigger_radius, trigger_once (freed after its notify, as for the local
 player), trigger_hurt (damage per client) like the SP player, and a press of use (the use bit set this frame, clear the previous one) fires the use trigger the

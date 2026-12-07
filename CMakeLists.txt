@@ -1743,6 +1743,16 @@ if(IW2_TEST_MAIN)
   set_tests_properties(mpturretmount_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 900)
 endif()
 
+# The gunner's place in every situation: getting on in every stance, in a jump or a fall, another player in his place, two
+# at once, getting off, death, respawn, team change, map_restart, the end of the match; server origin, pose, hit and the
+# watching client's drawing (tests/test_mpgunplace.cpp, docs/spec/mp-players.md "The gunner's place").
+add_executable(test_mpgunplace tests/test_mpgunplace.cpp)
+target_link_libraries(test_mpgunplace PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpgunplace_e2e COMMAND test_mpgunplace)
+  set_tests_properties(mpgunplace_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 1800)
+endif()
+
 # Every machine gun of every stock map and game type: offered from behind only, getting on, the eye, the arcs, the rate of
 # fire, where the bullets start, getting off and the rest position (tests/test_mpturretsweep.cpp, docs/spec/turrets.md
 # "Multiplayer").

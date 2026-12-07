@@ -213,13 +213,16 @@ void World::mpClientTriggers() {
         const Vec3 pmin{o[0] - 15, o[1] - 15, o[2]}, pmax{o[0] + 15, o[1] + 15, o[2] + boxHeight};
         const std::string team = p->obj->get("sessionteam").toString();
         std::vector<Entity*> fired;
-        for (const auto& e : entities_) {
+        // By index: the damage of a trigger_hurt can kill the client, and its death adds entities (the dropped weapon, the
+        // body), which would move the list under a range loop.
+        for (size_t ei = 0; ei < entities_.size(); ++ei) {
+            Entity* const e = entities_[ei].get();
             if (e->obj->removed || e->isSpawner || e->classname.rfind("trigger_", 0) != 0) continue;
             if (e->obj->get("$disabled").truthy()) continue;
             const bool use = e->classname == "trigger_use" || e->classname == "trigger_use_touch";
             if (use) {
                 // The press uses what the last search picked (+0x5a0); the search already filtered team and claim.
-                if (press && e->number == picked) fired.push_back(e.get());
+                if (press && e->number == picked) fired.push_back(e);
                 continue;
             }
             if (e->classname == "trigger_damage" || e->classname == "trigger_lookat" || e->classname == "trigger_disk") continue;
@@ -233,12 +236,12 @@ void World::mpClientTriggers() {
                 e->obj->set(key, Value(int32_t(timeMs_ + ((flags & 0x10) ? 1000 : 50))));
                 vm_.notify(e->obj, "trigger", {Value(p->obj)});
                 const Value dv = e->obj->get("dmg");
-                damage(*p, e.get(), dv.isNumber() ? dv.asInt() : 5, Vec3{0, 0, 0}, Vec3{0, 0, 0}, "MOD_TRIGGER_HURT");
+                damage(*p, e, dv.isNumber() ? dv.asInt() : 5, Vec3{0, 0, 0}, Vec3{0, 0, 0}, "MOD_TRIGGER_HURT");
                 if (flags & 0x20) e->obj->set("$hurtOff", Value(true));
                 continue;
             }
             if (sf.isNumber() && (sf.asInt() & 8)) continue;
-            if (triggerContact(*e, pmin, pmax)) fired.push_back(e.get());
+            if (triggerContact(*e, pmin, pmax)) fired.push_back(e);
         }
         for (Entity* e : fired) {
             if (e->obj->removed) continue;

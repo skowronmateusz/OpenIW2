@@ -7,8 +7,8 @@
 // for the MG42 in the upstairs window (-495 1895 175):
 //   - a bot on the wall top beside the gun, on its way to it, does not get on from up there but from the floor behind it;
 //   - on the gun it fires at an enemy it has a clear line to from the muzzle, and never at one behind a wall;
-// and for a network client: a use press together with a jump (the client leaves the ground in the frame it gets on) puts
-// him at the gun as well. Needs IW2_MAIN.
+// and for a network client: a use press together with a jump does not get him on (he has left the ground when the use
+// tests the gun); a press after he has landed does, and puts him at the gun. Needs IW2_MAIN.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -420,8 +420,9 @@ struct NetGame {
     }
 };
 
-// A network client gets on the upstairs MG42: with use and jump in one command from the place, or with use alone from the
-// top of the wall beside the gun (the original offers the gun there too). Either way it ends up on the floor at the gun.
+// A network client gets on the upstairs MG42: with use alone from the top of the wall beside the gun (the original offers the
+// gun there too), or from the place after a press of use and jump in one command did not get him on (he had left the
+// ground). Either way it ends up on the floor at the gun.
 // With `late` the command with the press reaches the server a frame late, in one read with the next command (what the
 // loopback does now and then on its own): both run, and the press still counts.
 void netMount(fs::Vfs& vfs, bool fromWall, bool late) {
@@ -460,6 +461,17 @@ void netMount(fs::Vfs& vfs, bool fromWall, bool late) {
     for (int i = 0; i < 3; ++i) {
         g.frame();
         up0 = std::max(up0, aboveGround(g.host, originOf(pg), pg->number));
+    }
+    if (!fromWall) {
+        // The use comes after the move of its command and tests the gun again (lnxded 0x80f65f0 after the move at 0x80f63de,
+        // 0x812110c -> 0x810c358, which needs a ground entity): the jump of the same command has left the ground, so the
+        // press does nothing. Once he has landed, use alone gets him on.
+        CHECK(!g.host.mpClientOnTurret(gunner));
+        for (int i = 0; i < 20; ++i) g.frame();
+        g.buttons = game::Button::Activate;
+        g.frame();
+        g.buttons = 0;
+        for (int i = 0; i < 3; ++i) g.frame();
     }
     CHECK(g.host.mpClientOnTurret(gunner));
     if (!g.host.mpClientOnTurret(gunner)) return;

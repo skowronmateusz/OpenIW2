@@ -68,7 +68,11 @@ PaContext World::mpAnimContext(int client) {
     mv.flinchYaw = cl.flinchYaw;
     // Ladder and mantle (docs/spec/mp-players.md "Ladder and mantle move types"). The server's clients: from the recorded
     // view state their mover fills every move. A network client's puppet: the animation the server sends in legsAnim.
-    if (!mpRemote_) {
+    // On a map turret the movement does not run, so neither does the mantle move that plays the mantle types (MP 0x80de260
+    // is called from the move): the turret rule of the footsteps step decides. The recorded climb or mantle of the move
+    // before the client got on (a jump into a mantle with the use press of the same command) is stale there.
+    const bool mountedNow = mpTurretOf(client) != nullptr;
+    if (!mpRemote_ && !mountedNow) {
         mv.climb = cl.view.climb;
         if (cl.view.mantling)
             if (const MantleAnims* m = mpMantleAnims()) {
@@ -106,7 +110,7 @@ PaContext World::mpAnimContext(int client) {
     ctx.weaponPosition = cl.animInput.ads ? "ads" : "hip";
     // On a map turret (lnxded 0x80d9afc..0x80d9b5d: condition mounted from eFlags 0x300) and the attack held (condition
     // firing from the command's attack button, 0x80d9b9f..0x80d9bfb); a puppet from its entity state.
-    ctx.mounted = mpTurretOf(client) != nullptr;
+    ctx.mounted = mountedNow;
     ctx.firing = mpRemote_ ? cl.animInput.remoteFiring : (mpClientButtons(client) & 1u) != 0;
     return ctx;
 }
