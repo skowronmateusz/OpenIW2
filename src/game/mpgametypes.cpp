@@ -453,6 +453,7 @@ void World::mpFastRestart() {
         for (const auto& [name, value] : clients[i].cvars) mp_->clients[i].cvars.emplace(name, value);
         if (clients[i].state == MpClientState::Active) mpBegin(int(i)); // a client in the game enters it at once (0x808c071)
     }
+    smokeClouds_.clear();
     bots_ = bots; // after the reconnect: the bot frame drops bots whose slot is free
     if (bots_ && bots_->nav) paths_ = bots_->nav->toPathGraph();
     if (bots_) {
@@ -461,7 +462,6 @@ void World::mpFastRestart() {
         bots_->turretsBuilt = false;
         bots_->items.clear();
         bots_->itemsMs = -100000;
-        bots_->smokes.clear();
         for (MpBot& b : bots_->bots) {
             // What belongs to the bot rather than to the level goes on: its skill, traits, role, weapon class, a goal at
             // a place (an entity goal names an entity of the old level) and its counters (docs/spec/mp-bots.md

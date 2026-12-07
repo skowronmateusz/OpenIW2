@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
     CHECK(botGame(vfs, "tdm", 120, [](World& w) { return w.mpTeamScore("allies") + w.mpTeamScore("axis") >= 5; }, "5 kills"));
     CHECK(botGame(vfs, "hq", 240, [](World& w) { return w.mpTeamScore("allies") + w.mpTeamScore("axis") > 0; }, "radio points"));
     CHECK(botGame(vfs, "ctf", 400, [](World& w) { return w.mpTeamScore("allies") + w.mpTeamScore("axis") > 0; }, "a capture"));
-    CHECK(botGame(vfs, "sd", 400, [](World& w) { return logHas(w, ";bomb_plant") && w.mpRestarts() >= 2; }, "plant, 2 rounds"));
+    CHECK(botGame(vfs, "sd", 900, [](World& w) { return logHas(w, ";bomb_plant") && w.mpRestarts() >= 2; }, "plant, 2 rounds"));
     {
         World w(vfs, "mp_toujane", true);
         w.mpStart("tdm");

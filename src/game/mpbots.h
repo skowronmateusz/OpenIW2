@@ -537,6 +537,16 @@ struct NavJob {
     }
 };
 
+// Smoke clouds (docs/spec/mp-bots.md "Smoke clouds"), times in ms after the grenade went off.
+constexpr int64_t kSmokeStartMs = 3000, kSmokeThickMs = 8000, kSmokeFadeMs = 36000, kSmokeEndMs = 44000;
+constexpr int64_t kSmokeFullEndMs = 36000;     // the radius stops growing
+constexpr float kSmokeCentreZ = 80.0f;         // the middle of the cloud above where the grenade went off
+constexpr float kSmokeFlatten = 0.7f;          // vertical half axis / radius
+constexpr float kSmokeBlockDepth = 60.0f;      // depth of cloud (units x opacity) on a line that hides what is behind it
+float smokeCloudRadius(int64_t ageMs);         // 0 outside 3 s .. 44 s
+float smokeCloudOpacity(int64_t ageMs);        // 0..1
+float smokeCloudDepth(const script::Vec3& a, const script::Vec3& b, const script::Vec3& origin, int64_t ageMs);
+
 struct BotSystem {
     std::shared_ptr<NavJob> navJob; // generation in progress (nav is empty until it is taken over)
     int pendingBots = 0;            // bots to add once the graph is ready (World::mpSetPendingBots)
@@ -546,7 +556,6 @@ struct BotSystem {
     int64_t itemsMs = -100000;
     std::vector<BotTurret> turrets;
     bool turretsBuilt = false;
-    std::vector<std::pair<script::Vec3, int64_t>> smokes; // smoke grenades that went off: place and time
     std::optional<NavGraph> nav;
     // The PLAYER_MANTLE animations for the bots' pmove and the graph's mantle links (docs/spec/pmove.md "Mantle").
     std::array<std::optional<assets::XAnim>, 11> mantleAnims;

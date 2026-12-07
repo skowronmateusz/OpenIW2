@@ -688,6 +688,7 @@ public:
     MpBot* mpBot(int client); // test / debug: the bot controller of a client, nullptr for a non-bot
     const std::vector<BotTurret>& mpBotTurrets(); // the map's turrets as the bots know them (built on the first call)
     void mpBotSmoke(const Vec3& at); // a smoke grenade went off there: its cloud hides what is behind it from the bots
+    bool mpBotSmokeBlocks(const Vec3& a, const Vec3& b) const; // smoke hides b from a (world clock; no effect system needed)
     // Sounds the bots hear (docs/spec/mp-bots.md "Hearing", src/game/mpbotsense.cpp): a grenade that lands (bounces) or
     // goes off at `at`; an enemy's bullet from `start` to `end` that passes close by a bot (a near miss; `hit` the
     // entity it hit); a client's reload begins.
@@ -2329,6 +2330,7 @@ private:
     std::string mapName_;
     std::shared_ptr<MpState> mp_; // set in multiplayer mode (src/game/mpgame.cpp)
     std::shared_ptr<BotSystem> bots_; // multiplayer bots (src/game/mpbots.cpp)
+    std::vector<std::pair<Vec3, int64_t>> smokeClouds_; // smoke grenades that went off: place and world time (server side, no effects needed)
     void registerBotBuiltins();
     void registerBotGoalBuiltins(); // src/game/mpbotgoals.cpp
     BotObjective mpBotObjective(const MpBot& b, Entity& self);
@@ -2412,7 +2414,6 @@ private:
     const BotWeaponInfo& mpBotWeaponInfo(const std::string& weapon); // src/game/mpbotaim.cpp
     Entity* mpBotSense(MpBot& b, Entity& self, const Vec3& eye, const std::string& weaponName); // src/game/mpbotsense.cpp
     BotView mpBotView(const MpBot& b, const std::string& weaponName, float& fov43);
-    bool mpBotSmokeBlocks(const Vec3& a, const Vec3& b) const;
     void mpBotAlert(MpBot& b, int entity, const Vec3& believed, int delayMs, BotCue kind);
     bool mpBotFleeGrenade(MpBot& b, std::array<float, 2>& moveDir);
     void mpBotBuildTurrets(); // src/game/mpbotturret.cpp

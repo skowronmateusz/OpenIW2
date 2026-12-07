@@ -60,27 +60,56 @@ BotView World::mpBotView(const MpBot& b, const std::string& weaponName, float& f
     return v;
 }
 
-// Whether smoke stands between two points: the line passes within 150 units of the middle of a smoke grenade's cloud
-// (from 1.5 s to 20 s after it went off).
+// The smoke cloud of a grenade, as the server knows it (docs/spec/mp-bots.md "Smoke clouds"): an ellipsoid whose size and
+// density follow the visible cloud (the blocksSight particles of the grenade's effect, measured from the effect system) on
+// the world's clock. It is nothing at all for the first 3 s, thickens up to 8 s, stays until 36 s, thins out until 44 s.
+float smokeCloudRadius(int64_t ageMs) {
+    if (ageMs < kSmokeStartMs || ageMs >= kSmokeEndMs) return 0.0f;
+    const float u = std::clamp(float(ageMs - kSmokeStartMs) / float(kSmokeFullEndMs - kSmokeStartMs), 0.0f, 1.0f);
+    return 210.0f + 170.0f * u;
+}
+
+float smokeCloudOpacity(int64_t ageMs) {
+    if (ageMs < kSmokeStartMs || ageMs >= kSmokeEndMs) return 0.0f;
+    if (ageMs < kSmokeThickMs) return float(ageMs - kSmokeStartMs) / float(kSmokeThickMs - kSmokeStartMs);
+    if (ageMs <= kSmokeFadeMs) return 1.0f;
+    return float(kSmokeEndMs - ageMs) / float(kSmokeEndMs - kSmokeFadeMs);
+}
+
+// The length of the segment a -> b inside the cloud, times its opacity: exact for a segment that starts inside, ends inside,
+// lies inside, passes through or misses (the two roots of the segment against the ellipsoid, clamped to the segment).
+float smokeCloudDepth(const Vec3& a, const Vec3& b, const Vec3& origin, int64_t ageMs) {
+    const float r = smokeCloudRadius(ageMs), op = smokeCloudOpacity(ageMs);
+    if (r <= 0.0f || op <= 0.0f) return 0.0f;
+    const float rz = r * kSmokeFlatten;
+    const float ax = (a[0] - origin[0]) / r, ay = (a[1] - origin[1]) / r, az = (a[2] - origin[2] - kSmokeCentreZ) / rz;
+    const float dx = (b[0] - a[0]) / r, dy = (b[1] - a[1]) / r, dz = (b[2] - a[2]) / rz;
+    const float qa = dx * dx + dy * dy + dz * dz;
+    if (qa < 1e-12f) return 0.0f;
+    const float qb = 2.0f * (ax * dx + ay * dy + az * dz), qc = ax * ax + ay * ay + az * az - 1.0f;
+    const float disc = qb * qb - 4.0f * qa * qc;
+    if (disc <= 0.0f) return 0.0f;
+    const float sq = std::sqrt(disc);
+    const float t0 = std::clamp((-qb - sq) / (2.0f * qa), 0.0f, 1.0f), t1 = std::clamp((-qb + sq) / (2.0f * qa), 0.0f, 1.0f);
+    const Vec3 ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    return (t1 - t0) * std::sqrt(ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]) * op;
+}
+
+// Whether smoke hides b from a: a segment shorter than fx_visMinTraceDist (default 80, the original's rule for the effects'
+// blockers) is never hidden; otherwise the cloud depths along it add up to kSmokeBlockDepth.
 bool World::mpBotSmokeBlocks(const Vec3& a, const Vec3& b) const {
-    if (!bots_ || bots_->smokes.empty()) return false;
-    for (const auto& s : bots_->smokes) {
-        const int64_t age = timeMs_ - s.second;
-        if (age < 1500 || age > 20000) continue;
-        const Vec3 c{s.first[0], s.first[1], s.first[2] + 60.0f};
-        const Vec3 ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-        const float l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-        float t = l2 > 0 ? ((c[0] - a[0]) * ab[0] + (c[1] - a[1]) * ab[1] + (c[2] - a[2]) * ab[2]) / l2 : 0.0f;
-        t = std::clamp(t, 0.0f, 1.0f);
-        if (dist3(Vec3{a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t}, c) < 150.0f) return true;
-    }
-    return false;
+    if (smokeClouds_.empty()) return false;
+    const auto it = cvars.find("fx_visMinTraceDist");
+    const float minDist = it != cvars.end() && !it->second.empty() ? float(std::atof(it->second.c_str())) : 80.0f;
+    if (dist3(a, b) < minDist) return false;
+    float depth = 0.0f;
+    for (const auto& s : smokeClouds_) depth += smokeCloudDepth(a, b, s.first, timeMs_ - s.second);
+    return depth >= kSmokeBlockDepth;
 }
 
 void World::mpBotSmoke(const Vec3& at) {
-    if (!bots_) return;
-    auto& v = bots_->smokes;
-    v.erase(std::remove_if(v.begin(), v.end(), [&](const auto& s) { return timeMs_ - s.second > 20000; }), v.end());
+    auto& v = smokeClouds_;
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const auto& s) { return timeMs_ - s.second >= kSmokeEndMs; }), v.end());
     v.emplace_back(at, timeMs_);
 }
 
@@ -283,7 +312,7 @@ Entity* World::mpBotSense(MpBot& b, Entity& self, const Vec3& eye, const std::st
             const float body = std::atan2(16.0f, dl) / kDeg;
             const float ex = std::max(0.0f, std::fabs(off[0]) - body) / view.halfYawDeg, ey = std::max(0.0f, std::fabs(off[1]) - body * 2.0f) / view.halfPitchDeg;
             ecc = std::max(ex, ey);
-            if (ecc <= 1.0f && !mpBotSmokeBlocks(eye, head)) {
+            if (ecc <= 1.0f) {
                 // Clear lines to the head, the chest and the legs (the enemy the bot fights: all three, for its aim).
                 // A leaning enemy's chest stands out by the lean's shift of its chest bone (docs/spec/mp-players.md "Lean and torso controls").
                 Vec3 chestXy{head[0], head[1], 0};
@@ -294,6 +323,7 @@ Entity* World::mpBotSense(MpBot& b, Entity& self, const Vec3& eye, const std::st
                 }
                 const Vec3 pts[3] = {head, Vec3{chestXy[0], chestXy[1], to[2] + (head[2] - to[2]) * 0.7f}, Vec3{to[0], to[1], to[2] + (head[2] - to[2]) * 0.25f}};
                 for (int k = 0; k < 3; ++k) {
+                    if (mpBotSmokeBlocks(eye, pts[k])) continue; // smoke on that line (docs/spec/mp-bots.md "Smoke clouds")
                     if (collision_->trace(eye, pts[k], {0, 0, 0}, {0, 0, 0}, Contents::SightMaskNoCharacters, self.number).fraction >= 0.999f) parts |= 1 << k;
                     if (parts && !isCurrent) break;
                 }

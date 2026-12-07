@@ -345,7 +345,7 @@ the script built-ins (taken from the shipped scripts' calls).
 `sighttracepassed` (0x4f2580) also fails a clear trace when this visibility is below 0.2 (0x592020).
 
 In this engine `FxSystem::sprites` rebuilds the list from its live particles and `iw2view` hands it to the world
-(`World::setFxSightBlockers`); `iw2game` runs no effects, so its list stays empty. TODO(spec): particles still in
+(`World::setFxSightBlockers`); `iw2game` runs no effects, so its list stays empty (the multiplayer bots do not depend on it: docs/spec/mp-bots.md "Smoke clouds"). TODO(spec): particles still in
 their spawn delay are left out (the original lists every element in its two element arrays, 0x5a39e0 / 0x5a39dc).
 
 ## Bullet impacts (server 0x531340, client 0x4b81d0 / 0x4b82f0)

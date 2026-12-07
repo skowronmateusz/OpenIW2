@@ -2202,7 +2202,9 @@ int behaviourTests(iw2::fs::Vfs& vfs) {
         CHECK(removedFrame >= 0 && removedFrame < 20 * 12); // two failures, each well under the 8 s of a slow traversal
     }
 
-    // 10. Smoke: a smoke grenade's cloud between the bot and an enemy in front of it hides the enemy while it stands.
+    // 10. Smoke (docs/spec/mp-bots.md "Smoke clouds"): the cloud of a smoke grenade hides an enemy in front of it from the moment
+    //     it forms (3 s) until it has thinned out (about 43 s), on the world's clock, and not before. The world has no effect
+    //     system here, as on a dedicated server: the effects' blockers are empty and the bots still have the cloud.
     {
         Scene sc(vfs);
         World& w = sc.g.w;
@@ -2212,20 +2214,86 @@ int behaviourTests(iw2::fs::Vfs& vfs) {
         w.mpBotSetGoal(sc.g.bots[0], pa, 64.0f);
         sc.d.e->obj->set("sessionstate", Value(std::string("spectator")));
         run(w, 30);
+        const iw2::script::Vec3 eyeA{pa[0], pa[1], pa[2] + 60}, eyeB{pb[0], pb[1], pb[2] + 60};
         w.mpBotSmoke({(pa[0] + pb[0]) * 0.5f, (pa[1] + pb[1]) * 0.5f, (pa[2] + pb[2]) * 0.5f});
-        run(w, 20 * 2); // the cloud builds up for 1.5 s
+        const int64_t t0 = w.timeMs();
+        CHECK(w.fxVisibility(eyeA, eyeB) == 1.0f); // no effect blockers in this world
+        CHECK(!w.mpBotSmokeBlocks(eyeA, eyeB));    // the cloud is not there yet
+        run(w, 20 * 4);                            // the cloud has formed (age 4 s)
+        CHECK(w.mpBotSmokeBlocks(eyeA, eyeB));
         sc.d.e->obj->set("sessionstate", Value(std::string("playing")));
         iw2::game::MpBot* mb = w.mpBot(sc.g.bots[0]);
         const float yaw = std::atan2(pb[1] - pa[1], pb[0] - pa[0]) * 57.29578f;
         int seenFrame = -1;
-        for (int f = 0; f < 20 * 30 && seenFrame < 0; ++f) {
+        int blockedUntil = 0;
+        for (int f = 0; f < 20 * 50 && seenFrame < 0; ++f) {
+            sc.d.hold(pb, pa);
+            mb->yaw = yaw, mb->pitch = 0;
+            w.frame();
+            if (w.mpBotSmokeBlocks(eyeA, eyeB)) blockedUntil = f;
+            if (sc.stats().acquired > 0) seenFrame = f;
+        }
+        const float seenAge = float(w.timeMs() - t0) / 1000.0f;
+        std::cout << "smoke: the enemy behind it seen " << seenAge << " s after the grenade went off\n";
+        CHECK(seenFrame >= 0);
+        CHECK(seenAge >= 43.0f && seenAge <= 47.0f);         // the cloud hides it until it has thinned out (44 s)
+        CHECK(blockedUntil >= seenFrame - 20 * 3 && blockedUntil <= seenFrame); // and it is seen once the line is clear
+    }
+    {
+        // Before the cloud forms (the first 3 s after the grenade went off) the enemy is seen as if there were no smoke.
+        Scene sc(vfs);
+        World& w = sc.g.w;
+        V3 pa{}, pb{};
+        CHECK(nodePair(w, 500, 700, true, pa, pb));
+        place(sc.a, pa, pb);
+        w.mpBotSetGoal(sc.g.bots[0], pa, 64.0f);
+        sc.d.e->obj->set("sessionstate", Value(std::string("spectator")));
+        run(w, 30);
+        w.mpBotSmoke({(pa[0] + pb[0]) * 0.5f, (pa[1] + pb[1]) * 0.5f, (pa[2] + pb[2]) * 0.5f});
+        const int64_t t0 = w.timeMs();
+        sc.d.e->obj->set("sessionstate", Value(std::string("playing")));
+        iw2::game::MpBot* mb = w.mpBot(sc.g.bots[0]);
+        const float yaw = std::atan2(pb[1] - pa[1], pb[0] - pa[0]) * 57.29578f;
+        int seenFrame = -1;
+        for (int f = 0; f < 20 * 5 && seenFrame < 0; ++f) {
             sc.d.hold(pb, pa);
             mb->yaw = yaw, mb->pitch = 0;
             w.frame();
             if (sc.stats().acquired > 0) seenFrame = f;
         }
-        std::cout << "smoke: the enemy behind it seen " << (seenFrame + 40) / 20.0f << " s after the grenade went off\n";
-        CHECK(seenFrame >= 20 * 17 && seenFrame <= 20 * 19); // the cloud hides it until 20 s after the grenade
+        const float seenAge = float(w.timeMs() - t0) / 1000.0f;
+        std::cout << "smoke: the enemy seen " << seenAge << " s after the grenade went off, before the cloud forms\n";
+        CHECK(seenFrame >= 0 && seenAge < 3.0f);
+    }
+    {
+        // A bot inside the cloud sees a target close by (under 80 units) and none further away: the first is acquired while the
+        // cloud stands, the second hidden from it.
+        Scene sc(vfs);
+        World& w = sc.g.w;
+        V3 pa{}, pb{};
+        CHECK(nodePair(w, 55, 75, true, pa, pb));
+        place(sc.a, pa, pb);
+        w.mpBotSetGoal(sc.g.bots[0], pa, 64.0f);
+        sc.d.e->obj->set("sessionstate", Value(std::string("spectator")));
+        run(w, 30);
+        w.mpBotSmoke({pa[0], pa[1], pa[2]});
+        run(w, 20 * 12); // the cloud stands (age 12 s), the bot is in its middle
+        const iw2::script::Vec3 eyeA{pa[0], pa[1], pa[2] + 60};
+        const iw2::script::Vec3 farB{pa[0] + 150.0f, pa[1], pa[2] + 60}, nearB{pb[0], pb[1], pb[2] + 60};
+        CHECK(w.mpBotSmokeBlocks(eyeA, farB));
+        CHECK(!w.mpBotSmokeBlocks(eyeA, nearB));
+        sc.d.e->obj->set("sessionstate", Value(std::string("playing")));
+        iw2::game::MpBot* mb = w.mpBot(sc.g.bots[0]);
+        const float yaw = std::atan2(pb[1] - pa[1], pb[0] - pa[0]) * 57.29578f;
+        int seenFrame = -1;
+        for (int f = 0; f < 20 * 6 && seenFrame < 0; ++f) {
+            sc.d.hold(pb, pa);
+            mb->yaw = yaw, mb->pitch = 0;
+            w.frame();
+            if (sc.stats().acquired > 0) seenFrame = f;
+        }
+        std::cout << "smoke: a target " << std::hypot(pb[0] - pa[0], pb[1] - pa[1]) << " units away seen from inside the cloud after " << (seenFrame + 1) / 20.0f << " s\n";
+        CHECK(seenFrame >= 0);
     }
     // 22. The hit counter (docs/spec/mp-bots.md "Measurement"): a shot that hits counts once, whatever the pellets, and a
     //     killing hit once (its damage comes before the death); a team mate in the line of fire is no hit.

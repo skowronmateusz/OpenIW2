@@ -267,9 +267,8 @@ at its side.
 - **Lines.** An enemy inside the view (its middle, widened by half a body's width at that distance) within the
   skill's sight distance is seen when a sight trace from the bot's eye (mask without characters) reaches its head, its
   chest (70% of its height) or its legs (25%); for the enemy the bot fights all three are traced, and the parts with a
-  clear line are remembered for the aim. A smoke grenade's cloud hides what is behind it: a line that passes within
-  150 units of the middle of a cloud (60 units above where the grenade went off) between 1.5 s and 20 s after it went
-  off is blocked.
+  clear line are remembered for the aim. Each of the three lines is also tested against the smoke clouds ("Smoke
+  clouds"): a part behind smoke is not seen, so a bot can see a leg below the cloud's edge and not the head.
 - **Noticing.** Seeing is not noticing. Each enemy in sight is noticed after `botNoticeMs`: the skill's notice time ×
   (1 + 2 · e²) where e is how far from the middle of the view it is (0 middle, 1 edge: three times as long at the edge)
   × (1 + (d · fov / 80 / 1200)²) for the distance d (a zoomed view brings it closer) × 0.4 when it fired in the last
@@ -287,7 +286,56 @@ at its side.
 Tests (`test_mpbotcombat behaviour`, scenario 9): an enemy standing still 400–700 units away is noticed in 0.2 s
 straight ahead and in 0.4 s at 30° off the middle, and not at all at 60°, 90° or behind; with a scoped rifle aimed it is
 noticed straight ahead and not at 15°, 30° or 60°; scenario 10: an enemy behind a smoke cloud is seen only when the
-cloud is gone.
+cloud has thinned out, and at once before it has formed or when it stands within 80 units of a bot inside the cloud
+("Smoke clouds").
+
+## Smoke clouds
+
+The bots' sight lines go through the clouds of the smoke grenades that went off. This is the server's own model, kept in
+the world (`World::mpBotSmoke`, called when a smoke grenade explodes, `explodeGrenade`), updated on the world's clock
+(`timeMs_`, the 20 Hz server time) and independent of any effect system: a dedicated server has no renderer and runs no
+effects, a listen server's effects are drawn on the render clock, and a network client's clouds are draw-only and never
+reach the server. The effects' own blocker list (`World::fxVisibility`, docs/spec/effects.md "Visibility through effects")
+is host-fed from the drawn particles and stays empty on a dedicated server; the bots do not read it. The model is cleared
+with the level (round restart).
+
+Before this model the bots hid behind a sphere of fixed size (150 units around a point 60 above the grenade) from 1.5 s to
+20 s after the grenade and tested only the line to the head against the nearest point of the segment. That was
+inconsistent with the visible cloud in both directions: the cloud is not there for the first 3 s but the bots were blind
+from 1.5 s, the particles live 30-35 s after a delay of 3-8 s so the cloud was still thick when the bots saw through it
+after 20 s, the cloud is up to 400 units wide, not 150, and a bot inside the sphere was blind to everything including
+an enemy next to it, while the segment test (nearest point of a clamped segment) also blocked lines that only ended at
+the cloud's edge.
+
+- **Evidence for the numbers.** The shipped grenade effect (`fx/props/american_smoke_grenade.efx` runs
+  `fx/explosions/smoke_grenade.efx`) has two `blocksSight` elements, a core of 7-12 particles over a cylinder of radius 150
+  (delay 3-6 s, life 30-35 s) and a mist of 40 particles over a cylinder of radius 200 (delay 3-8 s, life 30-40 s, size up to
+  400), which fade by their alpha curves toward their ends. The effect system was run headless and its blocker list read
+  every second (seeds varied): the first blocker appears at about 3.5 s, all of them by 8 s; the horizontal extent
+  (distance + radius) is 200-230 units at 4-5 s, 250-300 at 10-15 s and 340-430 at 35-40 s; the vertical extent grows from
+  about 125 above the grenade at 4 s to about 340 from 15 s on; a line through the middle is blocked from 4 s to about 41 s;
+  the particles thin out and are gone by 44-46 s. The original's visibility rule for these blockers is the one of
+  `getfxvisibility`: 1 for a line shorter than `fx_visMinTraceDist` (80), else the product over the blockers on the line.
+- **Shape and size.** An ellipsoid around a point 80 units above where the grenade went off, horizontal radius R(age)
+  growing linearly from 210 at 3 s to 380 at 36 s (then constant), vertical half axis 0.7 R.
+- **Lifetime and density.** Age (world time since the explosion) below 3 s: nothing. Opacity rises linearly from 0 at 3 s
+  to 1 at 8 s, stays 1 until 36 s, falls linearly to 0 at 44 s, when the cloud is dropped.
+- **The test** (`smokeCloudDepth`, `World::mpBotSmokeBlocks`). The depth of a line a → b in a cloud is the length of the
+  part of the segment inside the ellipsoid (the two roots of the segment against it, clamped to the segment, so a segment
+  that starts inside, ends inside, lies inside or passes through is exact) times the opacity. The line is hidden when the
+  depths of all clouds add up to 60 units, and never when |b − a| is under `fx_visMinTraceDist` (80, the original's rule), so
+  a bot inside the cloud sees only what is within 80 units, a target just inside the cloud's edge seen from outside is
+  seen (a short chord is no screen), and the result changes continuously with the positions: no flicker at the edge.
+  At full opacity a line must cross at least 60 units of cloud. The cloud thins out under that for a line through the
+  middle at about 43 s.
+- **Not modelled.** The particles' drift below the floor, the cloud flowing around obstacles (it passes through walls
+  as the original's particles do), wind. A player's own view is not affected: smoke only hides from the bots (the
+  humans see the drawn particles).
+- **Tests.** `test_mpsmoke` (no game data): size and opacity by age, depth for a segment through, starting inside, ending
+  inside, inside, missing, grazing the edge, before 3 s and after 44 s. `test_mpbotcombat behaviour` scenario 10: with no effect
+  system in the world (as on a dedicated server) an enemy 500-700 units away behind a cloud is not noticed from 4 s until
+  the cloud has thinned (seen at 43-47 s), is noticed at once before the cloud has formed, and a target 68 units from a bot in the
+  middle of a cloud is noticed.
 
 ## Hearing
 
@@ -490,7 +538,7 @@ inventory of the gametype's loadout, the weapon state machine (docs/spec/weapons
   that has a smoke grenade also screens itself, once per life and at the skill's grenade chance each time it is checked (every 2 s), when it
   is not in cover and either an enemy hit it in the last 3 s and one is known 500..1500 units away, or an enemy is in sight
   700..1500 units away (open ground). The point is a third of the way to the enemy, as above; the frag rules are unchanged.
-  Smoke hides what is behind it from every bot ("Perception").
+  Smoke hides what is behind it from every bot ("Smoke clouds").
 - **Corner checks** (hardened and veteran). Walking with no known enemy, every 1.5–3 s the bot looks for 700 ms along the
   most open of the four directions 45° and 90° left and right of its walk (sight traces of 512 units from the eye).
 - **Looking around.** A bot that stands with nobody known (a guard on its objective, a bot planting or defusing)
