@@ -1537,7 +1537,8 @@ public:
 
     // Effects started by scripts since the last call: path, origin, forward.
     // entity/tag: bolted (0x4853f0). noMarks: played under 0xf79778 (EV_ROCKET_EXPLODE_NOMARKS / EV_CUSTOM_EXPLODE_NOMARKS).
-    struct FxEvent { std::string path; Vec3 origin; Vec3 forward; int entity = -1; std::string tag{}; bool noMarks = false; bool marksOnly = false; int ageMs = 0; };
+    struct FxEvent { std::string path; Vec3 origin; Vec3 forward; int entity = -1; std::string tag{}; bool noMarks = false; bool marksOnly = false; int ageMs = 0;
+                   bool looped = false; /* a map's looped effect (the network client repeats it), not the effect of an event */ };
     // ageMs: the effect began that long ago (the killcam seeds the effects that were running, played at the drawn time minus the age).
     // takeFxReset: the effects running are not the world's (the killcam starts or ends): drop them before playing these events.
     bool takeFxReset() { return std::exchange(fxReset_, false); }

@@ -305,6 +305,7 @@ void World::mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, in
     l.path = path, l.at = at, l.delayMs = std::max(50, delayMs), l.seen = true;
     if (timeMs_ >= l.nextMs) {
         fxEvents_.push_back({path, at, Vec3{0, 0, 1}});
+        fxEvents_.back().looped = true;
         l.nextMs = timeMs_ + l.delayMs;
     }
 }

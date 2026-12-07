@@ -185,7 +185,7 @@ void shots(fs::Vfs& vfs, Game& g, World& view, netgame::RemoteView& rv, int a, i
             rv.apply(view, *s, g.clients[1]->configstrings, b, view.timeMs());
             rv.playerEvents(view, *s, g.clients[1]->configstrings, b);
             for (const auto& fx : view.takeFxEvents())
-                if (fx.entity < 0) impacts.push_back(fx.origin);  // the impact effects and marks (the muzzle flash is bolted to the shooter)
+                if (fx.entity < 0 && !fx.looped) impacts.push_back(fx.origin);  // (not the map's looped effects) the impact effects and marks (the muzzle flash is bolted to the shooter)
             for (const auto& t : view.takeTracerEvents()) {
                 ++tracers;
                 // The tracer ends on the impact and starts at the shooter's muzzle, near its body.
@@ -195,7 +195,9 @@ void shots(fs::Vfs& vfs, Game& g, World& view, netgame::RemoteView& rv, int a, i
         if (const net::ClientSnapshot* s = g.clients[0]->latest(); s && s->valid) {
             ownRv.apply(own, *s, g.clients[0]->configstrings, a, own.timeMs());
             ownRv.playerEvents(own, *s, g.clients[0]->configstrings, a);
-            ownEffects += int(own.takeFxEvents().size() + own.takeTracerEvents().size());
+            // The map's looped effects (dust, smoke plumes) are the world's, not an event's: the client's own world plays them too.
+            for (const auto& fx : own.takeFxEvents()) ownEffects += !fx.looped;
+            ownEffects += int(own.takeTracerEvents().size());
         }
     }
     g.cmds[0].buttons = 0;
