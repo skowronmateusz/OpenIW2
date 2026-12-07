@@ -98,6 +98,7 @@
 #include "ui/menuhide.h"
 #include "ui/menuinput.h"
 #include "ui/appversion.h"
+#include "updateui.h"
 #include "ui/esckey.h"
 #include "ui/profile.h"
 #include "ui/userhome.h"
@@ -8056,7 +8057,7 @@ int main(int argc, char** argv) {
                 else if (c == "disconnect") pendingDisconnect = world != nullptr;
                 else if (c == "connect" && !a1.empty()) connectText(a1); // docs/spec/mp-ui.md "Addresses and name lookup"
                 else if (c == "quit") std::exit(0);
-                // openiw2 (docs/logging.md): Options > OpenIW2 > Open log folder, and the trace recorder written to a file.
+                // openiw2 (docs/logging.md): Open log folder, the trace dump.
                 else if (c == ui::kOpenLogsCommand) {
                     const std::filesystem::path d = log::captureActive() ? log::logPath().parent_path() : log::defaultLogDir();
                     std::error_code ec;
@@ -8065,6 +8066,7 @@ int main(int argc, char** argv) {
                     for (char ch : d.string()) url += ch == ' ' ? std::string("%20") : std::string(1, ch);
                     if (d.empty() || !SDL_OpenURL(url.c_str())) std::cerr << "iw2_openlogs: cannot open the log folder: " << SDL_GetError() << "\n";
                 }
+                else if (updateCommand(c)) {}
                 else if (c == "dumptrace") {
                     if (log::dumpTrace("command").empty()) std::cout << "dumptrace: the trace recorder is empty\n";
                 }
@@ -14128,6 +14130,7 @@ int main(int argc, char** argv) {
             applyFrontEnd();
             pumpConnect();
             showNetError();
+            updateFrame(!!app, menuEnv.getCvar("iw2_checkUpdates"), !world && !pendingLevel);
             // The extension menus belong to createserver: they close with it, and the panel gives way to the original settings column.
             if (mpFrontEnd) {
                 bool cs = false, ext = false, settings = false;

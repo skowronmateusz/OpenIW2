@@ -376,6 +376,7 @@ and test_savestate, whose scripts print with `println` and set developer_script 
 |---|---|---|
 | `IW2_SHOT_LEVEL_CALL=<s>:file.gsc:function` | iw2view `--shot` | Starts the function as a thread on level at sim time `<s>`; a level change that falls due ends the simulation (a victory screen is opened for the shot), e.g. `20:maps/_endmission.gsc:nextmission`. |
 | `IW2_SHOT_ALIASES=<map>` | iw2view `--shot` | Loads the material aliases of `maps/<map>.csv` (`$levelBriefing`, `$victoryBackdrop`) for the shot, e.g. with `--menu` and `IW2_SHOT_MENU=briefing` or `pregame`. |
+| `IW2_UPDATE_FAKE_BODY=<json>` | iw2view (app start) | That text stands in for the answer of the update check (README "Play"), e.g. `{"tag_name":"v9.9.9"}`; no request is sent. |
 - iw2game prints `[<ms> ms] level change to <map> ...` when a change falls due (with `: openvictoryscreen, nextlevel loads it` for
   `missionsuccess`) and `player weapons: ... ; current ..., offhand ...` at the end of every run.
 - iw2view logs `victory screen (next map X)`, `changing level to X (persistent)` and `player weapons: ...` after each load.

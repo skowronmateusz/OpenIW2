@@ -72,6 +72,7 @@ std::string registeredDefault(const std::string& n) {
         {"cg_drawHealth", "0"},     // 0x4a125d (bool, flags 0x1080; gates the health bar ownerdraws 0x4a8800 / 0x4a8ab0)
         {"iw2_cheats", "0"},        // openiw2 option (src/ui/iw2options.h): single-player cheats, off by default
         {"iw2_showFps", "0"},       // openiw2 option: the frame counter, off by default
+        {"iw2_checkUpdates", "1"},  // openiw2 option (src/ui/updatecheck.h): the check for a new version at start, on by default
         {"iw2_hitMarker", "0"},     // openiw2 option (src/game/hitmarker.h), off by default; not a dvar of the shipped game
         // openiw2 enhanced rendering (docs/render-enhanced.md "Presets"): off, the medium preset's values (game::enhPresetOptions),
         // the taste options (grade, motion blur, DOF, HDR output) their own defaults

@@ -4,6 +4,8 @@
 #include <cstring>
 #include <strings.h>
 
+#include "ui/updatecheck.h"
+
 namespace iw2::ui {
 
 namespace {
@@ -68,6 +70,15 @@ std::string openIw2MenuSource(bool multiplayer) {
          "\t\ttextstyle 3\n\t\ttextalignx 0\n\t\ttextaligny 11\n\t\ttextscale .25\n\t\tstyle 1\n\t\tbackcolor 0 0 0 0\n\t\tforecolor .9 .9 .9 1\n"
          "\t\tvisible 1\n\t\taction { play \"mouse_click\"; close iw2_options; open " + std::string(kEnhancedPage) + "; }\n"
          "\t\tmouseEnter { play \"mouse_over\"; }\n\t}\n";
+    // Updates (README "Play"): the automatic check at start, "Check for updates" and "Project website" (commands run by iw2view).
+    s += row("iw2_autoupdate", "@IW2_OPT_AUTOUPDATE", 11, kAutoUpdateCvar, "", 190, kNoGate);
+    const auto button = [](const char* name, const char* key, int y, const char* cmd) {
+        return std::string("\titemDef\n\t{\n\t\tname ") + name + "\n\t\ttype 1\n\t\ttext \"" + key + "\"\n\t\trect 0 " + std::to_string(y) + " 200 13\n\t\torigin 50 120\n"
+               "\t\ttextstyle 3\n\t\ttextalignx 0\n\t\ttextaligny 11\n\t\ttextscale .25\n\t\tstyle 1\n\t\tbackcolor 0 0 0 0\n\t\tforecolor .9 .9 .9 1\n"
+               "\t\tvisible 1\n\t\taction { play \"mouse_click\"; exec \"" + cmd + "\"; }\n\t\tmouseEnter { play \"mouse_over\"; }\n\t}\n";
+    };
+    s += button("iw2_checkupdate", "@IW2_OPT_CHECKUPDATE", 210, kCheckUpdateCommand);
+    s += button("iw2_website", "@IW2_OPT_WEBSITE", 225, kWebsiteCommand);
     s += "}\n}\n";
     return s;
 }
@@ -174,6 +185,9 @@ std::vector<std::pair<std::string, std::string>> openIw2Strings(const std::strin
         {"IW2_OPT_KEY_NOCLIP", "Noclip (walk / fly)", "Chodzenie / latanie"},
         {"IW2_OPT_SHOWFPS", "Show FPS", "Poka\xBF FPS"},
         {"IW2_OPT_OPENLOGS", "Open log folder", "Otw\xF3rz folder log\xF3w"},
+        {"IW2_OPT_AUTOUPDATE", "Check for updates at start", "Sprawdzaj aktualizacje przy starcie"},
+        {"IW2_OPT_CHECKUPDATE", "Check for updates", "Sprawd\x9F aktualizacje"},
+        {"IW2_OPT_WEBSITE", "Project website", "Strona projektu"},
         {"IW2_ENH_TITLE", "Enhanced graphics", "Enhanced graphics"},
         {"IW2_ENH_MASTER", "Enhanced graphics (next start)", "Enhanced graphics (next start)"},
         {"IW2_ENH_QUALITY", "Quality", "Quality"},

@@ -36,6 +36,13 @@ Open **OpenIW2**. On the first start it asks for your `main` folder and checks t
 some are missing, it lists them. It remembers the folder and opens the main menu, which shows the OpenIW2 version in its
 bottom right corner. Your `main` folder is never changed.
 
+After the start, OpenIW2 checks in the background whether a newer release exists on GitHub (one request to the public
+releases page of the project; it sends no personal data, and nothing is sent when you are offline or the check fails).
+If there is a newer one, the main menu shows "New version X.Y.Z is available" with **Download** (opens the releases page
+in your browser) and **Cancel**. The dialog never appears during a match, and Cancel remembers nothing: it appears again
+at the next start for as long as a newer version exists. Turn the automatic check off, or check by hand, under
+**Options > OpenIW2** (below).
+
 | What | Where |
 |---|---|
 | Profiles, saved games | `~/Library/Application Support/OpenIW2/OpenIW2/` |
@@ -56,6 +63,9 @@ in your profile.
 | Cheats | Single player only. Turns on cheats for the mission and shows three key rows: fullbright (default `L`), god mode (`F10`) and noclip (`N`), all rebindable there. Never works in multiplayer. |
 | Open log folder | Opens the folder with the logs in Finder (for a bug report). |
 | Enhanced graphics | Opens the Enhanced graphics page (below). |
+| Check for updates at start | On by default. Whether the start looks for a newer version (see Start above). |
+| Check for updates | Checks now and shows the new-version dialog, "You have the latest version", or the reason the check failed. During a match the answer waits until you are back at the menu. |
+| Project website | Opens the project page, https://github.com/skowronmateusz/OpenIW2, in your browser. |
 
 **Options > OpenIW2 > Enhanced graphics**: a modern lighting mode that is off by default, so the game looks as it did
 originally. It is experimental: it may cause visual glitches and bugs (the page says so too). It has been tested only on an

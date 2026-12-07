@@ -146,6 +146,7 @@ add_library(iw2_ui
   src/ui/frontend.cpp
   src/ui/iw2options.cpp
   src/ui/profile.cpp
+  src/ui/updatecheck.cpp
   src/ui/profilelist.cpp
   src/ui/savegame.cpp
   src/ui/userhome.cpp)
@@ -195,8 +196,8 @@ if(SDL3_FOUND)
   # Native Metal interop for the enhanced renderer's MetalFX and ray tracing (apps/iw2view/metalnative.mm); the features are
   # compiled in only with SDL3 built with tools/sdl/sdl-3.4.20-metal-handles.patch (README "Build from source").
   enable_language(OBJCXX)
-  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm)
-  set_source_files_properties(apps/iw2view/metalnative.mm apps/iw2view/rebake.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm apps/iw2view/updateui.cpp)
+  set_source_files_properties(apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(iw2view PRIVATE "-framework Metal" "-framework MetalFX" "-framework Foundation")
   target_link_libraries(iw2view PRIVATE iw2_dedicated iw2_netgame iw2_video SDL3::SDL3)
   # The main menu shows the build's version (src/ui/appversion.h), IW2_GIT_DESCRIBE above.
@@ -479,6 +480,9 @@ add_test(NAME hitmarker COMMAND test_hitmarker)
 add_executable(test_iw2options tests/test_iw2options.cpp)
 target_link_libraries(test_iw2options PRIVATE iw2_ui iw2_assets)
 add_test(NAME iw2options COMMAND test_iw2options)
+add_executable(test_updatecheck tests/test_updatecheck.cpp)
+target_link_libraries(test_updatecheck PRIVATE iw2_ui iw2_assets)
+add_test(NAME updatecheck COMMAND test_updatecheck)
 add_executable(test_cheatkeys tests/test_cheatkeys.cpp)
 target_link_libraries(test_cheatkeys PRIVATE iw2_ui iw2_game iw2_assets)
 add_test(NAME cheatkeys COMMAND test_cheatkeys)
