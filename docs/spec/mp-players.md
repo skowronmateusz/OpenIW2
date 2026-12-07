@@ -394,7 +394,7 @@ Bullets hit a client on the bone hit boxes of its posed body and attachments (do
 actors: Bullet_Fire of the MP server (VAs in the 1.3 Linux dedicated server) passes the same priority maps as the SP
 executable (0x8187c1f for rifleBullet weapons, else 0x8187c0c; selected at 0x811ff02 / 0x811ff0e) to its locational
 trace (0x810a5cc) with mask 0x2802831, which takes the client contents 0x2000000 (set at 0x80f56eb). The location
-name reaches the gametype's damage callback; `dm.gsc:312` makes a "head" kill MOD_HEAD_SHOT. The damage is first
+name reaches the gametype's damage callback; `dm.gsc:312` makes a "head" kill MOD_HEAD_SHOT (the other gametypes test the same single name). Deliberate deviation: OpenIW2 hands the callback "head" for a "helmet" hit, so a helmet kill is a head shot (obituary icon, means of death) like a head kill; the scripts alone would count it as a plain bullet kill. The damage is first
 scaled by the attacker weapon's location multiplier (`loc*` keys of the weapon file, weapon +0x5b0; read at 0x8101ae2,
 multiplied and truncated at 0x8101bdc..0x8101bf6, before CodeCallback_PlayerDamage 0x81183b8), the same rule as the
 SP G_Damage (combat.cpp `hitLocationMultiplier`). TODO(spec): the server site that marks a client entity for hit boxes

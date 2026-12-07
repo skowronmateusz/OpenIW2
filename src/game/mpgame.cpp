@@ -331,9 +331,13 @@ void World::mpPlayerDamage(Entity& target, Entity* inflictor, Entity* attacker, 
     if (attacker) target.lastAttacker = attacker;
     const bool hasDir = dir[0] != 0 || dir[1] != 0 || dir[2] != 0;
     mpBotOnDamage(target, attacker, mod, false); // bot counters and reaction (docs/spec/mp-bots.md)
+    // Deliberate deviation (docs/spec/mp-players.md "Hit locations"): the gametype scripts make only the "head" location a
+    // head shot (dm.gsc:307, the same test in the other gametypes), so a helmet kill would show as a plain bullet kill. The
+    // damage was already scaled by the helmet's own value; the script is handed the head so the kill counts as a head shot.
+    const std::string scriptLocation = location == "helmet" ? std::string("head") : location;
     vm_.start(kCallbacks, "CodeCallback_PlayerDamage",
               {inflictor ? attackerValue(inflictor) : Value(), attackerValue(attacker), Value(int32_t(amount)), Value(int32_t(dflags)), Value(mod),
-               Value(weapon), Value(point), hasDir ? Value(dir) : Value(), Value(location), Value(int32_t(0))},
+               Value(weapon), Value(point), hasDir ? Value(dir) : Value(), Value(scriptLocation), Value(int32_t(0))},
               Value(target.obj));
 }
 

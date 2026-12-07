@@ -85,6 +85,30 @@ int main() {
         const auto knocks = w.takePlayerKnockbacks();
         CHECK(knocks.size() == 1 && knocks[0].mp);
     }
+    // A helmet kill is a head shot (docs/spec/mp-players.md "Hit locations"): the obituary carries the head shot means of death
+    // (event byte 8, killiconheadshot), as a head kill does; a torso kill with the same means of death does not.
+    if (p) {
+        const char* locs[] = {"helmet", "head", "torso_upper"};
+        for (const char* loc : locs) {
+            const int c1 = w.mpConnect(std::string("victim_") + loc); // a fresh victim per hit: a dead client stays dead here
+            w.mpBegin(c1);
+            w.frame();
+            w.mpAutoJoin(c1);
+            for (int i = 0; i < 5; ++i) w.frame();
+            iw2::game::Entity* v = w.mpState().clients[size_t(c1)].ent;
+            CHECK(v != nullptr);
+            if (!v) continue;
+            (void)w.takeMpObituaries();
+            w.debugDamageAt(*v, p, 1000, {1, 0, 0}, loc, p, "MOD_RIFLE_BULLET");
+            for (int i = 0; i < 3; ++i) w.frame();
+            const auto obits = w.takeMpObituaries();
+            CHECK(obits.size() == 1);
+            if (obits.size() != 1) continue;
+            const bool headShot = obits[0].modByte && obits[0].mod == 8;
+            CHECK(headShot == (std::string(loc) != "torso_upper"));
+            if (headShot) CHECK(w.mpObituaryLine(obits[0]).icon == "killiconheadshot");
+        }
+    }
     std::cout << (failures ? "FAILED\n" : "ok\n");
     return failures ? 1 : 0;
 }

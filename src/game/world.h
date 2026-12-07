@@ -1424,8 +1424,9 @@ public:
     }
     // Tests: pushing a state on an actor's stack at once (request applied); the precacheshellshock names are shellShockNames() above.
     void debugPushAiState(Entity& e, int state) { aiPushState(e, state); aiApplyRequests(e); }
-    void debugDamageAt(Entity& e, Entity* attacker, int amount, const Vec3& dir, const std::string& location, Entity* inflictor = nullptr) {
-        damage(e, attacker, amount, dir, e.obj->get("origin").asVector(), "MOD_UNKNOWN", location, 0, inflictor);
+    void debugDamageAt(Entity& e, Entity* attacker, int amount, const Vec3& dir, const std::string& location, Entity* inflictor = nullptr,
+                       const std::string& mod = "MOD_UNKNOWN") {
+        damage(e, attacker, amount, dir, e.obj->get("origin").asVector(), mod, location, 0, inflictor);
     }
     float debugHitLocationMultiplier(const std::string& location) { return hitLocationMultiplier(nullptr, location); }
     void debugSetNoclip(bool noclip, bool ufo) { noclip_ = noclip; ufo_ = ufo; }
