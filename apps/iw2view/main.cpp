@@ -57,6 +57,7 @@
 #include "game/viewflash.h"
 #include "game/watersim.h"
 #include "game/fx.h"
+#include "game/fxsort.h"
 #include "game/fog.h"
 #include "game/viewcull.h"
 #include "game/modellod.h"
@@ -1225,10 +1226,6 @@ const GpuModel* skinModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, int en
 
 // Builds camera-facing quads for effect sprites into a per-frame model (size = half width; inferred).
 const GpuModel* spriteModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, const fs::Vfs& vfs, const std::vector<game::FxSprite>& sprites,
-                            const Vec3& right, const Vec3& upv);
-
-
-const GpuModel* spriteModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, const fs::Vfs& vfs, const std::vector<game::FxSprite>& sprites,
                             const Vec3& right, const Vec3& upv) {
     if (sprites.empty()) return nullptr;
     constexpr uint32_t kMax = 16384;
@@ -1250,12 +1247,16 @@ const GpuModel* spriteModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, cons
         up.buffer(gm.indices, idx.data(), uint32_t(idx.size() * 4));
         it = scene.skinned.emplace(key, gm).first;
     }
-    // Group by shader so each batch binds one texture.
-    std::map<std::string, std::vector<const game::FxSprite*>> byShader;
-    for (const auto& s : sprites) byShader[s.shader].push_back(&s);
+    // Runs of one shader (a batch binds one texture); the caller's order (back to front, game/fxsort.h) is kept.
+    std::vector<std::pair<const std::string*, std::vector<const game::FxSprite*>>> runs;
+    for (const auto& s : sprites) {
+        if (runs.empty() || *runs.back().first != s.shader) runs.push_back({&s.shader, {}});
+        runs.back().second.push_back(&s);
+    }
     std::vector<GpuVertex> verts;
     std::vector<Batch> batches;
-    for (const auto& [shader, list] : byShader) {
+    for (const auto& [shaderP, list] : runs) {
+        const std::string& shader = *shaderP;
         const MatInfo mi = sceneMaterial(scene, dev, up, vfs, shader);
         if ((mi.pass == Pass::Skip && mi.fxKind != 2) || mi.pass == Pass::Sky) continue;
         Batch b;
@@ -1385,16 +1386,9 @@ const GpuModel* spriteModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, cons
     it->second.batches = batches;
     return &it->second;
 }
-// Cloud elements (renderer type 6, 1.3 DLL 0x10041370): every cloud draws the same static 1024-quad buffer ("Initializing
-// particle cloud buffer...", 0x10011ca0) with the particle_cloud(_outdoor) shader (iw_07.iwd materials/shaders/lib/
-// particle_cloud.hlsl). Buffer: for i = 0..7, j = 0..7, k = 0..15 one quad whose four vertices share the point
-// x = (rand · (1/32767) + i) · 0.25 − 1, y = (rand · (1/32767) + j) · 0.25 − 1, z = (rand · (1/32767) + k) · 0.125 − 1
-// (0x1019bec8 / 0x1019be48 / 0x1019be2c, three CRT rand() calls x, y, z per quad; the DLL never calls srand, so the CRT
-// starts from 1), texcoords (0,0) (0,1) (1,0) (1,1), indices 0 1 2, 2 1 3. Vertex shader: the point goes through the world
-// matrix (0x1005a7a0: rows axis · size, translation origin) into view space, then gets offset in the view plane by
-// (u − 0.5) · m.xy + (v − 0.5) · m.zw, m = particleCloudMatrix (0x10041230 / 0x10041180, see below), colour =
-// texture · particleCloudColor. Done on the CPU here: view x / y are the view right / up. The outdoor map test of
-// particle_cloud_outdoor (alpha 0 for a covered point) drops whole flakes below, as all four vertices share the point.
+// Cloud elements (renderer type 6, 1.3 DLL 0x10041370): every cloud draws the same static 1024-quad buffer (0x10011ca0, built
+// below) with the particle_cloud(_outdoor) shader, done on the CPU here: view x / y are the view right / up
+// (docs/spec/effects.md "Cloud elements"). The outdoor map test of particle_cloud_outdoor drops whole flakes below.
 const GpuModel* cloudModel(Scene& scene, SDL_GPUDevice* dev, Uploader& up, const fs::Vfs& vfs, const std::vector<game::FxCloud>& clouds,
                            const Vec3& right, const Vec3& upv) {
     if (clouds.empty()) return nullptr;
@@ -2687,7 +2681,7 @@ struct DrawItem {
     // Effect sprites / clouds (the fx sprite model). The DLL sorts type-2 (sprite) draw records after every other record of the
     // emissive list (docs/spec/effects.md "Draw order of effect sprites"), so the blended / additive / multiplied parts of these
     // items are drawn after the same passes of the world and the other models.
-    bool effects = false;
+    bool effects = false, fxOrdered = false; // fxOrdered: the sprite model, whose batches are drawn one by one in order (fxsort.h)
     // setshadowhint "receiver" on the entity (refEntity render flag 0x100): the build floatz walk takes the model (docs/spec/material.md).
     bool shadowReceiver = false;
     // Stage 5: outside the view but near enough for the ray tracing (reflections, shadows); never drawn (Renderer::rtExtraItems).
@@ -5246,20 +5240,26 @@ struct Renderer {
         stats.phase = 2;
         drawListWalk(true);
         stats.phase = 0;
-        // Effect items: after every list surface.
-        for (const Pass p : {Pass::Blend, Pass::Additive, Pass::Multiply}) {
+        // Effect items: after every list surface. The sprite model's batches are steps of their own, in order (back to front).
+        struct FxStep { Pass p; int run; };
+        std::vector<FxStep> steps = {{Pass::Blend, -1}, {Pass::Additive, -1}, {Pass::Multiply, -1}};
+        for (const DrawItem& it : items)
+            if (it.model && it.fxOrdered)
+                for (size_t i = 0; i < it.model->batches.size(); ++i) steps.push_back({it.model->batches[i].pass, int(i)});
+        for (const FxStep& st : steps) {
+            const Pass p = st.p;
             SDL_BindGPUGraphicsPipeline(pass, pipelines[int(p)]);
             SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
             // Entity models of this pass. Effect items draw their emissive parts in the last steps (fxStep).
             for (const DrawItem& it : items) {
-                if (!it.model) continue;
+                if (!it.model || it.fxOrdered != (st.run >= 0)) continue;
                 bool bound = false;
                 if (it.depthMax < 1.0f) {
                     const SDL_GPUViewport vpDepth{0, 0, float(rw), float(rh), 0.0f, it.depthMax};
                     SDL_SetGPUViewport(pass, &vpDepth);
                 }
                 for (const Batch& b : it.model->batches) {
-                    if (b.pass != p || (!it.effects && b.fxKind == 0)) continue;
+                    if (b.pass != p || (!it.effects && b.fxKind == 0) || (st.run >= 0 && &b != &it.model->batches[size_t(st.run)])) continue;
                     if (b.fxKind == 2 && !postSunReady) continue; // distortion needs the post-sun copy (Skip before, docs/spec/effects.md)
                     // r_zFeather 0: the effects use technique type 0x15 "emissive no fog" instead of 0x18 "emissive feathered" (the
                     // distortion keeps its float-z variant), i.e. the ordinary unfeathered draw below.
@@ -7123,12 +7123,14 @@ int main(int argc, char** argv) {
             // Effects are evaluated at the drawn time (cg.time in the original, per client frame): the server time minus the one
             // frame the drawn state lags plus the interpolation fraction, so particles move smoothly instead of at 20 Hz.
             const int64_t fxNow = fxTime();
-            const auto fxSprites = fxSystem.sprites(fxNow);
+            auto fxSprites = fxSystem.sprites(fxNow);
+            game::sortFxSpritesBackToFront(fxSprites, viewCam.pos, viewCam.forward());
             if (std::getenv("IW2_FX_DEBUG"))
-                for (size_t i = 0; i < fxSprites.size(); i += std::max<size_t>(1, fxSprites.size() / 12))
-                    std::cerr << "fx sprite " << i << "/" << fxSprites.size() << " " << fxSprites[i].shader << " pos " << fxSprites[i].position[0] << ","
-                              << fxSprites[i].position[1] << "," << fxSprites[i].position[2] << " size " << fxSprites[i].size << " rgba "
-                              << fxSprites[i].rgba[0] << "," << fxSprites[i].rgba[1] << "," << fxSprites[i].rgba[2] << "," << fxSprites[i].rgba[3] << "\n";
+                for (size_t i = 0; i < fxSprites.size(); i += std::max<size_t>(1, fxSprites.size() / 12)) {
+                    const auto& d = fxSprites[i];
+                    std::cerr << "fx sprite " << i << "/" << fxSprites.size() << " " << d.shader << " pos " << d.position[0] << "," << d.position[1] << ","
+                              << d.position[2] << " size " << d.size << " rgba " << d.rgba[0] << "," << d.rgba[1] << "," << d.rgba[2] << "," << d.rgba[3] << "\n";
+                }
             if (!world->mpLocalInKillcam()) world->setFxSightBlockers(fxSystem.sightBlockers());
             // Emitter models (shell casings, 0x48d7d0): static xmodels at the particle position and angles.
             for (const auto& fm : fxSystem.models()) {
@@ -7181,12 +7183,11 @@ int main(int argc, char** argv) {
             }
             if (std::getenv("IW2_FX_DEBUG"))
                 for (const auto& c : fxSystem.clouds())
-                    std::cerr << "fx cloud " << c.shader << " pos " << c.origin[0] << "," << c.origin[1] << "," << c.origin[2] << " size " << c.size
-                              << " w " << c.width << " h " << c.height << " rgba " << int(c.rgba[0]) << "," << int(c.rgba[3]) << "\n";
+                    std::cerr << "fx cloud " << c.shader << " pos " << c.origin[0] << "," << c.origin[1] << "," << c.origin[2] << " size " << c.size << "\n";
             if (const GpuModel* fxm = spriteModel(scene, dev, up, vfs, fxSprites, fxRight, fxUp)) {
                 DrawItem it;
                 it.model = fxm;
-                it.effects = true;
+                it.effects = it.fxOrdered = true;
                 it.transform = kIdentity;
                 it.ambient[0] = it.ambient[1] = it.ambient[2] = 1.0f;
                 it.sunVisibility = 0;

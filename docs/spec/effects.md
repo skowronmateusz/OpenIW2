@@ -518,8 +518,14 @@ no fog, ... 0x15 emissive no fog, 0x18 emissive feathered no fog.
 - Consequence: a smoke cloud covers the multiply decals of the walls behind it; drawn before it they multiplied the smoke and showed the
   building through it (blocks of wall grime, road marks), which was the iw2view bug "geometry shows through the smoke grenade".
 - OpenIW2: the Blend, Additive and Multiply passes run for the world and for models first and then once more for the effect items
-  only (`DrawItem::effects`, `Renderer::draw` pass steps). TODO(spec): [cgame submission order not decoded, and needs interleaved passes] within the effect items the
-  order is still blend, add, multiply by shader name instead of entity / material.
+  only (`DrawItem::effects`, `Renderer::draw` pass steps). The sprites themselves (`game/fxsort.h`, test_fxsort) are ordered
+  back to front along the view direction and drawn in that order, run by run of one shader, whatever the blend mode of each
+  (`DrawItem::fxOrdered`): an additive explosion, blood or another player's muzzle flash behind a smoke particle is drawn under
+  it, as the entity-major key does for sprites submitted far to near. Before, all blend sprites (smoke) drew first and all additive
+  ones after them, so they showed through smoke. TODO(spec): [cgame submission order not decoded] the real order is the
+  submission order of the refEntities; view depth stands in for it. TODO(spec): [effect group flag not traced] the view weapon's own
+  effects (tag_flash, tag_brass) are not told apart; sprites within 64 units of the eye along the view direction draw last.
+  Clouds (type 6) still draw before the sprites.
 - TODO(spec): the matrix that makes clip z comparable to featherParms (material constant featherParms is not yet traced);
   mode 2 (dvar 0x101ce710 == 2) vertex format 0x1003f850; why the post-sun copy needs the full-window flag besides the
   r_distortion / glow gate in 0x100310a0.
