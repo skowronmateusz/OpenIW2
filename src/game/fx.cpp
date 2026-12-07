@@ -259,6 +259,7 @@ void FxSystem::playAxes(const std::shared_ptr<const assets::EfxEffect>& fx, cons
     gate_ = nullptr;
     if (!fx) return;
     const std::shared_ptr<FxBolt> bolt = curBolt_;
+    if (!catchingUp_ && lastSpritesMs_ != INT64_MIN && nowMs < lastSpritesMs_ - kCatchUpStepMs) catchUpFrom_ = std::min(catchUpFrom_, nowMs);
     keep_.push_back(fx);
     for (const auto& e : fx->elements) {
         if (!inRange(e, gatePos)) continue;
@@ -915,6 +916,14 @@ void FxSystem::deathEffect(const FxParticle& p, bool expired) {
 }
 
 std::vector<FxSprite> FxSystem::sprites(int64_t nowMs) {
+    if (!catchingUp_ && catchUpFrom_ != INT64_MAX) {
+        const int64_t from = catchUpFrom_;
+        catchUpFrom_ = INT64_MAX;
+        catchingUp_ = true;
+        for (int64_t t = from + kCatchUpStepMs; t < nowMs; t += kCatchUpStepMs) (void)sprites(t);
+        catchingUp_ = false;
+    }
+    if (!catchingUp_) lastSpritesMs_ = nowMs;
     runPending(nowMs);
     std::erase_if(particles_, [&](const FxParticle& p) {
         if (!p.dead && nowMs < p.endMs) return false;

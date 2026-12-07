@@ -224,7 +224,10 @@ public:
     void addTracer(const FVec& from, const FVec& to, int64_t nowMs, int frameMs = 0);
     // Right / up of the view for the beam's facing (0xf79168 / 0xf79174; only the sign of the quad's perpendicular depends on them).
     FVec viewRight{1, 0, 0}, viewUp{0, 0, 1};
-    // Drops finished particles and returns the visible ones at nowMs.
+    // Drops finished particles and returns the visible ones at nowMs. An effect played in the past (the killcam seeds the
+    // effects that were already running, docs/spec/mp-hud.md "Effects in the killcam") is first run forward in kCatchUpStepMs
+    // steps up to nowMs, so the effects it starts (an emitter's puffs) begin at their own times and not all at nowMs.
+    static constexpr int64_t kCatchUpStepMs = 100;
     std::vector<FxSprite> sprites(int64_t nowMs);
     // World trace used by usePhysics (0x20) elements (0x486f70 -> CM_BoxTrace 0x417640, model 0, contents 1): segment a -> b
     // with the box mins / maxs (zero without useBBox), true on a hit (fraction < 1) that is neither start- nor all-solid,
@@ -248,6 +251,9 @@ private:
     uint32_t& seed_ = assets::fxGeneratorSeed(); // the exe's single effect generator (0x59b2a8)
     float frand();
     int crtRand();                      // MSVC CRT rand() (0x553d5d), used by emitFx distances
+    int64_t lastSpritesMs_ = INT64_MIN;  // the time of the last sprites() call
+    int64_t catchUpFrom_ = INT64_MAX;    // the earliest start of an effect played before lastSpritesMs_ (-kCatchUpStepMs), else INT64_MAX
+    bool catchingUp_ = false;
     uint32_t crtSeed_ = 1;              // CRT default seed (the exe reseeds it with timeGetTime(), 0x40e149)
     float range(const std::vector<float>& v, float fallback);
     void spawnDecals(const assets::EfxElement& e, uint32_t flags, const FVec& origin, FxAxes& ax, int64_t startMs);

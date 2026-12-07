@@ -181,6 +181,20 @@ std::pair<int64_t, int64_t> killcamReplayRange(int64_t replayed, int64_t shown) 
     return {replayed + 1, shown};
 }
 
+std::vector<PastEffect> killcamPastEffects(const MpArchive& a, int64_t lastFrame, int64_t refTimeMs) {
+    std::vector<PastEffect> out;
+    const int64_t first = a.count - int64_t(a.frames.size());
+    for (int64_t n = first; n <= lastFrame && n < a.count; ++n) {
+        const ArchivedFrame* f = a.frame(n);
+        if (!f) continue;
+        const int64_t age = refTimeMs - f->timeMs;
+        if (age < 0 || age > int64_t(MpArchive::kFrames) * (1000 / kMpServerFps)) continue;
+        for (const ArchivedEvent& ev : f->events)
+            if (ev.kind == ArchivedEvent::Explosion || ev.kind == ArchivedEvent::ScriptFx) out.push_back({&ev, int(age)});
+    }
+    return out;
+}
+
 int killcamFireAge(const MpArchive& a, int64_t n, int client, int maxFrames) {
     const ArchivedFrame* cur = a.frame(n);
     if (!cur || client < 0) return -1;
@@ -429,10 +443,14 @@ void World::mpKillcamReplayEvents() {
     MpArchive& ar = mp_->archive;
     const int64_t shown = mpKillcamFrame();
     if (shown < 0) {
+        // The killcam ended: the effects on screen are those of the live world again (docs/spec/mp-hud.md "Effects in the killcam").
+        if (ar.replayed >= 0) mpKillcamFxResync(ar.count - 1, timeMs_);
         ar.replayed = -1;
         mpKillcamTurretLoops(nullptr);
         return;
     }
+    // A new killcam (or the view jumped back): the effects that were running before the shown frame, at their age then.
+    if (const ArchivedFrame* sf = ar.frame(shown); sf && (ar.replayed < 0 || shown < ar.replayed)) mpKillcamFxResync(shown - 1, sf->timeMs);
     mpKillcamTurretLoops(ar.frame(shown));
     const auto [from, to] = killcamReplayRange(ar.replayed, shown);
     ar.replayed = shown;
@@ -464,7 +482,7 @@ void World::mpKillcamReplayEvents() {
                     if (!ev.playerName.empty()) startSound(ev.playerName, &ev.a);
                     if (const Entity* t = entityByNumber(ev.owner); t && !t->obj->removed)
                         shakeEvents_.push_back({t->obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
-                } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b});
+                } else if (ev.kind == ArchivedEvent::Fx || ev.kind == ArchivedEvent::ScriptFx) fxEvents_.push_back({ev.name, ev.a, ev.b});
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
                     float sec = 0;

@@ -133,7 +133,7 @@ add_library(iw2_game
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/actorslide.cpp
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/friendlychain.cpp src/game/friendlychainworld.cpp src/game/grenadehint.cpp
   src/game/actorpath.cpp src/game/actorfollow.cpp src/game/badplace.cpp src/game/spawnchecks.cpp src/game/softlock.cpp src/game/firemonitor.cpp src/game/inventorydiff.cpp src/game/grenades.cpp src/game/actorgrenade.cpp src/game/actorevents.cpp
-  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpvote.cpp src/game/mpvoteworld.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
+  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/killcamfx.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpvote.cpp src/game/mpvoteworld.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
   src/game/mpremote.cpp src/game/prone.cpp src/game/proneworld.cpp src/game/savestate.cpp src/game/actorfacing.cpp src/game/actorpredict.cpp src/game/rebake.cpp)
 target_include_directories(iw2_game PUBLIC src)
 target_link_libraries(iw2_game PUBLIC iw2_fs iw2_script iw2_assets iw2_ui ZLIB::ZLIB)
@@ -361,6 +361,13 @@ add_test(NAME animtree COMMAND test_animtree)
 add_executable(test_efx tests/test_efx.cpp)
 target_link_libraries(test_efx PRIVATE iw2_game)
 add_test(NAME efx COMMAND test_efx)
+
+add_executable(test_fxcatchup tests/test_fxcatchup.cpp)
+target_link_libraries(test_fxcatchup PRIVATE iw2_game)
+add_test(NAME fxcatchup COMMAND test_fxcatchup)
+if(IW2_TEST_MAIN)
+  set_tests_properties(fxcatchup PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
+endif()
 
 add_executable(test_hitboxes tests/test_hitboxes.cpp)
 target_link_libraries(test_hitboxes PRIVATE iw2_game)
@@ -1013,6 +1020,13 @@ target_link_libraries(test_mpkillcam_record PRIVATE iw2_netgame)
 if(IW2_TEST_MAIN)
   add_test(NAME mpkillcam_record_e2e COMMAND test_mpkillcam_record)
   set_tests_properties(mpkillcam_record_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
+# Smoke screens in the killcam (tests/test_mpkillcam_fx.cpp): the effects of the replayed moment, for the local client and a network one.
+add_executable(test_mpkillcam_fx tests/test_mpkillcam_fx.cpp)
+target_link_libraries(test_mpkillcam_fx PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpkillcam_fx_e2e COMMAND test_mpkillcam_fx)
+  set_tests_properties(mpkillcam_fx_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
 add_executable(test_mpnetgrenade tests/test_mpnetgrenade.cpp)
 target_link_libraries(test_mpnetgrenade PRIVATE iw2_netgame)

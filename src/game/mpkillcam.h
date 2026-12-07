@@ -181,10 +181,10 @@ struct ArchivedClient {
 // A client event of an archived frame: what a shot made the client show (fire sound, impact effects, tracer). The
 // original sends the entity events of the archived snapshot again, so the killcam shows and plays them.
 struct ArchivedEvent {
-    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot } kind = Sound;
-    std::string name;       // sound alias (Sound), effect path (Fx) or the missile's weapon (Explosion)
+    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx } kind = Sound;
+    std::string name;       // sound alias (Sound), effect path (Fx, ScriptFx) or the missile's weapon (Explosion)
     std::string playerName; // Sound: the alias the shooter itself hears (firesoundplayer / lastshotsoundplayer), "" = name
-    script::Vec3 a{}, b{};  // Sound: origin; Fx: origin, forward; Tracer: from, to; Explosion: point, direction
+    script::Vec3 a{}, b{};  // Sound: origin; Fx, ScriptFx: origin, forward; Tracer: from, to; Explosion: point, direction
     int shooter = -1;       // Sound: the shooting client (-1 none)
     int owner = -1;         // Sound: the slot owner (entity number); TurretShot: the turret's entity number
     bool rocket = false;    // Explosion: a rocket's (else a grenade's)
@@ -244,6 +244,16 @@ int64_t archiveLookup(const MpArchive& a, int& ms, int fps);
 // The frames whose events the killcam replays when the shown frame moved from `replayed` to `shown`: (replayed, shown],
 // only `shown` itself when nothing was replayed yet or the view jumped back (a new killcam), none when shown < 0.
 std::pair<int64_t, int64_t> killcamReplayRange(int64_t replayed, int64_t shown);
+
+// The effects that were running at the start of a replayed span, from the archive (docs/spec/mp-hud.md "Effects in the
+// killcam"): the explosions (a smoke grenade's cloud lives 60 s) and the script effects (ScriptFx) of the archived frames
+// 0 .. `lastFrame` (the kept ones), as they stood at `refTimeMs`: oldest first, each with its age. Those older than the
+// archive is long are left out (nothing the archive keeps lives longer). `lastFrame` < 0: none.
+struct PastEffect {
+    const ArchivedEvent* event = nullptr;
+    int ageMs = 0;
+};
+std::vector<PastEffect> killcamPastEffects(const MpArchive& a, int64_t lastFrame, int64_t refTimeMs);
 
 // Age in ms (archived server time) of the newest shot of client `client` at frame `n`: the newest frame m <= n whose
 // fireCount differs from frame m - 1, searched back `maxFrames` frames; -1 when there is none.

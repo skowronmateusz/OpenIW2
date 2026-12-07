@@ -808,7 +808,9 @@ public:
     // `shooter` is the client's world slot (< 0 unknown).
     // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
     void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret = nullptr);
-    void mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface);
+    void mpRemoteFxReset() { fxReset_ = true; fxEvents_.clear(); } // a network client's killcam starts or ends (docs/spec/mp-hud.md "Effects in the killcam")
+    // ageMs > 0: the explosion of the killcam's seed (it began that long ago), played without sound.
+    void mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs = 0);
     // A network client's grenade bounce event (MP cgame 0x4e1524): grenade_bounce_<surface> at the drawn missile of
     // that wire number and the impact table's grenade bounce effect.
     void mpRemoteGrenadeBounce(int wire, int surface);
@@ -1521,7 +1523,10 @@ public:
 
     // Effects started by scripts since the last call: path, origin, forward.
     // entity/tag: bolted (0x4853f0). noMarks: played under 0xf79778 (EV_ROCKET_EXPLODE_NOMARKS / EV_CUSTOM_EXPLODE_NOMARKS).
-    struct FxEvent { std::string path; Vec3 origin; Vec3 forward; int entity = -1; std::string tag{}; bool noMarks = false; bool marksOnly = false; };
+    struct FxEvent { std::string path; Vec3 origin; Vec3 forward; int entity = -1; std::string tag{}; bool noMarks = false; bool marksOnly = false; int ageMs = 0; };
+    // ageMs: the effect began that long ago (the killcam seeds the effects that were running, played at the drawn time minus the age).
+    // takeFxReset: the effects running are not the world's (the killcam starts or ends): drop them before playing these events.
+    bool takeFxReset() { return std::exchange(fxReset_, false); }
     // World position of an entity tag (lower case), false when the entity or tag is gone.
     bool entityTagPosition(int number, const std::string& tag, Vec3& out);
     // What the script tag queries read (gettagorigin / gettagangles 0x4eec20): the tag's world position and angles of the server pose.
@@ -2365,6 +2370,11 @@ private:
     bool killcamSwapped_ = false;
     std::map<int, std::pair<std::string, int>> killcamLoops_; // turret entity number -> the replayed fire loop (alias, sound handle)
     bool killcamReplay_ = false; // the killcam replays an archived explosion (not logged or archived again)
+    // The effects of the killcam (docs/spec/mp-hud.md "Effects in the killcam"; src/game/killcamfx.cpp): at its start and end the
+    // running effects are replaced by those of the archive as they stood then.
+    bool fxReset_ = false, fxQuiet_ = false; // fxQuiet_: an effect seeded from the past plays no sound
+    void mpKillcamFxResync(int64_t lastFrame, int64_t refTimeMs);
+    void mpPastExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs);
     void registerChatBuiltins(); // sayAll / sayTeam / pingPlayer (src/game/mpchat.cpp)
     void mpBotsFrame();
     bool mpNavStart();

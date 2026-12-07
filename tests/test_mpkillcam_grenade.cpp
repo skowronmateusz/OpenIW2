@@ -184,7 +184,7 @@ void run(fs::Vfs& vfs) {
             rv.apply(view, *s, g.client->configstrings, a, view.timeMs());
             for (const auto& [number, es] : s->entities) {
                 const int type = getI(es, 4) & 0xff;
-                if (type == netgame::kEtEvents + netgame::kEventGrenadeExplode) explosions.insert({number, getI(es, 84)});
+                if (type == netgame::kEtEvents + netgame::kEventGrenadeExplode && getI(es, 88) == 0) explosions.insert({number, getI(es, 84)}); // not the killcam's seed (time2 != 0)
                 if (type != netgame::kEtGeneral) continue;
                 const netgame::Trajectory tr = netgame::readTrajectory(es, netgame::kPosTrajectory);
                 if (!netgame::trajectoryMoves(tr)) continue;

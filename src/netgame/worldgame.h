@@ -279,6 +279,7 @@ private:
         int time = 0;
         std::vector<uint8_t> es;
         int only = -1, hidden = -1;  // the one client that gets / does not get the event (-1: all); the 1.3 server's client mask
+        bool seed = false;           // an explosion of a killcam's seed (its start or end): it stays its life after the killcam
     };
     void announce(int index, const std::string& value);
     // The archived frame a killcam spectator is shown (frame nullptr when not in a killcam) and the followed MP client.
@@ -296,7 +297,7 @@ private:
     void pushExplosion(const game::MpState::Explosion& ex);
     void pushEntitySound(const game::MpState::EntitySound& s);
     void pushBulletHit(const game::MpState::BulletHit& h);
-    Event explosionEvent(bool rocket, const std::string& weapon, const script::Vec3& at, const script::Vec3& dir, int surface);
+    Event explosionEvent(bool rocket, const std::string& weapon, const script::Vec3& at, const script::Vec3& dir, int surface, int ageMs = 0);
     // A killcam spectator (MP client) -> the newest archived frame whose explosions it was sent, and those event entities.
     std::map<int, int64_t> killcamReplayed_;
     std::map<int, std::vector<Event>> killcamEvents_;

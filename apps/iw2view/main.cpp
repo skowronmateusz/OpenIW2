@@ -6672,11 +6672,11 @@ int main(int argc, char** argv) {
                 drawnTags[{number, tag}] = d;
             }
         };
-        // World effect / tracer events (server events) are played when they are taken: per rendered frame in play, and per
-        // simulated server frame in --shot mode, so a shot shows each effect at its own age rather than every queued event of
-        // the whole simulation at age 0 (cgame consumes events per frame, effect time = cg.time, 0x486b30).
+        // World effect / tracer events are played when taken: per rendered frame, per server frame in --shot mode (effect time =
+        // cg.time, 0x486b30). The killcam's seed began ev.ageMs ago.
         auto playWorldFx = [&]() {
             if (!world) return;
+            if (world->takeFxReset()) fxSystem.clear(); // killcam start / end
             for (const auto& ev : world->takeFxEvents()) {
                 if (std::getenv("IW2_MARK_DEBUG")) std::cerr << "fx event " << ev.path << "\n";
                 if (ev.entity >= 0 && !ev.tag.empty()) {
@@ -6714,12 +6714,12 @@ int main(int argc, char** argv) {
                     const float rl = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
                     r = {r[0] / rl, r[1] / rl, r[2] / rl};
                     const game::FVec up{r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
-                    fxSystem.playBolted(efx(ev.path), bolt, game::FxAxes{f, r, up}, fxTime() - (std::getenv("IW2_FX_MS") ? std::atoi(std::getenv("IW2_FX_MS")) : 0)); // IW2_FX_MS: debug age
+                    fxSystem.playBolted(efx(ev.path), bolt, game::FxAxes{f, r, up}, fxTime() - ev.ageMs - (std::getenv("IW2_FX_MS") ? std::atoi(std::getenv("IW2_FX_MS")) : 0));
                     continue;
                 }
                 fxSystem.noImmediateMarks = ev.noMarks;
                 fxSystem.onlyMarks = ev.marksOnly;
-                fxSystem.play(efx(ev.path), ev.origin, ev.forward, fxTime());
+                fxSystem.play(efx(ev.path), ev.origin, ev.forward, fxTime() - ev.ageMs);
                 fxSystem.noImmediateMarks = false;
                 fxSystem.onlyMarks = false;
             }
@@ -7129,7 +7129,7 @@ int main(int argc, char** argv) {
                     std::cerr << "fx sprite " << i << "/" << fxSprites.size() << " " << fxSprites[i].shader << " pos " << fxSprites[i].position[0] << ","
                               << fxSprites[i].position[1] << "," << fxSprites[i].position[2] << " size " << fxSprites[i].size << " rgba "
                               << fxSprites[i].rgba[0] << "," << fxSprites[i].rgba[1] << "," << fxSprites[i].rgba[2] << "," << fxSprites[i].rgba[3] << "\n";
-            world->setFxSightBlockers(fxSystem.sightBlockers());
+            if (!world->mpLocalInKillcam()) world->setFxSightBlockers(fxSystem.sightBlockers()); // the killcam's effects are not the world's
             // Emitter models (shell casings, 0x48d7d0): static xmodels at the particle position and angles.
             for (const auto& fm : fxSystem.models()) {
                 const GpuModel* gm = sceneModel(scene, dev, vfs, fm.model);

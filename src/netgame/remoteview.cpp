@@ -467,6 +467,11 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
 
     // The bodies' own copies of their clients' info (docs/spec/net.md section 11 "Entities").
     bodies_.update(snap, cs);
+    // The killcam starts or ends: the server sends an explosion event with a negative age (time2) first. The effects running are
+    // dropped, then the explosions of the seed in this snapshot begin again at their age.
+    for (const auto& [number, es] : snap.entities)
+        if ((getI(es, 4) & 0xff) == kEtEvents + kEventGrenadeExplode && getI(es, 88) < 0 && seenEvents_.insert({number, getI(es, 84)}).second)
+            w.mpRemoteFxReset();
     // Entities: obituary events (once each) and script models.
     std::vector<game::World::RemoteModel> models;
     std::set<std::pair<int, int>> live;
@@ -498,7 +503,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             if (seenEvents_.count(key)) continue;
             w.mpRemoteExplosion(type == kEtEvents + kEventRocketExplode, weaponNameFromList(cs, getI(es, 200)),
                                 {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)},
-                                getI(es, 136) & 0xff);
+                                getI(es, 136) & 0xff, getI(es, 88)); // time2: the age of a killcam seed's explosion
         } else if (type == kEtEvents + kEventScriptSound || type == kEtEvents + kEventScriptSoundMaster) {
             // A script sound (playSound / playSoundAsMaster of an entity, docs/spec/net.md section 13 "Script sound events"): played once
             // at the event's origin, by every client including the speaker's. Its sound's configstring may still be on its way: not

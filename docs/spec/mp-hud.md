@@ -557,6 +557,28 @@ client is in the killcam. The player-state copy of 0x80f6916 takes the followed 
 (the blur, the sounds and the mouse and movement effects all read it). Out of the killcam the victim's own shock is
 shown again until a spawn clears it (docs/spec/mp.md "Client spawn"). The archive keeps each client's shock fields.
 
+Effects in the killcam (openiw2; src/game/killcamfx.cpp). The effects on screen are those of the replayed moment, not of the
+live world: a smoke screen thrown after the shown moment is not there, one thrown before it is there at the age it had then
+(a smoke grenade's cloud lives 60 s, the length of the archive), and one that ended before it is gone. The front end keeps one
+effect system on its draw clock, so the killcam changes only what is put into it and when each effect began. When the killcam
+starts (or the shown frame jumps back) the effects running are dropped and the archive's explosions and script effects
+(`playfx`) of the frames before the first shown one begin again, each at the shown frame's time minus the time of its frame (the
+effect is played at the drawn time minus that age; the system runs it forward in 100 ms steps, so what an emitter started on the
+way, a cloud's puffs, begins at its own time). They are played without sound and without marks (the marks stay in the world).
+From then on the explosions and script effects of each newly shown frame are replayed at age 0 as before, and the live ones
+are not shown (script `playfx` of the live world is hidden like the live explosions; looped effects of the map run on, starting
+again with the next frame after the drop). When the killcam ends the same is done the other way: the effects running (the
+killcam's) are dropped and the archive's explosions and script effects of all frames begin again at their age now, so a smoke
+thrown during the killcam is there. The sight blockers of the effects, which bots and turrets read, are not updated from the
+killcam's effects. A network client gets the same from the server: at the start and the end of its killcam the snapshot carries
+an explosion event with a negative `time2` (the marker: the client drops its running effects), followed by one explosion event
+per archived explosion with its age in ms in `time2` (grenade or rocket, the same fields as a live one); the client plays those
+without sound and without marks at the drawn time minus the age. TODO(spec): the original's client behaviour at the
+killcam's start and end for effects already running (not read; this is openiw2's choice), script effects bolted to an entity
+(`playfxontag`) and the rocket trails, which the archive does not keep (the host's killcam drops those running and shows live ones
+as before; a network client's drop takes every running effect and replays only the explosions), the marks of explosions between
+the shown moment and the live time, and the effects older than the archive (60 s).
+
 ### Network clients (src/netgame/worldgame.cpp, src/netgame/remoteview.cpp)
 As in the original the replay is built by the server: while a network client is a spectator following a client with
 a positive `archivetime`, its snapshot's player state is the followed client's archived one at `now - archivetime`

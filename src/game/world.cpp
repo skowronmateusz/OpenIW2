@@ -2276,8 +2276,11 @@ void World::registerBuiltins() {
     };
     vm_.registerBuiltin("playfx", [this, fxPath](CallContext& c) {
         const std::string path = fxPath(c.arg(0));
-        if (!path.empty() && c.arg(1).isVector())
-            fxEvents_.push_back({path, c.arg(1).asVector(), c.args.size() > 2 && c.arg(2).isVector() ? c.arg(2).asVector() : Vec3{0, 0, 1}});
+        if (!path.empty() && c.arg(1).isVector()) {
+            const Vec3 fwd = c.args.size() > 2 && c.arg(2).isVector() ? c.arg(2).asVector() : Vec3{0, 0, 1};
+            mpArchiveEvent({ArchivedEvent::ScriptFx, path, {}, c.arg(1).asVector(), fwd}); // the killcam replays it
+            if (!mpLiveEffectsHidden()) fxEvents_.push_back({path, c.arg(1).asVector(), fwd});
+        }
         return Value();
     });
     vm_.registerBuiltin("playfxontag", [this, fxPath](CallContext& c) {

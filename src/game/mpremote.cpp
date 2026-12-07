@@ -264,8 +264,9 @@ void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at) {
     startSound(alias, &at);
 }
 
-void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface) {
+void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs) {
     if (!mp_ || !mpRemote_ || !this->weapon(weapon)) return;
+    if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs);
     if (rocket) missileExplosionEvent(weapon, at, dir, surface);
     else grenadeExplosionEffects(weapon, at, dir, surface);
 }

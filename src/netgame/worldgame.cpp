@@ -1287,7 +1287,7 @@ void WorldGame::pushObituary(const game::MpObituary& ob) {
 // direction in origin2. TODO(spec): the 1.3 server explodes the missile entity itself and sends the direction as
 // eventParm (a direction byte); these fields are openiw2's choice.
 WorldGame::Event WorldGame::explosionEvent(bool rocket, const std::string& weapon, const game::Vec3& at, const game::Vec3& dir,
-                                           int surface) {
+                                           int surface, int ageMs) {
     Event ev;
     ev.number = eventNumber();
     if (ev.number < 0) return ev;
@@ -1301,6 +1301,8 @@ WorldGame::Event WorldGame::explosionEvent(bool rocket, const std::string& weapo
     }
     putI(ev.es, 136, surface & 0xff);
     putI(ev.es, 200, weaponNumber(weapon));
+    putI(ev.es, 88, ageMs); // time2: how long ago the explosion happened (a killcam's seed), 0 for a new one (openiw2's choice, see above)
+    ev.seed = ageMs != 0; // negative: the marker that tells the client to drop its running effects
     return ev;
 }
 
@@ -2005,11 +2007,12 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     if (self >= 0) {
         std::vector<Event>& mine = killcamEvents_[self];
         std::erase_if(mine, [&](const Event& e) {
-            const bool gone = v.serverTime - e.time > kEventLifeMs || e.time > v.serverTime || !kc.frame;
+            const bool gone = v.serverTime - e.time > kEventLifeMs || e.time > v.serverTime || (!kc.frame && !e.seed);
             if (gone && e.number >= 0 && e.number < kFirstEventEntity) wireUsed_[size_t(e.number)] = false;
             return gone;
         });
         int64_t& replayed = killcamReplayed_.try_emplace(self, -1).first->second;
+        const int64_t replayedBefore = replayed;
         if (kc.frame) {
             const game::MpArchive* ar = w_->mpArchive();
             const auto [from, to] = game::killcamReplayRange(replayed, kc.number);
@@ -2022,6 +2025,19 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                                 mine.push_back(std::move(ev));
         } else {
             replayed = -1;
+        }
+        // The effects that were running when the killcam started (the archived explosions of the frames before the first shown one,
+        // at their age then) or when it ended (those of the live frames, at their age now); the client drops its own first
+        // (docs/spec/mp-hud.md "Effects in the killcam"). TODO(spec): the original sends no such seed.
+        if (kc.frame ? replayedBefore < 0 || kc.number < replayedBefore : replayedBefore >= 0) {
+            const game::MpArchive* ar = w_->mpArchive();
+            if (Event marker = explosionEvent(false, "", {0, 0, 0}, {0, 0, 0}, 0, -1); marker.number >= 0) mine.push_back(std::move(marker));
+            if (ar)
+                for (const game::PastEffect& pe : game::killcamPastEffects(*ar, kc.frame ? kc.number - 1 : ar->count - 1, kc.frame ? kc.frame->timeMs : serverTime()))
+                    if (pe.event->kind == game::ArchivedEvent::Explosion)
+                        if (Event ev = explosionEvent(pe.event->rocket, pe.event->name, pe.event->a, pe.event->b, pe.event->surface, std::max(1, pe.ageMs));
+                            ev.number >= 0)
+                            mine.push_back(std::move(ev));
         }
         for (const Event& e : mine) v.entities[e.number] = e.es;
     }

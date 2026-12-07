@@ -10,6 +10,7 @@ namespace iw2::game {
 using namespace script;
 
 int World::startSound(const std::string& alias, const Vec3* origin, ObjectPtr notifyObj, const std::string& notify, int owner) {
+    if (fxQuiet_) return 0;
     float duration = 0;
     const int handle = playSound(alias, origin, &duration, owner);
     // A notify name asks for "<name>" when the sound finishes (immediately if nothing played).
