@@ -61,7 +61,7 @@ execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY $
                 OUTPUT_VARIABLE IW2_GIT_DESCRIBE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 
 # Session logs, event lines and the trace recorder (docs/logging.md): POSIX only, no SDL; iw2view and iw2server.
-add_library(iw2_log src/util/log.cpp)
+add_library(iw2_log src/util/log.cpp src/util/version.cpp)
 target_include_directories(iw2_log PUBLIC src)
 target_link_libraries(iw2_log PUBLIC Threads::Threads)
 target_compile_definitions(iw2_log PRIVATE IW2_VERSION="${IW2_GIT_DESCRIBE}" IW2_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
@@ -1108,7 +1108,8 @@ add_library(iw2_net
   src/net/svconsole.cpp
   src/net/udp.cpp
   src/net/lanbrowser.cpp
-  src/net/resolve.cpp)
+  src/net/resolve.cpp
+  src/net/version.cpp)
 target_include_directories(iw2_net PUBLIC src)
 target_link_libraries(iw2_net PUBLIC iw2_log)
 # Network game layer: shared movement for server and client prediction, snapshot interpolation (docs/spec/net.md 10).

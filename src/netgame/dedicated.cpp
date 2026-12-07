@@ -392,6 +392,7 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
     console.cvars["shortversion"] = iw2::net::kProtocolVersionString;
     for (const char* k : {"rcon_password", "g_password", "sv_privatePassword", "sv_mapRotation", "sv_mapRotationCurrent"})
         console.cvars[k] = "";
+    console.cvars["sv_allowAnyVersion"] = "0"; // the version gate's escape hatch (docs/spec/net.md section 5, OpenIW2)
     // Server-info cvars with the 1.3 dedicated server's values (observed in its getstatus); openiw2 has no
     // authorisation, flood protection, rate or ping limits, PunkBuster or voice.
     for (const auto& [k, v] : {std::pair<const char*, const char*>{"sv_privateClients", "0"}, {"g_antilag", "1"},
@@ -488,6 +489,8 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
     };
     server.statusHook = [&](iw2::net::ServerInfo& info) { host.fillStatus(info); };
     server.connectFilter = [&](const std::string& userinfo) { return host.connectRejection(userinfo); };
+    server.allowAnyVersion = [&] { return std::atoi(console.cvar("sv_allowAnyVersion").c_str()) != 0; };
+    if (server.version.empty()) std::printf("Version gate off: this build has no release version.\n");
     if (!server.open(static_cast<uint16_t>(std::atoi(console.cvar("net_port").c_str())))) {
         std::fprintf(stderr, "cannot bind UDP port %s\n", console.cvar("net_port").c_str());
         return 1;

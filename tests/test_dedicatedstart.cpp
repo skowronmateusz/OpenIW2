@@ -164,6 +164,49 @@ void server(const char* mainDir) {
         const std::string st = query(port, "getstatus");
         CHECK(st.find("statusResponse") == 0);
         CHECK(st.find("\"bot0\"") != std::string::npos);
+        // The version gate (docs/spec/net.md section 5): both replies name the release; the bot is in with the gate
+        // on; another release is refused until sv_allowAnyVersion is set.
+        const std::string release = net::buildRelease();
+        if (!release.empty()) {
+            CHECK(net::infoValueForKey(info.substr(info.find('\n') + 1), "openiw2") == release);
+            CHECK(net::infoValueForKey(st.substr(15, st.find('\n', 15) - 15), "openiw2") == release);
+            net::NetAddress to;
+            net::NetAddress::parse("127.0.0.1:" + std::to_string(port.load()), to, 28960);
+            int64_t t = 1000;
+            for (const bool allowed : {false, true}) {
+                if (allowed) { // the console line is taken by a front-end call and run before the next one
+                    {
+                        std::lock_guard<std::mutex> lock(m);
+                        typed = {"set sv_allowAnyVersion 1"};
+                    }
+                    for (int i = 0; i < 500; ++i) {
+                        {
+                            std::lock_guard<std::mutex> lock(m);
+                            if (typed.empty()) break;
+                        }
+                        usleep(10000);
+                    }
+                    const int f = frames;
+                    for (int i = 0; i < 500 && frames < f + 2; ++i) usleep(10000);
+                }
+                net::GameClient other;
+                other.name = "other";
+                other.version = "0.0.1";
+                CHECK(other.connect(to, t));
+                for (int i = 0; i < 400 && other.state() < net::ClientState::Primed && other.state() != net::ClientState::Disconnected; ++i)
+                    other.poll(t += 20, 20);
+                if (!allowed) {
+                    CHECK(other.state() == net::ClientState::Disconnected);
+                    CHECK(other.dropReason == "Server runs OpenIW2 " + release + ", you have 0.0.1. Download the matching version.");
+                    std::printf("dedicatedstart: another release refused: %s\n", other.dropReason.c_str());
+                } else {
+                    CHECK(other.state() >= net::ClientState::Primed);
+                    other.disconnect();
+                }
+            }
+            std::lock_guard<std::mutex> lock(m);
+            typed = {"set sv_allowAnyVersion 0"};
+        }
 
         net::GameClient client;
         client.name = "joiner";

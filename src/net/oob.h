@@ -53,6 +53,8 @@ struct ServerInfo {
     // Server-info cvars for getstatus (in addition to challenge / pswrd / mod).
     std::vector<std::pair<std::string, std::string>> statusCvars;
     std::vector<PlayerStatus> players;
+    // The OpenIW2 release (key `openiw2`, docs/spec/net.md section 5 "Version gate"), last in both replies; "": omitted.
+    std::string version;
 };
 
 std::string buildInfoResponse(const ServerInfo& info, const std::string& challenge);

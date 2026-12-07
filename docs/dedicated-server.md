@@ -210,6 +210,9 @@ Start it with:
   map restarts.
 - `sv_hostname` is the name in the server list (default `openiw2`). `g_password` protects the server;
   `sv_privateClients` and `sv_privatePassword` reserve slots for players who give that password.
+- Only clients of the same OpenIW2 version (`MAJOR.MINOR.PATCH`) may join; others are refused with a message naming
+  both versions. `sv_allowAnyVersion 1` admits any version (development). `getinfo` and `getstatus` report the server's
+  version as `openiw2`.
 - `rcon_password` enables remote console: a client sends `rcon <password> <command>` to the server's address and gets
   the output back. Wrong passwords get `Invalid password.`; replies are limited to two per second per address.
 - Auto respawn is off by default (OpenIW2 default; the original's default_mp.cfg turns it on): after a death a player

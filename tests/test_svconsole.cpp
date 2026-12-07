@@ -320,7 +320,7 @@ std::string connect(UdpSocket& sock, Server& server, const NetAddress& to, const
     if (tok.size() < 2) return "no challenge";
     return request(sock, server, to,
                    "connect \"\\protocol\\118\\challenge\\" + tok[1] + "\\qport\\" + std::to_string(qport) +
-                       "\\name\\p" + extra + "\"");
+                       "\\name\\p\\" + kVersionKey + "\\" + server.version + extra + "\""); // same release: past the version gate
 }
 
 void testServerHooks() {

@@ -95,6 +95,11 @@ std::string gamePasswordRejection(const std::string& gPassword, const std::strin
     return {};
 }
 
+void setListenConnectChecks(Server& server, std::function<std::string(const char* cvar)> cvar) {
+    server.connectFilter = [cvar](const std::string& userinfo) { return gamePasswordRejection(cvar("g_password"), userinfo); };
+    server.allowAnyVersion = [cvar] { return std::atoi(cvar("sv_allowAnyVersion").c_str()) != 0; };
+}
+
 void Server::dropClient(int slot, const std::string& reason) {
     Client& c = clients_[static_cast<size_t>(slot)];
     if (c.state == ServerClientState::Free) return;
@@ -381,8 +386,17 @@ void Server::handleOutOfBand(const NetAddress& from, const uint8_t* data, int le
     for (const Client& c : clients_)
         if (c.state != ServerClientState::Free) ++oob_.info.clients;
     if (statusHook) statusHook(oob_.info);
+    oob_.info.version = version;
     std::optional<ConnectionlessServer::ConnectRequest> req;
     auto reply = oob_.handle({from.ip, from.port}, *line, &req);
+    // The version gate comes before the slot search: a refused request must not free the slot of its address.
+    if (req) {
+        if (std::string why = versionRejection(version, req->userinfo, allowAnyVersion && allowAnyVersion()); !why.empty()) {
+            std::printf("Version gate: refused a connection: %s\n", why.c_str());
+            reply = "error\n" + why;
+            req.reset();
+        }
+    }
     if (req) {
         // Reuse the slot of the same address and qport (a reconnect, also a zombie), else take a free one.
         int slot = -1;

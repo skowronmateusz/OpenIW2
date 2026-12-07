@@ -18,6 +18,7 @@
 #include "net/netchan.h"
 #include "net/oob.h"
 #include "net/udp.h"
+#include "net/version.h"
 #include "util/logwatch.h"
 
 namespace iw2::net {
@@ -113,6 +114,10 @@ public:
     std::function<std::string(const std::string& userinfo)> connectFilter;
     int privateClients = 0;        // sv_privateClients: the first slots, kept for sv_privatePassword
     std::string privatePassword;   // sv_privatePassword
+    // The version gate (docs/spec/net.md section 5 "Version gate", OpenIW2 extension): the release a connecting client
+    // must name (the build's; "" turns the gate off) and sv_allowAnyVersion (null or false: the gate is on).
+    std::string version = buildRelease();
+    std::function<bool()> allowAnyVersion;
     void sendOutOfBand(const NetAddress& to, const std::string& text);
     // A new map: every client goes back to connected and gets the gamestate of the new serverId.
     void newMap(int newServerId);
@@ -248,5 +253,9 @@ bool isLanAddress(const NetAddress& a);
 // The game's connect check (docs/spec/dedicated.md section 5): GAME_INVALIDPASSWORD when g_password is set, not `none`
 // (any case) and differs from the userinfo "password" (case-sensitive); else empty.
 std::string gamePasswordRejection(const std::string& gPassword, const std::string& userinfo);
+
+// A listen server's connect checks, read from the host's cvars at every connect: the game's g_password (above) and the
+// version gate's sv_allowAnyVersion (docs/spec/net.md section 5 "Version gate").
+void setListenConnectChecks(Server& server, std::function<std::string(const char* cvar)> cvar);
 
 } // namespace iw2::net

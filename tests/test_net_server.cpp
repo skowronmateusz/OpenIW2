@@ -972,7 +972,115 @@ void serverIdTest() {
     std::printf("server id: every map load changes the high nibble and keeps the low one\n");
 }
 
+// The version gate (docs/spec/net.md section 5 "Version gate", an OpenIW2 extension): the release named in the connect
+// userinfo must be the server's; a refused client gets the plain-text reason, keeps no slot and sends nothing more.
+void versionGateTest() {
+    CHECK(releaseVersion("v0.5.0") == "0.5.0" && releaseVersion("0.4.4") == "0.4.4");
+    CHECK(releaseVersion("v0.4.4-3-g1a2b3c4") == "0.4.4" && releaseVersion("v0.4.4-dirty") == "0.4.4");
+    CHECK(releaseVersion("").empty() && releaseVersion("1a2b3c4").empty() && releaseVersion("1234567").empty());
+    CHECK(releaseVersion("v0.5").empty() && releaseVersion("v0.5.0.1").empty() && releaseVersion("v0.5.0rc1").empty());
+    CHECK(versionRejection("", "", false).empty()); // a server without a release: the gate is off
+    CHECK(versionRejection("0.5.0", "\\openiw2\\0.4.4", true).empty());
+    CHECK(versionRejection("0.5.0", "\\name\\a\\openiw2\\0.5.0", false).empty());
+    CHECK(versionRejection("0.5.0", "\\openiw2\\0.4.4", false) ==
+          "Server runs OpenIW2 0.5.0, you have 0.4.4. Download the matching version.");
+    CHECK(versionRejection("0.5.0", "\\name\\a", false) ==
+          "Server runs OpenIW2 0.5.0, you have an unknown version. Download the matching version.");
+
+    MemoryUdp network;
+    StubGame game;
+    Server server(game, 13);
+    server.maxClients = 4;
+    server.serverId = 77;
+    server.version = "0.5.0";
+    bool allowAny = false;
+    server.allowAnyVersion = [&] { return allowAny; };
+    if (!server.open(0)) return;
+    int challenges = 0, connects = 0; // getchallenge / connect lines that reached the server
+    server.oobHook = [&](const NetAddress&, const std::string& line, int64_t) {
+        challenges += line.rfind("getchallenge", 0) == 0;
+        connects += line.rfind("connect", 0) == 0;
+        return false;
+    };
+    NetAddress addr;
+    NetAddress::parse("127.0.0.1:" + std::to_string(server.port()), addr, 28960);
+    int64_t now = 5000;
+    auto run = [&](GameClient& c, int ms) {
+        for (int i = 0; i < ms; ++i) {
+            ++now;
+            if (c.state() != ClientState::Disconnected) c.poll(now, 0);
+            server.poll(now, 0);
+        }
+    };
+    auto slotsInUse = [&] {
+        int n = 0;
+        for (int i = 0; i < server.maxClients; ++i) n += server.client(i).state != ServerClientState::Free;
+        return n;
+    };
+    // The same release: admitted.
+    GameClient same;
+    same.name = "same";
+    same.version = "0.5.0";
+    CHECK(same.connect(addr, now));
+    run(same, 400);
+    CHECK(same.state() >= ClientState::Primed);
+    CHECK(slotsInUse() == 1);
+    // Another release and no release: refused with the text for the error dialog, no slot, no resend.
+    for (const std::string v : {"0.4.4", ""}) {
+        GameClient other;
+        other.name = "other";
+        other.version = v;
+        const int challengesBefore = challenges, connectsBefore = connects;
+        CHECK(other.connect(addr, now));
+        run(other, 400);
+        CHECK(other.state() == ClientState::Disconnected);
+        CHECK(challenges - challengesBefore == 1 && connects - connectsBefore == 1);
+        CHECK(!other.dropFromServer);
+        CHECK(other.dropReason == "Server runs OpenIW2 0.5.0, you have " + (v.empty() ? std::string("an unknown version") : v) +
+                                      ". Download the matching version.");
+        CHECK(slotsInUse() == 1);
+        for (int i = 0; i < 3000; ++i) { // far past the handshake's resend interval, the refused client still polled
+            ++now;
+            other.poll(now, 0);
+            server.poll(now, 0);
+        }
+        CHECK(challenges - challengesBefore == 1 && connects - connectsBefore == 1);
+        CHECK(other.state() == ClientState::Disconnected);
+    }
+    CHECK(same.state() >= ClientState::Primed); // never disturbed
+    // sv_allowAnyVersion lets another release in.
+    allowAny = true;
+    GameClient dev;
+    dev.name = "dev";
+    dev.version = "0.4.4";
+    CHECK(dev.connect(addr, now));
+    run(dev, 400);
+    CHECK(dev.state() >= ClientState::Primed);
+    CHECK(slotsInUse() == 2);
+    // getinfo / getstatus name the server's release.
+    UdpSocket probe;
+    CHECK(probe.open(0x7f000001, 0));
+    for (const char* q : {"getinfo x", "getstatus x"}) {
+        auto pkt = makeOutOfBand(q);
+        probe.sendTo(addr, pkt.data(), int(pkt.size()));
+        server.poll(++now, 0);
+        static uint8_t buf[0x20000];
+        NetAddress from;
+        const int n = probe.receive(buf, sizeof buf, from, 0);
+        const auto text = n > 0 ? outOfBandText(buf, n) : std::nullopt;
+        CHECK(text.has_value());
+        if (text) {
+            const std::string body = text->substr(text->find('\n') + 1);
+            CHECK(infoValueForKey(body.substr(0, body.find('\n')), "openiw2") == "0.5.0");
+        }
+    }
+    std::printf("version gate: same release admitted, other / missing refused without a resend, sv_allowAnyVersion admits\n");
+    same.disconnect();
+    dev.disconnect();
+}
+
 int main() {
+    versionGateTest();
     serverIdTest();
     frameWaitTest();
     frameCapTest();

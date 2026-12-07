@@ -13,6 +13,7 @@
 #include "net/delta.h"
 #include "net/netchan.h"
 #include "net/udp.h"
+#include "net/version.h"
 
 namespace iw2::net {
 
@@ -28,6 +29,7 @@ public:
     bool verbose = false;
     std::string error;
     std::string name = "openiw2probe";
+    std::string version = buildRelease(); // userinfo `openiw2` (docs/spec/net.md section 5 "Version gate"); empty: not sent
     // For tests with an injected clock: the time (default: the steady clock) and what runs when no packet is waiting
     // (default: wait on the socket).
     std::function<int64_t()> clock;

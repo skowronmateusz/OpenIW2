@@ -19,6 +19,7 @@
 #include "net/msg.h"
 #include "net/netchan.h"
 #include "net/udp.h"
+#include "net/version.h"
 
 namespace iw2::net {
 
@@ -59,6 +60,7 @@ public:
     std::string dropReason;
     bool dropFromServer = false;
     std::string password;     // userinfo "password" (the `password` dvar, ui_mp/password.menu); empty: not sent
+    std::string version = buildRelease(); // userinfo `openiw2`, the version gate (docs/spec/net.md section 5); empty: not sent
     // No answer to the handshake (the connection is lost after 4x this). cl_connectTimeout of the original defaults to 200 s
     // (VA 0x410a7d in the patch 1.3 MP executable), for a connect screen that keeps the frame running; this client blocks
     // while it connects, so the bound is shorter on purpose.

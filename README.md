@@ -119,7 +119,11 @@ the current progress will be lost: **Yes** ends the game and switches, **No** ke
   [docs/dedicated-server.md](docs/dedicated-server.md#dedicated-server-from-the-menu).
 
 There is no CD key check, no PunkBuster and no Activision master server. Voice chat, mods and automatic updates
-are not available. Joining with the original 1.3 game has not been tried yet.
+are not available.
+
+A server admits only players with the same OpenIW2 version. Anyone else gets a message naming both versions and
+cannot join. The original 1.3 game is refused the same way, since it sends no OpenIW2 version. `sv_allowAnyVersion 1`
+turns the check off, for development with mixed builds.
 
 ### Dedicated server without a window
 

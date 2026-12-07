@@ -12392,10 +12392,8 @@ int main(int argc, char** argv) {
                     listenGame->sendCommand = [s = listenServer.get()](int slot, const std::string& text) { s->sendServerCommand(slot, text); };
                     listenGame->clientPing = [s = listenServer.get()](int slot) { return s->client(slot).ping; };
                     listenGame->onRestart = [s = listenServer.get()] { s->snapFlags ^= 4; };
-                    // The game's password check (docs/spec/dedicated.md section 5) against the host's g_password.
-                    listenServer->connectFilter = [&](const std::string& userinfo) {
-                        return net::gamePasswordRejection(world ? world->cvars["g_password"] : std::string(), userinfo);
-                    };
+                    // The game's password check (docs/spec/dedicated.md section 5) and the version gate, from the host's cvars.
+                    net::setListenConnectChecks(*listenServer, [&](const char* k) { return world ? world->cvars[k] : std::string(); });
                     const char* lp = std::getenv("IW2_LISTEN_PORT");
                     const std::string np = menuEnv.getCvar("net_port");
                     const int port = lp ? std::atoi(lp) : !np.empty() ? std::atoi(np.c_str()) : 28960;

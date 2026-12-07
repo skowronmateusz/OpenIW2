@@ -94,6 +94,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     infoSetValueForKey(info, "challenge", std::to_string(challenge));
     infoSetValueForKey(info, "qport", std::to_string(kQport));
     infoSetValueForKey(info, "name", "fuzz");
+    infoSetValueForKey(info, kVersionKey, buildRelease()); // past the version gate (docs/spec/net.md section 5)
     infoSetValueForKey(info, "rate", "25000");
     infoSetValueForKey(info, "snaps", "20");
     oob("connect \"" + info + "\"");

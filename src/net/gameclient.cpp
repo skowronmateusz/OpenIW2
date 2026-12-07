@@ -260,6 +260,7 @@ void GameClient::poll(int64_t nowMs, int waitMs) {
                 infoSetValueForKey(info, "name", name);
                 if (!password.empty()) infoSetValueForKey(info, "password", password);
                 infoSetValueForKey(info, "protocol", std::to_string(kProtocolVersion));
+                if (!version.empty()) infoSetValueForKey(info, kVersionKey, version); // the version gate (docs/spec/net.md section 5)
                 infoSetValueForKey(info, "challenge", std::to_string(challenge_));
                 infoSetValueForKey(info, "qport", std::to_string(qport_));
                 sendOob("connect \"" + info + "\"");

@@ -8,19 +8,15 @@
 #include <string>
 #include <string_view>
 
+#include "util/version.h"
+
 namespace iw2::ui {
 
-struct Version {
-    int major = 0, minor = 0, patch = 0;
-    bool operator==(const Version& o) const { return major == o.major && minor == o.minor && patch == o.patch; }
-};
-
-// "v0.5.0", "0.5.0", and a git describe such as "0.5.0-3-g1a2b3c4" or "0.5.0-dirty" (the numbers before the first '-' or '+').
-// Needs exactly three dot-separated numbers; anything else (empty, "1.2", "1.2.x", "1.2.3.4", a bare commit id) gives nullopt.
-std::optional<Version> parseVersion(std::string_view text);
-// -1 older, 0 equal, 1 newer.
-int compareVersions(const Version& a, const Version& b);
-std::string versionText(const Version& v); // "0.5.0"
+// The version parser is shared with the network version gate (util/version.h).
+using util::Version;
+using util::parseVersion;
+using util::compareVersions;
+using util::versionText;
 
 struct ReleaseInfo {
     std::string tag;     // "tag_name"

@@ -14,6 +14,7 @@
 #include "net/gameclient.h"
 #include "net/netfields.h"
 #include "net/server.h"
+#include "netgame/clienterror.h"
 #include "netgame/netcombat.h"
 #include "netgame/netmove.h"
 #include "netgame/remoteview.h"
@@ -915,6 +916,13 @@ int main() {
     burstyClockTests();
     smoothnessTest();
     remoteCadenceTest();
+    // The version gate's refusal is plain text: the error dialog shows it as it is (docs/spec/net.md section 5).
+    {
+        const std::string why = versionRejection("0.5.0", "\\openiw2\\0.4.4", false);
+        const auto dialog = iw2::netgame::errorDialog(false, why);
+        CHECK(dialog.message == why && dialog.titleKey == "MENU_ERROR");
+        CHECK(iw2::netgame::errorDialog(false, versionRejection("0.5.0", "", false)).message.find("an unknown version") != std::string::npos);
+    }
 
     // Connecting to a port nobody answers gives up after the timeout.
     {

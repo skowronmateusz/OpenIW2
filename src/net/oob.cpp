@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "net/msg.h"
+#include "net/version.h"
 
 namespace iw2::net {
 
@@ -128,6 +129,7 @@ std::string buildInfoResponse(const ServerInfo& s, const std::string& challenge)
     infoSetValueForKey(info, "mod", s.mod ? "1" : "0");
     infoSetValueForKey(info, "voice", s.voice ? "1" : "0");
     infoSetValueForKey(info, "pb", "0");
+    if (!s.version.empty()) infoSetValueForKey(info, kVersionKey, s.version);
     return "infoResponse\n" + info;
 }
 
@@ -137,6 +139,7 @@ std::string buildStatusResponse(const ServerInfo& s, const std::string& challeng
     infoSetValueForKey(info, "challenge", challenge);
     infoSetValueForKey(info, "pswrd", s.password ? "1" : "0");
     infoSetValueForKey(info, "mod", s.mod ? "1" : "0");
+    if (!s.version.empty()) infoSetValueForKey(info, kVersionKey, s.version);
     std::string players;
     for (const PlayerStatus& p : s.players) {
         std::string line = str(p.score) + " " + str(p.ping) + " \"" + p.name + "\"\n";

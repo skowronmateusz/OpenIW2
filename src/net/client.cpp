@@ -74,6 +74,7 @@ bool TestClient::connect(const NetAddress& server, int timeoutMs) {
     infoSetValueForKey(info, "rate", "25000");
     infoSetValueForKey(info, "name", name);
     infoSetValueForKey(info, "protocol", std::to_string(kProtocolVersion));
+    if (!version.empty()) infoSetValueForKey(info, kVersionKey, version); // the version gate (docs/spec/net.md section 5)
     infoSetValueForKey(info, "challenge", std::to_string(challenge));
     infoSetValueForKey(info, "qport", std::to_string(qport));
     pkt = makeOutOfBand("connect \"" + info + "\"");

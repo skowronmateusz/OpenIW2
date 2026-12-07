@@ -377,6 +377,46 @@ its argument); `challenge` must match the stored challenge for the address (`err
 `g_password` check rejects with GAME_INVALIDPASSWORD later. The `qport` key is taken from the userinfo. On success the server creates the netchan for
 the client and replies `connectResponse`. Details of slot allocation and the game's own rejection are E2 work.
 
+### Version gate (OpenIW2 extension)
+
+Not in the 1.3 protocol: an OpenIW2 server admits only clients of the same OpenIW2 release, because the protocol of
+OpenIW2 itself changes between releases (snapshot rate, prediction, extension commands) while the 1.3 protocol number
+stays 118.
+
+- **Release.** The build's version is `git describe --tags --always --dirty` of the checkout (CMakeLists.txt,
+  `buildVersion()` in src/util/log.h; the main menu corner and "Check for updates" use the same). The gate uses only
+  `MAJOR.MINOR.PATCH`, read by the parser the update check also uses (src/util/version.h): an optional leading `v`,
+  three decimal numbers, then nothing or a `-` / `+` suffix, which is dropped (`v0.4.4-3-g1a2b3c4-dirty` is 0.4.4, so
+  a build between tags counts as its last tag). Anything else (a bare commit hash, an empty string) is an unknown
+  release.
+- **Client.** The connect userinfo carries the key `openiw2` with the client's release (`GameClient` and the protocol
+  test client). A build with an unknown release leaves the key out. TODO(spec): whether a 1.3 server accepts the extra
+  userinfo key was not checked.
+- **Server.** Right after the protocol and challenge checks above, and before the slot search (a refused request must
+  not free the slot of a client with the same address and qport), the server compares the key with its own release. A
+  different or missing release is refused with `error\n` and a plain-text reason, no localization key (a client of an
+  older release has no string for it and shows plain text as it is, section 14):
+  - `Server runs OpenIW2 <server>, you have <client>. Download the matching version.`
+  - `Server runs OpenIW2 <server>, you have an unknown version. Download the matching version.` (key missing or unparseable)
+
+  The console prints `Version gate: refused a connection: <reason>`. The client ends the handshake on any `error`
+  reply (section 10, connection states): it shows the reason in the error dialog and sends no further `getchallenge` or
+  `connect`.
+- **Off.** The cvar `sv_allowAnyVersion` (default 0; dedicated server and listen server) admits every release, for
+  development with mixed builds. A server whose own release is unknown cannot name the release to compare, so its gate
+  is off (the dedicated server prints `Version gate off: this build has no release version.`).
+- **Bots and the host.** Bots are added by the game and the listen server's host plays in the server's own world;
+  neither sends `connect`, so the gate never sees them.
+- **Server info.** `getinfo` and `getstatus` end their info string with `openiw2` = the server's release (left out when
+  unknown).
+- **Consequence.** Clients that send no `openiw2` key, which includes the original 1.3 client, are refused unless
+  `sv_allowAnyVersion` is 1.
+
+Tests: `net_server` (same release admitted; other and missing refused with the text, no slot, no resend;
+`sv_allowAnyVersion`; both replies carry the key), `net_gameclient` (the error dialog shows the text verbatim),
+`dedicatedstart` (a dedicated server with a bot: the key in both replies, another release refused, admitted after `set
+sv_allowAnyVersion 1`).
+
 ## 6. Delta-coded user commands
 
 A user command is 28 bytes: `int32 serverTime`, `int32 buttons`, `uint8 weapon`, `uint8 offhand`, two padding bytes,
