@@ -806,7 +806,10 @@ public:
     // The script effects (playfx) since the last call, for the network server's script effect events.
     std::vector<MpState::ScriptFx> mpTakeScriptFx();
     // A network client's play of a script effect event / a looped effect entity (docs/spec/net.md section 13); ageMs > 0: a killcam seed.
-    void mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs);
+    // `entity` / `tag`: bolted to that entity's tag (entity -1: not).
+    void mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs, int entity = -1, const std::string& tag = {});
+    // The number of the entity of this world that a wire number of the snapshot is (a script entity the snapshot sends), -1 none.
+    int mpRemoteEntityOfWire(int wire) const;
     void mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, int delayMs); // call each snapshot
     void mpRemoteLoopFxEnd(); // after the entities of a snapshot: the loops not mentioned are gone
     // A network client's play of a script sound event of the server: positional, without a slot owner.
@@ -814,7 +817,9 @@ public:
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
     // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
-    void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret = nullptr);
+    // ageMs > 0: a killcam's seed at its end, a shot made while it ran: only its marks (the rest was never shown).
+    void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret = nullptr,
+                           int ageMs = 0);
     // A network client's killcam starts (delayMs: how far back it is shown) or ends (docs/spec/mp-hud.md "Effects in the killcam").
     void mpRemoteFxReset(bool entering, int delayMs);
     // ageMs > 0: the explosion of the killcam's seed (it began that long ago), played without sound.
@@ -1651,6 +1656,9 @@ public:
     void mpClientHitEvents(Entity& victim, const Entity* inflictor, const Entity* attacker, const std::string& weaponName,
                            const Vec3& at, const Vec3& dir);
     void mpPushBulletHit(const MpState::BulletHit& h);
+    void mpPushScriptFx(const MpState::ScriptFx& f);
+    bool marksOnlyImpact_ = false; // playBulletImpact makes only the marks (a killcam network seed)
+    int marksAgeMs_ = 0;
     // The sound and effects of one impact (the table type 0 small, 2 large, 4 shotgun, 6 armor piercing; `soundBase` the alias
     // prefix) and the tracer with its whiz-by, shared by the traced shot and the network client's impact events.
     void playBulletImpact(int type, int surface, const std::string& soundBase, const Vec3& at, const Vec3& normal, const Vec3& reflect,

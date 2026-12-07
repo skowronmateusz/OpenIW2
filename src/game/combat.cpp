@@ -977,6 +977,12 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
 }
 
 void World::mpPushBulletHit(const MpState::BulletHit& h) {
+    ArchivedEvent ev; // the killcam of a network client shows the impacts of the archived frames
+    ev.kind = ArchivedEvent::BulletHit;
+    ev.a = h.at, ev.b = h.normal, ev.c = h.reflect;
+    ev.surface = h.surface, ev.shooter = h.shooter, ev.owner = h.turretMapIndex;
+    ev.hitEvent = h.event, ev.hitOnly = h.only, ev.hitHidden = h.hidden;
+    mpArchiveEvent(std::move(ev));
     mp_->bulletHits.push_back(h);
     if (mp_->bulletHits.size() > 512) mp_->bulletHits.erase(mp_->bulletHits.begin(), mp_->bulletHits.begin() + 256);
 }
@@ -1070,8 +1076,10 @@ void World::playBulletImpact(int type, int surface, const std::string& soundBase
     // The killcam (docs/spec/mp-hud.md "Killcam"): the events are archived with the server frame and replayed from the
     // archive; a client in the killcam does not see the live ones.
     const std::string alias = soundBase + kSurfaceAlias[surface];
-    mpArchiveEvent({ArchivedEvent::Sound, alias, {}, at, {}, -1, -1});
-    if (!killcam) startSound(alias, &at);
+    if (!marksOnlyImpact_) {
+        mpArchiveEvent({ArchivedEvent::Sound, alias, {}, at, {}, -1, -1});
+        if (!killcam) startSound(alias, &at);
+    }
     if (type < 0) return;
     std::string normalFx = impactEffect(type, surface), reflectFx = impactEffect(type + 1, surface);
     // cg_blood (cgame bool, default 1, read at 0x4b823d): off, every flesh hit plays flesh_hit_noblood.efx along the normal and no
@@ -1091,11 +1099,26 @@ void World::playBulletImpact(int type, int surface, const std::string& soundBase
     }
     for (const auto& [fx, dirv] : {std::pair<const std::string&, Vec3>{normalFx, n}, {reflectFx, reflect}}) {
         if (fx.empty()) continue;
+        if (marksOnlyImpact_) {
+            fxEvents_.push_back({fx, at, dirv, -1, {}, false, true, marksAgeMs_});
+            continue;
+        }
         mpArchiveEvent({ArchivedEvent::Fx, fx, {}, at, dirv});
         if (!killcam) fxEvents_.push_back({fx, at, dirv});
     }
-    // The mark the effect data omits (docs/spec/material.md, impactMarkFallback): a mark-only event, not part of the killcam archive.
-    if (const std::string mark = impactMarkFallback(type, surface); !mark.empty() && !killcam) fxEvents_.push_back({mark, at, n, -1, {}, false, true});
+    // The mark the effect data omits (docs/spec/material.md, impactMarkFallback): a mark-only event, archived with the shot so that
+    // the killcam makes the marks of its moment too.
+    if (const std::string mark = impactMarkFallback(type, surface); !mark.empty()) {
+        if (marksOnlyImpact_) {
+            fxEvents_.push_back({mark, at, n, -1, {}, false, true, marksAgeMs_});
+            return;
+        }
+        ArchivedEvent ev{ArchivedEvent::Fx, mark, {}, at, n};
+        ev.marksOnly = true;
+        mpArchiveEvent(std::move(ev));
+        if (!killcam) fxEvents_.push_back({mark, at, n, -1, {}, false, true});
+    }
+    if (marksOnlyImpact_) return;
     ++stats.bulletImpacts;
     if (surface == 7) ++stats.fleshImpacts; // a hit on a player drawn here (tests)
 }
@@ -1103,6 +1126,11 @@ void World::playBulletImpact(int type, int surface, const std::string& soundBase
 std::vector<MpState::EntitySound> World::mpTakeEntitySounds() {
     if (!mp_) return {};
     return std::exchange(mp_->entitySounds, {});
+}
+
+void World::mpPushScriptFx(const MpState::ScriptFx& f) {
+    mp_->scriptFx.push_back(f);
+    if (mp_->scriptFx.size() > 256) mp_->scriptFx.erase(mp_->scriptFx.begin());
 }
 
 std::vector<MpState::ScriptFx> World::mpTakeScriptFx() {

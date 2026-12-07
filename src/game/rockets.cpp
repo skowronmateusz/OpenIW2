@@ -73,6 +73,7 @@ Entity& World::spawnRocket(Entity& parent, const std::string& weaponName, const 
     const std::string trail = weaponField(weaponName, "projTrailEffect");
     if (!trail.empty() && !model.empty()) {
         mpArchiveEvent({ArchivedEvent::ScriptFx, trail, {}, start, dir, -1, e.number, false, 0, "tag_origin"}); // the killcam replays the trail
+        if (mp_ && !mpRemote_) mpPushScriptFx({trail, start, dir, e.number, "tag_origin"});
         if (!mpLiveEffectsHidden()) fxEvents_.push_back({trail, start, dir, e.number, "tag_origin"});
     }
     return e;

@@ -181,7 +181,7 @@ struct ArchivedClient {
 // A client event of an archived frame: what a shot made the client show (fire sound, impact effects, tracer). The
 // original sends the entity events of the archived snapshot again, so the killcam shows and plays them.
 struct ArchivedEvent {
-    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx } kind = Sound;
+    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx, BulletHit } kind = Sound;
     std::string name;       // sound alias (Sound), effect path (Fx, ScriptFx) or the missile's weapon (Explosion)
     std::string playerName; // Sound: the alias the shooter itself hears (firesoundplayer / lastshotsoundplayer), "" = name
     script::Vec3 a{}, b{};  // Sound: origin; Fx, ScriptFx: origin, forward; Tracer: from, to; Explosion: point, direction
@@ -193,6 +193,14 @@ struct ArchivedEvent {
     // turret's tag_flash; the second when the killcam shows the gunner, shooter = his client), playerName the fireSound
     // ("" none), a the muzzle and b the line of fire.
     std::string viewName = {};
+    // Fx: only the impact's mark (the effect data omits one: the mark the material table gives), no effect of its own.
+    bool marksOnly = false;
+    // BulletHit (what the network server sends as the temporary events 0xb5..0xba): hitEvent the 1.3 event number, a the point, b the
+    // surface normal, c the reflected direction, surface the surface type, shooter the client (-1 none), owner the turret's map entity
+    // index (0 none), hitOnly / hitHidden the one client that gets / does not get it (-1 everybody). A network spectator in the killcam
+    // gets these again; the host's own killcam replays the effects (kind Fx) and ignores them.
+    script::Vec3 c{};
+    int hitEvent = 0, hitOnly = -1, hitHidden = -1;
 };
 
 struct ArchivedFrame {

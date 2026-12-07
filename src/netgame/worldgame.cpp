@@ -931,6 +931,8 @@ void WorldGame::clientDisconnect(int slot) {
     // What was sent to this connection does not hold for the next client of the slot.
     killcamReplayed_.erase(it->second);
     killcamEvents_.erase(it->second);
+    killcamExitMs_.erase(it->second);
+    killcamEntryMs_.erase(it->second);
     killcamTurrets_.erase(it->second);
     sentOffhand_.erase(slot);
     mp_.erase(it);
@@ -1318,22 +1320,39 @@ void WorldGame::pushBulletHit(const game::MpState::BulletHit& h) {
         live += ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge;
     }
     if (live >= kMaxLiveBulletEvents) return;
+    Event ev = bulletHitEvent(h);
+    if (ev.number < 0) return;
+    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
+    events_.push_back(std::move(ev));
+}
+
+static game::MpState::BulletHit archivedBulletHit(const game::ArchivedEvent& ae) {
+    game::MpState::BulletHit h;
+    h.event = ae.hitEvent, h.shooter = ae.shooter, h.turretMapIndex = ae.owner, h.only = ae.hitOnly, h.hidden = ae.hitHidden;
+    h.at = ae.a, h.normal = ae.b, h.reflect = ae.c;
+    h.surface = ae.surface;
+    return h;
+}
+
+// ageMs > 0 (a killcam's seed): the age in time2 (+88), which the client plays as the marks of that shot only.
+WorldGame::Event WorldGame::bulletHitEvent(const game::MpState::BulletHit& h, int ageMs) {
     Event ev;
     ev.number = eventNumber();
-    if (ev.number < 0) return;
+    if (ev.number < 0) return ev;
     ev.time = serverTime();
     ev.only = h.only;
     ev.hidden = h.hidden;
     ev.es.assign(size_t(net::kEntityStateSize), 0);
     putI(ev.es, 4, kEtEvents + h.event);
     putI(ev.es, 84, ev.time);
+    putI(ev.es, 88, ageMs);
     for (int k = 0; k < 3; ++k) putF(ev.es, 24 + 4 * k, h.at[size_t(k)]);
     putI(ev.es, 160, game::dirToByte(h.normal));
     putI(ev.es, 216, game::dirToByte(h.reflect));
     putI(ev.es, 136, h.surface & 0xff);
     putI(ev.es, 116, h.turretMapIndex > 0 ? kFirstMapEntity + h.turretMapIndex - 1 : h.shooter < 0 ? 1022 : h.shooter);
-    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
-    events_.push_back(std::move(ev));
+    ev.seed = ageMs > 0;
+    return ev;
 }
 
 // A script sound (playSound / playSoundAsMaster on an entity) as a temporary event entity for every client (docs/spec/net.md section 13
@@ -1357,7 +1376,8 @@ void WorldGame::pushEntitySound(const game::MpState::EntitySound& s) {
 
 // A script effect (playfx) as a temporary event entity: eType 10 + kEventScriptFx at the point, the direction in origin2, the effect's
 // configstring index + 1 in eventParm, time2 the age of a killcam's seed (0 for a new one).
-WorldGame::Event WorldGame::scriptFxEvent(const std::string& path, const script::Vec3& at, const script::Vec3& forward, int ageMs) {
+WorldGame::Event WorldGame::scriptFxEvent(const std::string& path, const script::Vec3& at, const script::Vec3& forward, int ageMs, int ownerWire,
+                                          const std::string& tag) {
     Event ev;
     const int index = effects_.index(path);
     if (index < 0) return ev;
@@ -1373,12 +1393,39 @@ WorldGame::Event WorldGame::scriptFxEvent(const std::string& path, const script:
         putF(ev.es, 92 + 4 * k, forward[size_t(k)]);
     }
     putI(ev.es, 160, index + 1);
+    if (ownerWire >= 0 && !tag.empty()) {
+        const int ti = strings_.index(tag);
+        if (ti < 0) {
+            ev.number = -1; // no room for the tag's name: not sent (a bolted effect must not play at a point)
+            return ev;
+        }
+        putI(ev.es, 116, ownerWire + 1);
+        putI(ev.es, 216, ti + 1);
+    }
     ev.seed = ageMs > 0;
     return ev;
 }
 
+// The wire number of the entity a bolted effect follows. A client is its slot; a script entity the number the snapshot sends it as
+// (in a killcam the archived frame's missile has a key of its own, found only while it is sent: a trail whose missile is not shown has
+// nothing to follow).
+int WorldGame::fxOwnerWire(int entityNumber, bool killcam) {
+    const game::Entity* e = nullptr;
+    for (const auto& p : w_->entities())
+        if (p->number == entityNumber) e = p.get();
+    if (killcam)
+        if (const auto it = wireOf_.find(kKillcamMissileKey - entityNumber); it != wireOf_.end()) return it->second;
+    if (!e || e->obj->removed) return -1;
+    if (e->isPlayer) return w_->mpClientOfNumber(e->number);
+    if (killcam && (e->grenade || e->rocket || e->classname.rfind("weapon_", 0) == 0)) return -1;
+    const auto it = wireOf_.find(e->number);
+    return it != wireOf_.end() ? it->second : wireNumber(*e);
+}
+
 void WorldGame::pushScriptFx(const game::MpState::ScriptFx& f) {
-    Event ev = scriptFxEvent(f.path, f.at, f.forward);
+    const int owner = f.entity >= 0 ? fxOwnerWire(f.entity, false) : -1;
+    if (f.entity >= 0 && owner < 0) return;
+    Event ev = scriptFxEvent(f.path, f.at, f.forward, 0, owner, f.tag);
     if (ev.number < 0) return;
     std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
     events_.push_back(std::move(ev));
@@ -2024,9 +2071,19 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     });
     // The killcam replays the explosions of the archived frames instead of the live ones: a new event entity for each
     // explosion of a frame newly shown to this spectator (the original sends the archived snapshot's events again).
+    // The snapshot that ends the killcam (and those after it) carry the effects and impacts of the killcam's time as seeds: the live
+    // events of that time are not sent again (the effect would play twice).
+    int64_t seededUntil = -1;
+    if (self >= 0 && !kc.frame) {
+        if (const auto r = killcamReplayed_.find(self); r != killcamReplayed_.end() && r->second >= 0) seededUntil = serverTime();
+        else if (const auto x = killcamExitMs_.find(self); x != killcamExitMs_.end()) seededUntil = x->second;
+    }
     for (const Event& e : events_) {
         const int type = getI(e.es.data(), 4) & 0xff;
         if (kc.frame && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode || type == kEtEvents + kEventScriptFx)) continue;
+        if (e.time <= seededUntil && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode ||
+                                      type == kEtEvents + kEventScriptFx || (type >= kEtEvents + kEventBulletHitSpread && type <= kEtEvents + kEventBulletHitClientLarge)))
+            continue;
         // The bullet impacts: not to the client they are hidden from, only to the one they are meant for, and not in a killcam
         // (the replay shows the archived frames' shots).
         const int ev = type - kEtEvents;
@@ -2052,8 +2109,15 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                 for (const game::ArchivedEvent& ae : f->events) {
                     if (ae.kind == game::ArchivedEvent::Explosion) {
                         if (Event ev = explosionEvent(ae.rocket, ae.name, ae.a, ae.b, ae.surface); ev.number >= 0) mine.push_back(std::move(ev));
-                    } else if (ae.kind == game::ArchivedEvent::ScriptFx && ae.owner < 0) { // bolted ones are not sent: docs/spec/mp-hud.md
-                        if (Event ev = scriptFxEvent(ae.name, ae.a, ae.b); ev.number >= 0) mine.push_back(std::move(ev));
+                    } else if (ae.kind == game::ArchivedEvent::ScriptFx) {
+                        const int owner = ae.owner >= 0 ? fxOwnerWire(ae.owner, true) : -1;
+                        if (ae.owner >= 0 && owner < 0) continue; // its entity is not in the shown frame
+                        if (Event ev = scriptFxEvent(ae.name, ae.a, ae.b, 0, owner, ae.viewName); ev.number >= 0) mine.push_back(std::move(ev));
+                    } else if (ae.kind == game::ArchivedEvent::BulletHit) {
+                        // The followed client's own shots are traced by the client from the sent eye; the rest of the frame's impacts
+                        // are sent as they were (not to the client they were hidden from).
+                        if (ae.shooter == kc.client || ae.hitEvent > kEventBulletHitLarge || ae.hitHidden == self || (ae.hitOnly >= 0 && ae.hitOnly != self)) continue;
+                        if (Event ev = bulletHitEvent(archivedBulletHit(ae)); ev.number >= 0) mine.push_back(std::move(ev));
                     }
                 }
             }
@@ -2065,6 +2129,8 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         // (docs/spec/mp-hud.md "Effects in the killcam"). TODO(spec): the original sends no such seed.
         if (kc.frame ? replayedBefore < 0 || kc.number < replayedBefore : replayedBefore >= 0) {
             const game::MpArchive* ar = w_->mpArchive();
+            if (kc.frame && replayedBefore < 0) killcamEntryMs_[self] = serverTime();
+            if (!kc.frame) killcamExitMs_[self] = serverTime();
             // The marker (a negative age: -1 the killcam starts, then time2 .. origin x the delay of its shown frame; -2 it ended).
             const int delay = kc.frame ? int(serverTime() - kc.frame->timeMs) : 0;
             if (Event marker = explosionEvent(false, "", {float(delay), 0, 0}, {0, 0, 0}, 0, kc.frame ? -1 : -2); marker.number >= 0)
@@ -2077,9 +2143,25 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                         ev = explosionEvent(pe.event->rocket, pe.event->name, pe.event->a, pe.event->b, pe.event->surface, age);
                     else if (pe.event->owner < 0)
                         ev = scriptFxEvent(pe.event->name, pe.event->a, pe.event->b, age);
-                    else continue;
+                    else if (const int owner = fxOwnerWire(pe.event->owner, kc.frame != nullptr); owner >= 0)
+                        ev = scriptFxEvent(pe.event->name, pe.event->a, pe.event->b, age, owner, pe.event->viewName);
+                    else continue; // what it followed is not there (a rocket that exploded)
                     if (ev.number >= 0) mine.push_back(std::move(ev));
                 }
+            // The impacts of the shots made while the killcam ran were never shown to it: their marks (the newest ones).
+            if (ar && !kc.frame) {
+                std::vector<const game::ArchivedEvent*> shots;
+                const int64_t since = killcamEntryMs_.count(self) ? killcamEntryMs_[self] : serverTime();
+                for (const game::ArchivedFrame& f : ar->frames)
+                    if (f.timeMs >= since)
+                        for (const game::ArchivedEvent& ae : f.events)
+                            if (ae.kind == game::ArchivedEvent::BulletHit && ae.hitEvent <= kEventBulletHitLarge && ae.hitHidden != self &&
+                                (ae.hitOnly < 0 || ae.hitOnly == self))
+                                shots.push_back(&ae);
+                constexpr size_t kMaxSeededShots = 48;
+                for (size_t i = shots.size() > kMaxSeededShots ? shots.size() - kMaxSeededShots : 0; i < shots.size(); ++i)
+                    if (Event ev = bulletHitEvent(archivedBulletHit(*shots[i]), 1); ev.number >= 0) mine.push_back(std::move(ev));
+            }
         }
         for (const Event& e : mine) v.entities[e.number] = e.es;
     }

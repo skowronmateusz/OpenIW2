@@ -189,10 +189,13 @@ struct MpState {
         bool master = false;
     };
     std::vector<EntitySound> entitySounds;
-    // The script effects (playfx without a tag) since the network server last took them (World::mpTakeScriptFx).
+    // The script effects (playfx, playfxontag, the rockets' trails) since the network server last took them (World::mpTakeScriptFx);
+    // `entity` and `tag` name what a bolted one follows (entity -1: none).
     struct ScriptFx {
         std::string path;
         std::array<float, 3> at{}, forward{};
+        int entity = -1;
+        std::string tag;
     };
     std::vector<ScriptFx> scriptFx;
 };

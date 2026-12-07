@@ -174,9 +174,22 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
 // impact sound and effects at the point, then the shooter's tracer and the whiz-by (0x4d7a50). 0xb6 is the small bullet, 0xb7 the rifle
 // bullet and 0xb5 the pellet of a spread weapon (tables small, large and shotgun, sounds bullet_small / bullet_large / bulletspray_small); 0xb9 and
 // 0xba, sent to the hit client only, play the sound alone (0xb9 the small table, 0xba the spray one, as 0x4d7be0 picks it).
-void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret) {
+void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret,
+                              int ageMs) {
     if (!mp_ || !mpRemote_) return;
     const bool killcam = mpLocalInKillcam();
+    if (ageMs > 0) { // the marks of a shot the killcam hid
+        marksOnlyImpact_ = true;
+        marksAgeMs_ = ageMs;
+        switch (event) {
+        case 0xb6: playBulletImpact(0, surface, "bullet_small_", at, normal, reflect, killcam); break;
+        case 0xb7: playBulletImpact(2, surface, "bullet_large_", at, normal, reflect, killcam); break;
+        case 0xb5: playBulletImpact(4, surface, "bulletspray_small_", at, normal, reflect, killcam); break;
+        default: break;
+        }
+        marksOnlyImpact_ = false;
+        return;
+    }
     switch (event) {
     case 0xb6: playBulletImpact(0, surface, "bullet_small_", at, normal, reflect, killcam); break;
     case 0xb7: playBulletImpact(2, surface, "bullet_large_", at, normal, reflect, killcam); break;
@@ -273,11 +286,16 @@ void World::mpRemoteFxReset(bool entering, int delayMs) {
     if (entering) fxEntryLiveMs_ = timeMs_;
 }
 
-void World::mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs) {
+int World::mpRemoteEntityOfWire(int wire) const {
+    const auto it = remoteModels_.find(wire);
+    return it == remoteModels_.end() || !it->second || it->second->obj->removed ? -1 : it->second->number;
+}
+
+void World::mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs, int entity, const std::string& tag) {
     if (!mp_ || !mpRemote_ || path.empty()) return;
-    fxEvents_.push_back({path, at, forward});
+    fxEvents_.push_back({path, at, forward, entity, tag});
     fxEvents_.back().ageMs = std::max(0, ageMs);
-    fxEvents_.back().noMarks = ageMs > 0 && !(fxRemoteExiting_ && timeMs_ - ageMs > fxEntryLiveMs_);
+    fxEvents_.back().noMarks = ageMs > 0 && !(fxRemoteExiting_ && timeMs_ - ageMs >= fxEntryLiveMs_);
 }
 
 // A looped effect entity (playLoopedFx, eType 8): the effect again every repeat delay, as the server's world plays them.
@@ -300,7 +318,7 @@ void World::mpRemoteLoopFxEnd() {
 
 void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs) {
     if (!mp_ || !mpRemote_ || !this->weapon(weapon)) return;
-    if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs, fxRemoteExiting_ && timeMs_ - ageMs > fxEntryLiveMs_);
+    if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs, fxRemoteExiting_ && timeMs_ - ageMs >= fxEntryLiveMs_);
     if (rocket) missileExplosionEvent(weapon, at, dir, surface);
     else grenadeExplosionEffects(weapon, at, dir, surface);
 }

@@ -475,6 +475,14 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
     // Entities: obituary events (once each) and script models.
     std::vector<game::World::RemoteModel> models;
     std::set<std::pair<int, int>> live;
+    struct BoltedFx {
+        std::pair<int, int> key;
+        std::string path, tag;
+        int wire;
+        game::Vec3 at, forward;
+        int ageMs;
+    };
+    std::vector<BoltedFx> bolted; // the script effects bolted to an entity: played when the entity is known
     for (const auto& [number, es] : snap.entities) {
         const int type = getI(es, 4) & 0xff;
         if (type == kEtEvents + kEventObituary) {
@@ -509,8 +517,23 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const std::pair<int, int> key{number, getI(es, 84)};
             live.insert(key);
             if (seenEvents_.count(key)) continue;
-            if (const std::string* fx = cfg(cs, kEffectConfigstrings + (getI(es, 160) & 0xff) - 1))
-                w.mpRemoteScriptFx(*fx, {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)}, getI(es, 88));
+            const std::string* fx = cfg(cs, kEffectConfigstrings + (getI(es, 160) & 0xff) - 1);
+            if (!fx) {
+                live.erase(key); // its configstring may still be on its way
+                continue;
+            }
+            if (const int owner = getI(es, 116); owner > 0) {
+                // Bolted to an entity's tag (playfxontag, a rocket's trail): the entity is resolved once the snapshot's models are in.
+                const std::string* tag = cfg(cs, kStringConfigstrings + getI(es, 216) - 1);
+                if (!tag) {
+                    live.erase(key);
+                    continue;
+                }
+                live.erase(key);
+                bolted.push_back({key, *fx, *tag, owner - 1, {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)}, getI(es, 88)});
+                continue;
+            }
+            w.mpRemoteScriptFx(*fx, {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)}, getI(es, 88));
         } else if (type == kEtLoopFx) { // a looped effect: again every repeat delay (angles2[1], ms)
             if (const std::string* fx = cfg(cs, kEffectConfigstrings + getI(es, 216) - 1))
                 w.mpRemoteLoopFx(number, *fx, {getF(es, 24), getF(es, 28), getF(es, 32)}, int(getF(es, 108)));
@@ -550,7 +573,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const bool ownGun = gun && !following(snap) && w.playerTurretEntity() == gun;
             if (gun && (following(snap) || (ownGun && !clientHit))) continue;
             w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(normalByte), game::byteToDir(reflectByte),
-                                surface, shooter < 64 ? worldSlot(shooter, self) : -1, ownGun ? nullptr : gun);
+                                surface, shooter < 64 ? worldSlot(shooter, self) : -1, ownGun ? nullptr : gun, getI(es, 88)); // time2: a killcam seed's age
         } else if (type == kEtCorpse || type == kEtItem) {
             // A body (the body model of its client's client state) or a dropped weapon (its world model).
             game::World::RemoteModel m;
@@ -616,11 +639,30 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             models.push_back(m);
         }
     }
+    w.mpSetRemoteModels(models);
+    // The bolted effects: the entity a wire number names (a client's puppet, a script model of the snapshot, a map entity). One whose
+    // entity is not known yet (it comes with a later snapshot) is tried again with the next, while its event lasts.
+    for (const BoltedFx& b : bolted) {
+        int entity = -1;
+        if (b.wire < 64) {
+            const int slot = worldSlot(b.wire, self);
+            if (const game::Entity* e = slot == 0 ? w.player() : w.mpClientEntity(slot)) entity = e->number;
+        } else if (b.wire >= kFirstMapEntity) {
+            for (const auto& e : w.entities())
+                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == b.wire && !e->obj->removed) entity = e->number;
+        }
+        if (entity < 0) entity = w.mpRemoteEntityOfWire(b.wire);
+        if (entity < 0 || seenEvents_.count(b.key)) {
+            if (seenEvents_.count(b.key)) live.insert(b.key);
+            continue;
+        }
+        live.insert(b.key);
+        w.mpRemoteScriptFx(b.path, b.at, b.forward, b.ageMs, entity, b.tag);
+    }
     seenEvents_.insert(live.begin(), live.end());
     // Forget events no longer in the snapshots (their slot may carry a new one with another time).
     std::erase_if(seenEvents_, [&](const auto& k) { return !live.count(k); });
     w.mpRemoteLoopFxEnd();
-    w.mpSetRemoteModels(models);
 }
 
 void RemoteView::trajectoryAt(const std::vector<uint8_t>& ea, const std::vector<uint8_t>* eb, int t, float out[3], int spanMs) {

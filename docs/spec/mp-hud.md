@@ -579,21 +579,36 @@ alive at the shown moment is seeded from the log with its age, so a cloud thrown
 and one older than 400 s is gone (openiw2's choice, decided from the longest effect length in the effect files).
 Explosion marks (decals): the world keeps the marks as made. While a killcam shows frame t, marks created after t are set
 aside (not drawn) and come back when it ends, and the marks of replayed explosions are drawn as replay marks, which are
-removed again at the end; at the end the marks of explosions that were never played live (made during the killcam, so after
-the frame of entry) are made then, so the ground after a killcam holds exactly what happened. A network client gets the
-same from the server: at the start and the end of its killcam the snapshot carries an
+removed again at the end; at the end the marks of explosions that were never played live (made during the killcam, so at or after
+the frame of entry) are made then, so the ground after a killcam holds exactly what happened. Bullet impacts are treated the same
+way: the effect of every impact and the mark that the material table gives where the effect data has none are archived with the
+shot; the replay plays them with their marks (replay marks), the shots made while the killcam ran are hidden, and at its end the
+marks of those shots are made (only the marks: their effects were never shown and are not replayed).
+A network client gets the same from the server: at the start and the end of its killcam the snapshot carries an
 explosion event with a negative `time2` (-1 entering, with the replay's delay in the origin's x; -2 exiting; the client drops
 its running effects and, entering, sets its replay state), followed by one explosion event per archived explosion with its age in
-ms in `time2` (grenade or rocket, the same fields as a live one) and, for script effects not bolted, one script-effect event
+ms in `time2` (grenade or rocket, the same fields as a live one) and one script-effect event per archived script effect
 (event type 0xe0, the effect's configstring index plus one in the event parameter, the age in `time2`); the client plays those
-without sound and, while entering, without marks, at the drawn time minus the age. Looped effects of the map are entities of
+without sound and, while entering, without marks, at the drawn time minus the age. A script effect bolted to an entity (playfxontag,
+a rocket's trail) carries the entity's wire number plus one in the other-entity field (+116) and the tag's name as a string
+configstring (index plus one in +216); the client resolves the number to a puppet (a client, the local view for its own number, the
+own body in a killcam replay), a script model of the snapshot or a map entity once the snapshot's models are in, and plays the effect
+bolted to the tag; one whose entity is not there yet is tried again with the next snapshot while the event lasts. In a killcam the
+bolted effects of the shown frames follow the archived missile of that frame (the archived missiles have wire numbers of their own), and
+one whose entity is not in the shown frame (a rocket that exploded since) is not sent, as one on the followed client, whose body is not
+drawn. The impacts of the archived frames are the 1.3 bullet-hit events again (docs/spec/net.md section 13), sent as they were to
+the spectator, except the followed client's own shots (the client traces them from the sent eye) and the events that were not
+for it; when the killcam ends the shots made while it ran follow as seeds with their age in `time2`, which the client plays as marks
+only (the newest 48). The live events of the killcam's time are not sent again in the snapshot that ends it or after (they are in
+the seeds): an effect or impact of its last 300 ms would otherwise play twice. A seed's marks are made when its frame is at or
+after the frame of entry (the same rule on the host and on a client). Looped effects of the map are entities of
 type 8 carrying the effect's configstring index plus one (field at offset 216) and the loop delay in ms in the second angle
 (offset 108); the client resets and restarts them with the drop, so a reset restores script and looped effects. Effect names
-are announced as configstrings (`effects_`). TODO(spec): the original's client behaviour at the killcam's start and end for
-effects already running was not read (the analysis tool was unavailable in this pass); the behaviour above is openiw2's
-decision. TODO(spec): bolted effects and rocket trails over the network are not sent (a spectator sees the explosion but
-not the trail), bullet impact marks are not part of the replay, and an effect started in the very frame of entry may be played
-twice (once seeded, once live).
+are announced as configstrings (`effects_`).
+Decision, not a finding: the original's client behaviour at the start and the end of a killcam for effects that were already running
+could not be read (the analysis tool is broken in this environment), so what is described above is openiw2's own design: the effects
+on screen are replaced by those of the archive as they stood. TODO(spec): compare it with the 1.3 client when the binary can be analysed
+again (what it does with running effects and marks when the archived snapshots begin and end).
 
 ### Network clients (src/netgame/worldgame.cpp, src/netgame/remoteview.cpp)
 As in the original the replay is built by the server: while a network client is a spectator following a client with

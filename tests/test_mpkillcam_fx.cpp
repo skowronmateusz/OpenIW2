@@ -324,6 +324,7 @@ void run(fs::Vfs& vfs) {
                     lastApplied = snap->serverTime;
                     lastTime = snap->serverTime;
                     view.frame(); // the client's own clock, 50 ms a snapshot
+                    view.mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 0.0f, a, g.client->configstrings));
                     rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
                 }
                 s.take(view);
@@ -354,11 +355,175 @@ void run(fs::Vfs& vfs) {
     gBolted = true;
     gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::ScriptFx && ev.name.find("test_bolt_fx") != std::string::npos && ev.owner >= 0; };
     gPath = "test_bolt_fx";
-    both("bolted script effects", [&](bool) { call(g.host, "playfxontag", {boltId, Value(alpha->obj), Value("tag_origin")}); }, false);
+    both("bolted script effects", [&](bool) { call(g.host, "playfxontag", {boltId, Value(alpha->obj), Value("tag_origin")}); });
     gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::ScriptFx && ev.name.find("emitter_panzerfaust") != std::string::npos && ev.owner >= 0; };
     gPath = "emitter_panzerfaust";
     both("rocket trails", [&](bool) { g.host.debugSpawnRocketFrom(*alpha, "panzerfaust_mp", {aEye[0], aEye[1], aEye[2] + 40.0f}, {0, 0, 1}); }, false);
     gBolted = false;
+
+    // A rocket's trail over the wire: a network client sees it bolted to the missile's tag (live; in a killcam it is there while the
+    // missile is in the shown frame).
+    {
+        World view(vfs, kMap, true);
+        view.mpStartRemote();
+        netgame::RemoteView rv;
+        int lastApplied = -1, bolted = 0, resolved = 0;
+        std::string tag;
+        const game::Vec3 dirs[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        size_t tried = 0;
+        bool flying = false;
+        for (int i = 0; i < 16 && !(flying && bolted > 0); ++i) {
+            if (!flying && tried < 6) { // a direction in which the rocket is still in the air after a frame
+                g.host.debugSpawnRocketFrom(*hostPlayer, "panzerfaust_mp", {hEye[0], hEye[1], hEye[2] + 40.0f}, dirs[tried++]);
+            }
+            g.step();
+            flying = false;
+            for (const auto& e : g.host.entities()) flying = flying || (e->rocket && !e->obj->removed);
+            const net::ClientSnapshot* snap = g.client->latest();
+            if (snap && snap->valid && snap->serverTime != lastApplied) {
+                lastApplied = snap->serverTime;
+                view.frame();
+                view.mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 0.0f, a, g.client->configstrings));
+                rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
+            }
+            for (const auto& fx : view.takeFxEvents())
+                if (lower(fx.path).find("emitter_panzerfaust") != std::string::npos) {
+                    ++bolted;
+                    tag = fx.tag;
+                    resolved += fx.entity >= 0 && view.debugEntity(fx.entity) && !view.debugEntity(fx.entity)->obj->removed &&
+                                !view.debugEntity(fx.entity)->obj->get("model").toString().empty();
+                }
+        }
+        std::cout << "rocket trail over the wire: " << bolted << " bolted effect(s) of " << tried << " rocket(s), tag " << tag << ", " << resolved << " on a model\n";
+        CHECK(bolted >= 1);
+        CHECK(resolved == bolted);
+        CHECK(size_t(bolted) <= tried); // once for each rocket, not again from a later snapshot
+        CHECK(tag == "tag_origin");
+    }
+
+    // The marks of bullet impacts: part of the replay, as the explosions' are (fire a bullet into the floor).
+    {
+        const game::Vec3 s0 = {aEye[0], aEye[1], aEye[2] + 20.0f};
+        game::Vec3 e0 = {aEye[0], aEye[1], aEye[2] - 400.0f};
+        const auto shoot = [&] { (void)g.host.debugFireBulletFrom(*alpha, s0, e0); };
+        const auto taken = [&](World& w, int& all, int& marks) {
+            all = marks = 0;
+            for (const auto& fx : w.takeFxEvents())
+                if (lower(fx.path).find("impacts") != std::string::npos) {
+                    ++all;
+                    marks += fx.marksOnly;
+                }
+        };
+        int all = 0, marks = 0;
+        // A direction whose surface has the mark the effect data omits (a mark-only event of its own), if the map has one around.
+        for (const game::Vec3& d : {game::Vec3{0, 0, -400}, game::Vec3{500, 0, 0}, game::Vec3{-500, 0, 0}, game::Vec3{0, 500, 0}, game::Vec3{0, -500, 0}}) {
+            e0 = {s0[0] + d[0], s0[1] + d[1], s0[2] + d[2]};
+            (void)g.host.takeFxEvents();
+            shoot();
+            taken(g.host, all, marks);
+            if (marks > 0) break;
+        }
+        for (int i = 0; i < 20; ++i) g.step(); // out of the replayed moment
+        (void)g.host.takeFxEvents();
+        shoot();
+        taken(g.host, all, marks);
+        const int liveAll = all, liveMarks = marks;
+        std::cout << "bullet impact (live): " << liveAll << " effect event(s), " << liveMarks << " mark-only\n";
+        CHECK(liveAll >= 1);
+        for (int i = 0; i < 6; ++i) g.step();
+        (void)g.host.takeFxEvents();
+        // The host's killcam shows a moment before the shot: the replay plays the same effects and marks again.
+        startKillcam(*hostPlayer, *alpha, 0.5f);
+        int replayAll = 0, replayMarks = 0;
+        for (int i = 0; i < 10; ++i) {
+            g.step();
+            taken(g.host, all, marks);
+            replayAll += all, replayMarks += marks;
+        }
+        std::cout << "bullet impact (replay): " << replayAll << " effect event(s), " << replayMarks << " mark-only\n";
+        CHECK(replayAll == liveAll);
+        CHECK(replayMarks == liveMarks);
+        // A shot made while it runs is hidden, and its marks come at its end (not its effects again).
+        shoot();
+        g.step();
+        taken(g.host, all, marks);
+        CHECK(all == 0);
+        endKillcam(*hostPlayer);
+        int exitAll = 0, exitMarks = 0;
+        for (int i = 0; i < 3; ++i) {
+            g.step();
+            taken(g.host, all, marks);
+            exitAll += all, exitMarks += marks;
+        }
+        std::cout << "bullet impact (after the killcam): " << exitAll << " effect event(s), " << exitMarks << " mark-only\n";
+        CHECK(exitAll == liveAll);
+        CHECK(exitMarks == exitAll); // only marks: the effects were never shown, but nothing else is replayed twice
+    }
+
+    // A network spectator's killcam: another client's shots (a bot's) are sent as they were, the shots and script effects made while it ran
+    // come at its end as seeds (marks only for the shots; each effect once, not again from the live events of its last moments).
+    {
+        const int bot = g.host.mpAddBot();
+        Entity* botEnt = g.host.mpClientEntity(bot);
+        CHECK(bot > 0 && botEnt);
+        if (botEnt) {
+            World view(vfs, kMap, true);
+            view.mpStartRemote();
+            netgame::RemoteView rv;
+            int lastApplied = -1;
+            int impacts = 0, impactMarks = 0, scriptFx = 0, scriptFxAged = 0, resets = 0;
+            const auto pump = [&](int steps) {
+                for (int i = 0; i < steps; ++i) {
+                    g.step();
+                    const net::ClientSnapshot* snap = g.client->latest();
+                    if (snap && snap->valid && snap->serverTime != lastApplied) {
+                        lastApplied = snap->serverTime;
+                        view.frame();
+                        view.mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 0.0f, a, g.client->configstrings));
+                        rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
+                    }
+                    resets += view.takeFxReset();
+                    for (const auto& fx : view.takeFxEvents()) {
+                        const std::string p = lower(fx.path);
+                        if (p.find("impacts") != std::string::npos) ++impacts, impactMarks += fx.marksOnly;
+                        if (p.find("test_script_fx") != std::string::npos) ++scriptFx, scriptFxAged += fx.ageMs > 0;
+                    }
+                }
+            };
+            const game::Vec3 bo = origin(botEnt);
+            const auto shootBot = [&] { (void)g.host.debugFireBulletFrom(*botEnt, {bo[0], bo[1], bo[2] + 20.0f}, {bo[0], bo[1], bo[2] - 400.0f}); };
+            const auto reset = [&] { impacts = impactMarks = scriptFx = scriptFxAged = 0; };
+            pump(4);
+            reset();
+            shootBot();
+            pump(4);
+            const int live = impacts;
+            std::cout << "network spectator, a bot's shot: " << live << " effect event(s) live\n";
+            CHECK(live >= 1);
+            startKillcam(*alpha, *hostPlayer, 0.5f);
+            reset();
+            pump(10);
+            std::cout << "network spectator, replayed in the killcam: " << impacts << " effect event(s)\n";
+            CHECK(impacts == live);
+            reset();
+            shootBot(); // while it runs: not shown
+            call(g.host, "playfx", {fxId, Value(game::Vec3{aEye[0], aEye[1], aEye[2] + 30.0f}), Value(game::Vec3{0, 0, 1})});
+            pump(2);
+            CHECK(impacts == 0);
+            CHECK(scriptFx == 0);
+            endKillcam(*alpha);
+            pump(6);
+            std::cout << "network spectator, after the killcam: " << impacts << " impact event(s), " << impactMarks << " mark-only; script effect " << scriptFx
+                      << " time(s), " << scriptFxAged << " aged\n";
+            CHECK(impacts == live && impactMarks == impacts); // the shot's marks only
+            int logged = 0; // every script effect of the log once (the ones of the earlier scenes too), the new one among them
+            for (const auto& e : g.host.mpArchive()->effects)
+                logged += e.event.kind == game::ArchivedEvent::ScriptFx && e.event.owner < 0 && e.event.name.find("test_script_fx") != std::string::npos;
+            std::cout << "  (" << logged << " in the effect log)\n";
+            CHECK(scriptFx == logged && scriptFxAged == scriptFx); // once each, as seeds
+            (void)resets;
+        }
+    }
 
     // Looped map effects: a network client plays them from their entities, and the killcam's start and end restart them.
     {

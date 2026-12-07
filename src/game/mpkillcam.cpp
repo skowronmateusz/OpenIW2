@@ -483,7 +483,8 @@ void World::mpKillcamReplayEvents() {
                         shakeEvents_.push_back({t->obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
                 } else if (ev.kind == ArchivedEvent::ScriptFx) {
                     fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, ev.viewName}); // bolted to the entity's tag as it was drawn
-                } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b});
+                } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b, -1, {}, false, ev.marksOnly});
+                else if (ev.kind == ArchivedEvent::BulletHit) continue; // for a network spectator (WorldGame)
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
                     float sec = 0;

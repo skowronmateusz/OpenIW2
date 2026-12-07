@@ -298,12 +298,23 @@ private:
     void pushExplosion(const game::MpState::Explosion& ex);
     void pushEntitySound(const game::MpState::EntitySound& s);
     void pushBulletHit(const game::MpState::BulletHit& h);
-    Event scriptFxEvent(const std::string& path, const script::Vec3& at, const script::Vec3& forward, int ageMs = 0);
+    // ownerWire >= 0 / tag: bolted to that wire entity's tag (the number plus one in the event's other-entity field, the tag's string
+    // index plus one in +216).
+    Event scriptFxEvent(const std::string& path, const script::Vec3& at, const script::Vec3& forward, int ageMs = 0, int ownerWire = -1,
+                        const std::string& tag = {});
+    // The wire number a script effect's entity (a world entity number) is sent as, -1 when the snapshot has none for it (`killcam`: the
+    // missiles are the archived frame's).
+    int fxOwnerWire(int entityNumber, bool killcam);
+    // A bullet impact event: the live one of a hit, or one of an archived frame (`ageMs` > 0: a killcam's seed at its end, only its marks).
+    Event bulletHitEvent(const game::MpState::BulletHit& h, int ageMs = 0);
     void pushScriptFx(const game::MpState::ScriptFx& f);
     Event explosionEvent(bool rocket, const std::string& weapon, const script::Vec3& at, const script::Vec3& dir, int surface, int ageMs = 0);
     // A killcam spectator (MP client) -> the newest archived frame whose explosions it was sent, and those event entities.
     std::map<int, int64_t> killcamReplayed_;
     std::map<int, std::vector<Event>> killcamEvents_;
+    // A killcam spectator -> the server time of the snapshot that ended its killcam (the live effects up to then are in its seeds), and the
+    // time its killcam began (the shots after it are seeded as marks).
+    std::map<int, int64_t> killcamExitMs_, killcamEntryMs_;
 
     game::World* w_;
     std::string map_, gametype_;

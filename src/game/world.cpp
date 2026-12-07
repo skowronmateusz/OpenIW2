@@ -2279,10 +2279,7 @@ void World::registerBuiltins() {
         if (!path.empty() && c.arg(1).isVector()) {
             const Vec3 fwd = c.args.size() > 2 && c.arg(2).isVector() ? c.arg(2).asVector() : Vec3{0, 0, 1};
             mpArchiveEvent({ArchivedEvent::ScriptFx, path, {}, c.arg(1).asVector(), fwd}); // the killcam replays it
-            if (mp_ && !mpRemote_) {
-                mp_->scriptFx.push_back({path, c.arg(1).asVector(), fwd});
-                if (mp_->scriptFx.size() > 256) mp_->scriptFx.erase(mp_->scriptFx.begin());
-            }
+            if (mp_ && !mpRemote_) mpPushScriptFx({path, c.arg(1).asVector(), fwd, -1, {}});
             if (!mpLiveEffectsHidden()) fxEvents_.push_back({path, c.arg(1).asVector(), fwd});
         }
         return Value();
@@ -2299,6 +2296,7 @@ void World::registerBuiltins() {
         // EV_PLAY_FX_ON_TAG: the client plays the effect with an attachment record (entity, tag) (0x4853f0), so the
         // `relative` elements follow the tag.
         mpArchiveEvent({ArchivedEvent::ScriptFx, path, {}, at, Vec3{0, 0, 1}, -1, e->number, false, 0, tag}); // the killcam replays it
+        if (mp_ && !mpRemote_) mpPushScriptFx({path, at, Vec3{0, 0, 1}, e->number, tag});
         if (!mpLiveEffectsHidden()) fxEvents_.push_back({path, at, Vec3{0, 0, 1}, e->number, tag});
         return Value();
     });
