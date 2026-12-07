@@ -316,6 +316,15 @@ its own copy of the body's animation, and then moves the client (0x51c53c..0x51c
   where the trace stops (when it stops); entity currentOrigin follows the player state, currentAngles become the pose's
   angles (0x42a790), and the entity is linked again (0x460be0). So the server's body, its hit boxes and the view stand
   where the animation has the hands on the gun's grips, on the ground below.
+- openiw2 deviation: the server's trace leaves out the client bodies (mask 0x810011, the original's own clip mask without
+  0x2000000). The place moves with the gun's yaw without a test of room, so the gunner's box can slide against a client
+  standing next to him; that client then starts its move inside the gunner's box, the move drops the body contents for
+  that move (0x507b00) and it walks into the gunner's place. With the original's mask the trace then stops on its head:
+  the gunner is set up there, rides up with it when it jumps, and once it has left nothing is within 60 units below, so
+  he stays in the air for as long as he is on the gun, with his hit boxes up there while his view (the turret's
+  tag_player) is right. Seen in free play (mp_carentan, tdm, 10 bots of skill 2, 60 minutes: one gunner of the sandbag
+  MG42 hung 84 units up for the rest of his time on the gun). Test `tests/test_mpturretmount.cpp` (a client in the
+  gunner's place, on every gun of mp_carentan).
 - Until the legs play the turret animation (the first frames on the gun) nothing moves the client: he stays where he got on.
   The use itself has no height or distance test beyond the use search's (docs/spec/controls.md): a client can get on from
   any place the search offers the gun from, also from a wall top or sandbags beside it, and the release puts him back there.

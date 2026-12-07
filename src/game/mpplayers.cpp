@@ -219,7 +219,12 @@ bool World::mpTurretPlace(Entity& e, Entity& t, int top, bool server, float view
     Vec3 pos = axisApply(tOrigin, tAxis, local);
     angles = axisAngles(axisMul(yawAxis(pose::deltaYaw(qz, qw) + tagYaw), tAxis));
     if (collision_) {
-        const uint32_t mask = 0x2810011u;
+        // openiw2: the server's trace leaves out the client bodies (0x2000000; 0x810011 is the original's own body-less clip
+        // mask, see pmove.cpp kProneMask). The original's mask 0x2810011 stops on a client standing in the gunner's place
+        // (the place slides with the gun's yaw without a test of room, and a client that starts a move inside the gunner's
+        // box walks through it, 0x507b00); the gunner was set on that client's head, rode up with its jump and, once it
+        // had left, hung there for good: nothing is within 60 below (docs/spec/mp-players.md "The gunner's place").
+        const uint32_t mask = server ? 0x810011u : 0x2810011u;
         const Vec3 start = server ? Vec3{pos[0], pos[1], pos[2] + viewHeight} : Vec3{pos[0], pos[1], tOrigin[2]};
         const Vec3 end = server ? Vec3{pos[0], pos[1], pos[2] - 60.0f} : pos;
         const TraceResult tr = collision_->trace(start, end, {0, 0, 0}, {0, 0, 0}, mask, e.number);

@@ -3,6 +3,7 @@
 //   - a bot that wants to jump in the frame it presses use still gets on from the ground and is put at the gun: on the
 //     floor behind it, in the gun's stance, its legs in the turret animation, for a whole sweep of the gun;
 //   - its eye is the gun's tag_player (what a client following it is shown);
+//   - another client standing in the gunner's place, jumping there and leaving does not lift the gunner off the floor;
 // for the MG42 in the upstairs window (-495 1895 175):
 //   - a bot on the wall top beside the gun, on its way to it, does not get on from up there but from the floor behind it;
 //   - on the gun it fires at an enemy it has a clear line to from the muzzle, and never at one behind a wall;
@@ -170,6 +171,59 @@ void jumpMount(const fs::Vfs& vfs, size_t idx, size_t& count) {
     CHECK(game::botTurretAtPlace(bt.usePos, got));
     for (int i = 0; i < 20; ++i) w.frame();
     checkGunner(w, s, *t, what, 240);
+}
+
+// How far the point is above the world below it (no entities).
+float aboveWorld(World& w, const Vec3& o, int skip) {
+    const game::TraceResult tr = w.collision().trace(Vec3{o[0], o[1], o[2] + 1.0f}, Vec3{o[0], o[1], o[2] - 299.0f}, {0, 0, 0}, {0, 0, 0}, 1u, skip);
+    return 300.0f * tr.fraction - 1.0f;
+}
+
+// Every gun: another client stands in the gunner's place (it walked into him after the gun's sweep slid the gunner's box
+// against it), jumps there and leaves. The gunner stays on the floor: the original's point trace would set him on the other
+// client's head, he rode up with it and hung in the air for good once it had left (seen in free play on mp_carentan).
+void bodyUnder(const fs::Vfs& vfs, size_t idx) {
+    Scene s = makeScene(vfs, false);
+    if (!s.be || !s.mb) return;
+    World& w = *s.w;
+    const int other = w.mpAddBot();
+    CHECK(other >= 0);
+    if (other < 0) return;
+    w.mpBotSetCombat(other, false);
+    for (int i = 0; i < 20; ++i) w.frame();
+    Entity* oe = w.mpClientEntity(other);
+    const auto& turrets = w.mpBotTurrets();
+    if (!oe || idx >= turrets.size()) return;
+    const game::BotTurret bt = turrets[idx];
+    Entity* t = byNumber(w, bt.entity);
+    s.be->obj->set("origin", Value(bt.usePos));
+    w.frame();
+    for (int f = 0; f < 20 * 15 && !w.mpClientOnTurret(s.bot); ++f) {
+        sendToTurret(w, *s.mb, bt, int(idx));
+        oe->obj->set("origin", Value(Vec3{bt.usePos[0] + 400.0f, bt.usePos[1], bt.usePos[2] + 2000.0f}));
+        w.frame();
+    }
+    CHECK(w.mpClientOnTurret(s.bot));
+    if (!t || !w.mpClientOnTurret(s.bot)) return;
+    s.mb->turretHoldMs = 120000;
+    for (int i = 0; i < 20; ++i) w.frame();
+    float maxUp = 0.0f;
+    int frames = 0;
+    for (int i = 0; i < 80 && w.mpClientOnTurret(s.bot); ++i) {
+        const Vec3 g = originOf(s.be);
+        // In the gunner's place, on the floor (frames 0..29), 40 up in a jump (30..49), then far away.
+        const Vec3 at = i < 50 ? Vec3{g[0] - 4.0f, g[1], g[2] + (i < 30 ? 0.0f : 40.0f)} : Vec3{bt.usePos[0] + 400.0f, bt.usePos[1], bt.usePos[2] + 2000.0f};
+        oe->obj->set("origin", Value(at));
+        oe->velocity = {0, 0, 0};
+        w.frame();
+        if (!w.mpClientOnTurret(s.bot)) break;
+        ++frames;
+        maxUp = std::max(maxUp, aboveWorld(w, originOf(s.be), s.be->number));
+    }
+    std::cout << t->turret->weapon << " at " << int(bt.origin[0]) << " " << int(bt.origin[1]) << " " << int(bt.origin[2]) << ", a client in the gunner's place: "
+              << frames << " frames, the gunner at most " << maxUp << " above the floor\n";
+    CHECK(frames == 80);
+    CHECK(maxUp < 2.0f);
 }
 
 // The MG42 in the upstairs window (-495 1895 175).
@@ -436,6 +490,7 @@ int main() {
     size_t count = 1;
     for (size_t i = 0; i < count; ++i) jumpMount(vfs, i, count);
     CHECK(count == 3);
+    for (size_t i = 0; i < count; ++i) bodyUnder(vfs, i);
     wallTop(vfs);
     throughWall(vfs);
     for (const bool late : {false, true}) {
