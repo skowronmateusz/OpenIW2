@@ -71,7 +71,10 @@ Entity& World::spawnRocket(Entity& parent, const std::string& weaponName, const 
     // projectileDLight (+0x45c, 0x4b3cab); weapon +0x460..+0x468 (projectileRed / Green / Blue) have no register-relative reader in the executable
     // and no store to info +0x150..+0x158 exists in the cgame code range (0x4a0000..0x4d0000), so the light is black: nothing is ported.
     const std::string trail = weaponField(weaponName, "projTrailEffect");
-    if (!trail.empty() && !model.empty()) fxEvents_.push_back({trail, start, dir, e.number, "tag_origin"});
+    if (!trail.empty() && !model.empty()) {
+        mpArchiveEvent({ArchivedEvent::ScriptFx, trail, {}, start, dir, -1, e.number, false, 0, "tag_origin"}); // the killcam replays the trail
+        if (!mpLiveEffectsHidden()) fxEvents_.push_back({trail, start, dir, e.number, "tag_origin"});
+    }
     return e;
 }
 

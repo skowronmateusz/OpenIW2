@@ -189,6 +189,12 @@ struct MpState {
         bool master = false;
     };
     std::vector<EntitySound> entitySounds;
+    // The script effects (playfx without a tag) since the network server last took them (World::mpTakeScriptFx).
+    struct ScriptFx {
+        std::string path;
+        std::array<float, 3> at{}, forward{};
+    };
+    std::vector<ScriptFx> scriptFx;
 };
 
 } // namespace iw2::game

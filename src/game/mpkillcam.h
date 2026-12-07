@@ -228,6 +228,14 @@ struct MpArchive {
     int64_t count = 0;                 // frames archived so far (the next frame number)
     std::deque<ArchivedFrame> frames;  // frames count - frames.size() .. count - 1
     std::vector<ArchivedEvent> pending; // events of the running frame (moved into it when it is archived)
+    // The long-lived effects: the explosions and script effects of the last kEffectLogMs, which outlast the 1200 frames (the longest
+    // effect of the shipped game lives 400 s: a burning wreck), oldest first, with the time of their frame.
+    static constexpr int64_t kEffectLogMs = 400000;
+    struct LoggedEffect {
+        int64_t timeMs = 0;
+        ArchivedEvent event;
+    };
+    std::deque<LoggedEffect> effects;
     int64_t replayed = -1;              // the local killcam: the newest archived frame whose events were replayed
     const ArchivedFrame* frame(int64_t n) const {
         const int64_t first = count - int64_t(frames.size());
@@ -245,15 +253,15 @@ int64_t archiveLookup(const MpArchive& a, int& ms, int fps);
 // only `shown` itself when nothing was replayed yet or the view jumped back (a new killcam), none when shown < 0.
 std::pair<int64_t, int64_t> killcamReplayRange(int64_t replayed, int64_t shown);
 
-// The effects that were running at the start of a replayed span, from the archive (docs/spec/mp-hud.md "Effects in the
-// killcam"): the explosions (a smoke grenade's cloud lives 60 s) and the script effects (ScriptFx) of the archived frames
-// 0 .. `lastFrame` (the kept ones), as they stood at `refTimeMs`: oldest first, each with its age. Those older than the
-// archive is long are left out (nothing the archive keeps lives longer). `lastFrame` < 0: none.
+// The effects that were running at the start of a replayed span (docs/spec/mp-hud.md "Effects in the killcam"): the explosions and
+// script effects (ScriptFx) of the effect log that began before `beforeMs` (INT64_MAX: all of them), as they stood at `refTimeMs`:
+// oldest first, each with its age and the time of its frame. Those older than the log are gone.
 struct PastEffect {
     const ArchivedEvent* event = nullptr;
     int ageMs = 0;
+    int64_t frameMs = 0;
 };
-std::vector<PastEffect> killcamPastEffects(const MpArchive& a, int64_t lastFrame, int64_t refTimeMs);
+std::vector<PastEffect> killcamPastEffects(const MpArchive& a, int64_t beforeMs, int64_t refTimeMs);
 
 // Age in ms (archived server time) of the newest shot of client `client` at frame `n`: the newest frame m <= n whose
 // fireCount differs from frame m - 1, searched back `maxFrames` frames; -1 when there is none.

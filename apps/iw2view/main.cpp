@@ -6607,9 +6607,8 @@ int main(int argc, char** argv) {
         // marked "[server time]" on the line (checked by test_renderclock).
         auto cgNowMs = [&]() -> int64_t { return world ? game::clientRenderTimeMs(world->timeMs(), lerpFrac) : 0; };
         std::optional<int64_t> netClockOffset; // network client: server time to this clock (game::heldClockOffset)
-        // The effect system's time of this rendered frame: cg.time (0xf708dc) fed to the system each frame by 0x486b30 (system +0x0,
-        // advanced copy +0x4 that plays read, e.g. 0x4855e4) before the view weapon is added (0x4afd17, then 0x4b026f). Both the view
-        // flash play (0x4b6c37 -> 0x4853f0, no time argument) and the particle draw use it. The shot-script turn steps override it.
+        // The effect system's time of this rendered frame: cg.time (0xf708dc) fed in each frame by 0x486b30 (copy +0x4 that plays read,
+        // e.g. 0x4855e4); the view flash play (0x4b6c37 -> 0x4853f0) and the particle draw use it. The shot-script steps override it.
         std::optional<int64_t> fxTimeOverride;
         // r_swapInterval (bool, default 0, latched; gfx 0x100115a3: the D3D presentation interval is 1 when set, else immediate):
         // applied when the window is created and on vid_restart.
@@ -6677,6 +6676,7 @@ int main(int argc, char** argv) {
         auto playWorldFx = [&]() {
             if (!world) return;
             if (world->takeFxReset()) fxSystem.clear(); // killcam start / end
+            scene.marks.syncKillcam(world->mpKillcamShownMs(cgNowMs()));
             for (const auto& ev : world->takeFxEvents()) {
                 if (std::getenv("IW2_MARK_DEBUG")) std::cerr << "fx event " << ev.path << "\n";
                 if (ev.entity >= 0 && !ev.tag.empty()) {
@@ -7129,7 +7129,7 @@ int main(int argc, char** argv) {
                     std::cerr << "fx sprite " << i << "/" << fxSprites.size() << " " << fxSprites[i].shader << " pos " << fxSprites[i].position[0] << ","
                               << fxSprites[i].position[1] << "," << fxSprites[i].position[2] << " size " << fxSprites[i].size << " rgba "
                               << fxSprites[i].rgba[0] << "," << fxSprites[i].rgba[1] << "," << fxSprites[i].rgba[2] << "," << fxSprites[i].rgba[3] << "\n";
-            if (!world->mpLocalInKillcam()) world->setFxSightBlockers(fxSystem.sightBlockers()); // the killcam's effects are not the world's
+            if (!world->mpLocalInKillcam()) world->setFxSightBlockers(fxSystem.sightBlockers());
             // Emitter models (shell casings, 0x48d7d0): static xmodels at the particle position and angles.
             for (const auto& fm : fxSystem.models()) {
                 const GpuModel* gm = sceneModel(scene, dev, vfs, fm.model);

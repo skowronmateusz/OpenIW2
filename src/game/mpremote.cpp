@@ -264,9 +264,43 @@ void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at) {
     startSound(alias, &at);
 }
 
+void World::mpRemoteFxReset(bool entering, int delayMs) {
+    fxReset_ = true;
+    fxEvents_.clear();
+    fxRemoteExiting_ = !entering;
+    fxRemoteDelayMs_ = entering ? delayMs : -1;
+    for (auto& [wire, l] : remoteLoopFx_) l.nextMs = 0; // the map's looped effects start again
+    if (entering) fxEntryLiveMs_ = timeMs_;
+}
+
+void World::mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs) {
+    if (!mp_ || !mpRemote_ || path.empty()) return;
+    fxEvents_.push_back({path, at, forward});
+    fxEvents_.back().ageMs = std::max(0, ageMs);
+    fxEvents_.back().noMarks = ageMs > 0 && !(fxRemoteExiting_ && timeMs_ - ageMs > fxEntryLiveMs_);
+}
+
+// A looped effect entity (playLoopedFx, eType 8): the effect again every repeat delay, as the server's world plays them.
+void World::mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, int delayMs) {
+    if (!mp_ || !mpRemote_ || path.empty()) return;
+    RemoteLoop& l = remoteLoopFx_[wire];
+    l.path = path, l.at = at, l.delayMs = std::max(50, delayMs), l.seen = true;
+    if (timeMs_ >= l.nextMs) {
+        fxEvents_.push_back({path, at, Vec3{0, 0, 1}});
+        l.nextMs = timeMs_ + l.delayMs;
+    }
+}
+
+void World::mpRemoteLoopFxEnd() {
+    for (auto it = remoteLoopFx_.begin(); it != remoteLoopFx_.end();) {
+        if (!it->second.seen) it = remoteLoopFx_.erase(it);
+        else it->second.seen = false, ++it;
+    }
+}
+
 void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs) {
     if (!mp_ || !mpRemote_ || !this->weapon(weapon)) return;
-    if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs);
+    if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs, fxRemoteExiting_ && timeMs_ - ageMs > fxEntryLiveMs_);
     if (rocket) missileExplosionEvent(weapon, at, dir, surface);
     else grenadeExplosionEffects(weapon, at, dir, surface);
 }

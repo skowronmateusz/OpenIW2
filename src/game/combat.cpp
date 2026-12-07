@@ -1105,6 +1105,11 @@ std::vector<MpState::EntitySound> World::mpTakeEntitySounds() {
     return std::exchange(mp_->entitySounds, {});
 }
 
+std::vector<MpState::ScriptFx> World::mpTakeScriptFx() {
+    if (!mp_) return {};
+    return std::exchange(mp_->scriptFx, {});
+}
+
 std::vector<MpState::BulletHit> World::mpTakeBulletHits() {
     if (!mp_) return {};
     return std::exchange(mp_->bulletHits, {});

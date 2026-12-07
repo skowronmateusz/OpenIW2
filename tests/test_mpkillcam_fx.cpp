@@ -85,7 +85,12 @@ struct Game {
             c.serverTime = client->commandTime(now);
             client->sendCommand(c, now);
         }
-        (void)client->takeServerCommands();
+        for (const std::string& cmd : client->takeServerCommands()) { // a configstring the server added later ("d <index> <value>")
+            
+            if (cmd.rfind("d ", 0) != 0) continue;
+            const size_t sp = cmd.find(' ', 2);
+            if (sp != std::string::npos) client->configstrings[std::atoi(cmd.c_str() + 2)] = cmd.substr(sp + 1);
+        }
     }
     void serverFrame() {
         server.poll(now, 0);
@@ -119,21 +124,32 @@ void endKillcam(Entity& victim) {
     victim.obj->set("archivetime", Value(0.0f));
 }
 
-// The frame times of the smoke explosions in the archive, oldest first.
+// What the scenario watches: the effect log's entries that count as a "pop", and the substring of their effects' paths.
+bool gBolted = false; // the effects of the scenario are bolted to an entity tag
+std::function<bool(const game::ArchivedEvent&)> gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::Explosion && ev.name == kSmoke; };
+std::string gPath = "smoke_grenade";
+
+// The times of the pops in the archive's effect log, oldest first.
 std::vector<int64_t> smokePops(World& w, int64_t since) {
     std::vector<int64_t> t;
     if (const game::MpArchive* ar = w.mpArchive())
-        for (const auto& f : ar->frames)
-            for (const game::ArchivedEvent& ev : f.events)
-                if (ev.kind == game::ArchivedEvent::Explosion && ev.name == kSmoke && f.timeMs >= since) t.push_back(f.timeMs);
+        for (const auto& e : ar->effects)
+            if (gPop(e.event) && e.timeMs >= since) t.push_back(e.timeMs);
     return t;
 }
 
-// The ages the smokes of the archive that began before `refMs` have at `refMs` (the archive is 60 s long), youngest first.
+struct FxEv {
+    std::string path;
+    int age = 0;
+    bool noMarks = false;
+    int entity = -1;
+    std::string tag;
+};
+// The ages the smokes of the effect log that began before `refMs` have at `refMs`, youngest first.
 std::vector<int> pastAges(World& w, int64_t refMs) {
     std::vector<int> ages;
     for (int64_t t : smokePops(w, 0))
-        if (t < refMs && refMs - t <= 60000) ages.push_back(int(refMs - t));
+        if (t < refMs && refMs - t <= game::MpArchive::kEffectLogMs) ages.push_back(int(refMs - t));
     std::sort(ages.begin(), ages.end());
     return ages;
 }
@@ -144,10 +160,10 @@ bool sameAges(const std::vector<int>& got, const std::vector<int>& want, int tol
         if (std::abs(got[i] - want[i]) > tol) return false;
     return true;
 }
-std::vector<int> agedOf(const std::vector<std::pair<std::string, int>>& smoke) {
+std::vector<int> agedOf(const std::vector<FxEv>& smoke) {
     std::vector<int> a;
     for (const auto& s : smoke)
-        if (s.second > 0) a.push_back(s.second);
+        if (s.age > 0) a.push_back(s.age);
     std::sort(a.begin(), a.end());
     return a;
 }
@@ -155,16 +171,16 @@ std::vector<int> agedOf(const std::vector<std::pair<std::string, int>>& smoke) {
 // What a front end sees of the effects: the reset requests and the smoke cloud effects (path, age) it was told to play.
 struct FxSeen {
     int resets = 0;
-    std::vector<std::pair<std::string, int>> smoke;
+    std::vector<FxEv> smoke;
     void take(World& w) {
         if (w.takeFxReset()) ++resets;
         for (const auto& fx : w.takeFxEvents())
-            if (lower(fx.path).find("smoke_grenade") != std::string::npos) smoke.push_back({fx.path, fx.ageMs});
+            if (lower(fx.path).find(gPath) != std::string::npos) smoke.push_back({fx.path, fx.ageMs, fx.noMarks, fx.entity, fx.tag});
     }
     void clear() { resets = 0, smoke.clear(); }
     int aged() const {
         int n = 0;
-        for (const auto& s : smoke) n += s.second > 0;
+        for (const auto& s : smoke) n += s.age > 0;
         return n;
     }
     int fresh() const { return int(smoke.size()) - aged(); }
@@ -218,6 +234,10 @@ void scenario(const char* label, Scene& sc) {
             CHECK(sameAges(agedOf(seen.smoke), pastAges(g.host, sc.now() - delayMs), 150));
             CHECK(agedOf(seen.smoke).size() >= 1);
             CHECK(seen.fresh() == 0);
+            for (const FxEv& e : seen.smoke) {
+                CHECK(e.noMarks); // their marks were made live
+                if (gBolted) CHECK(e.entity >= 0 && !e.tag.empty());
+            }
             seeded = int(seen.aged());
         }
         if (pops.size() >= 3) tC = pops[2];
@@ -248,6 +268,10 @@ void scenario(const char* label, Scene& sc) {
     CHECK(seen.fresh() == 0);
     CHECK(agedOf(seen.smoke).size() >= 3);
     CHECK(sameAges(agedOf(seen.smoke), pastAges(g.host, nowMs), 100));
+    // Only C (made while the killcam ran: never played live) is seeded with its marks.
+    int withMarks = 0;
+    for (const FxEv& e : seen.smoke) withMarks += !e.noMarks;
+    CHECK(withMarks == 1);
 }
 
 void run(fs::Vfs& vfs) {
@@ -270,44 +294,127 @@ void run(fs::Vfs& vfs) {
     if (!alpha || !hostPlayer) return;
     (void)g.host.takeFxEvents();
 
-    // --- The local killcam: alpha throws, the host watches alpha's killcam. ---
-    {
-        Scene sc{g, {}, {}, {}, {}, {}};
-        const game::Vec3 eye = origin(alpha);
-        sc.throwSmoke = [&] { g.host.clientThrowGrenade(*alpha, kSmoke, {eye[0], eye[1], eye[2] + 660.0f}, {-89.0f, 0.0f, 0.0f}, {0, 0, 0}); };
-        sc.begin = [&](float seconds) { startKillcam(*hostPlayer, *alpha, seconds); };
-        sc.finish = [&] { endKillcam(*hostPlayer); };
-        sc.observe = [&](FxSeen& s) { s.take(g.host); };
-        sc.now = [&] { return g.host.timeMs(); };
-        scenario("local killcam", sc);
-        endKillcam(*hostPlayer);
-        for (int i = 0; i < 20; ++i) g.step();
-        (void)g.host.takeFxEvents();
-    }
+    // The scenario for the local killcam (alpha throws, the host watches) and for a network client's (the host throws, alpha watches).
+    const auto both = [&](const char* name, const std::function<void(bool local)>& throwIt, bool netToo = true) {
+        {
+            Scene sc{g, {}, {}, {}, {}, {}};
+            sc.throwSmoke = [&] { throwIt(true); };
+            sc.begin = [&](float seconds) { startKillcam(*hostPlayer, *alpha, seconds); };
+            sc.finish = [&] { endKillcam(*hostPlayer); };
+            sc.observe = [&](FxSeen& s) { s.take(g.host); };
+            sc.now = [&] { return g.host.timeMs(); };
+            scenario((std::string("local killcam, ") + name).c_str(), sc);
+            endKillcam(*hostPlayer);
+            for (int i = 0; i < 20; ++i) g.step();
+            (void)g.host.takeFxEvents();
+        }
+        if (netToo) {
+            World view(vfs, kMap, true);
+            view.mpStartRemote();
+            netgame::RemoteView rv;
+            int lastApplied = -1;
+            int64_t lastTime = 0;
+            Scene sc{g, {}, {}, {}, {}, {}};
+            sc.throwSmoke = [&] { throwIt(false); };
+            sc.begin = [&](float seconds) { startKillcam(*alpha, *hostPlayer, seconds); };
+            sc.finish = [&] { endKillcam(*alpha); };
+            sc.observe = [&](FxSeen& s) {
+                const net::ClientSnapshot* snap = g.client->latest();
+                if (snap && snap->valid && snap->serverTime != lastApplied) {
+                    lastApplied = snap->serverTime;
+                    lastTime = snap->serverTime;
+                    view.frame(); // the client's own clock, 50 ms a snapshot
+                    rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
+                }
+                s.take(view);
+            };
+            sc.now = [&] { return lastTime; };
+            scenario((std::string("network killcam, ") + name).c_str(), sc);
+            endKillcam(*alpha);
+            for (int i = 0; i < 20; ++i) g.step();
+        }
+    };
 
-    // --- A network client's killcam: the host throws, alpha watches the host's killcam. ---
+    // Smoke grenades: explosions.
+    const game::Vec3 aEye = origin(alpha), hEye = origin(hostPlayer);
+    both("smoke grenades", [&](bool local) {
+        if (local) g.host.clientThrowGrenade(*alpha, kSmoke, {aEye[0], aEye[1], aEye[2] + 660.0f}, {-89.0f, 0.0f, 0.0f}, {0, 0, 0});
+        else g.host.playerThrowGrenade(kSmoke, {hEye[0], hEye[1], hEye[2] + 660.0f}, {-89.0f, 0.0f, 0.0f}, {0, 0, 0});
+    });
+
+    // Script effects (playfx): the same, also over the wire.
+    const Value fxId = call(g.host, "loadfx", {Value("fx/props/test_script_fx.efx")});
+    gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::ScriptFx && ev.name.find("test_script_fx") != std::string::npos && ev.owner < 0; };
+    gPath = "test_script_fx";
+    both("script effects", [&](bool) { call(g.host, "playfx", {fxId, Value(game::Vec3{aEye[0], aEye[1], aEye[2] + 30.0f}), Value(game::Vec3{0, 0, 1})}); });
+
+    // Script effects bolted to an entity's tag (playfxontag) and the trail of a rocket: archived with the entity and the tag, and
+    // seeded and replayed with them (the host's killcam; the network client plays neither).
+    const Value boltId = call(g.host, "loadfx", {Value("fx/props/test_bolt_fx.efx")});
+    gBolted = true;
+    gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::ScriptFx && ev.name.find("test_bolt_fx") != std::string::npos && ev.owner >= 0; };
+    gPath = "test_bolt_fx";
+    both("bolted script effects", [&](bool) { call(g.host, "playfxontag", {boltId, Value(alpha->obj), Value("tag_origin")}); }, false);
+    gPop = [](const game::ArchivedEvent& ev) { return ev.kind == game::ArchivedEvent::ScriptFx && ev.name.find("emitter_panzerfaust") != std::string::npos && ev.owner >= 0; };
+    gPath = "emitter_panzerfaust";
+    both("rocket trails", [&](bool) { g.host.debugSpawnRocketFrom(*alpha, "panzerfaust_mp", {aEye[0], aEye[1], aEye[2] + 40.0f}, {0, 0, 1}); }, false);
+    gBolted = false;
+
+    // Looped map effects: a network client plays them from their entities, and the killcam's start and end restart them.
     {
+        const Value loopId = call(g.host, "loadfx", {Value("fx/props/test_loop_fx.efx")});
+        call(g.host, "playloopedfx", {loopId, Value(5.0f), Value(game::Vec3{aEye[0], aEye[1], aEye[2] + 50.0f})});
         World view(vfs, kMap, true);
         view.mpStartRemote();
         netgame::RemoteView rv;
         int lastApplied = -1;
-        int64_t lastTime = 0;
-        Scene sc{g, {}, {}, {}, {}, {}};
-        const game::Vec3 eye = origin(hostPlayer);
-        sc.throwSmoke = [&] { g.host.playerThrowGrenade(kSmoke, {eye[0], eye[1], eye[2] + 660.0f}, {-89.0f, 0.0f, 0.0f}, {0, 0, 0}); };
-        sc.begin = [&](float seconds) { startKillcam(*alpha, *hostPlayer, seconds); };
-        sc.finish = [&] { endKillcam(*alpha); };
-        sc.observe = [&](FxSeen& s) {
-            const net::ClientSnapshot* snap = g.client->latest();
-            if (snap && snap->valid && snap->serverTime != lastApplied) {
-                lastApplied = snap->serverTime;
-                lastTime = snap->serverTime;
-                rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
+        int loops = 0, hostLoops = 0;
+        const auto pump = [&](int steps) {
+            for (int i = 0; i < steps; ++i) {
+                g.step();
+                for (const auto& fx : g.host.takeFxEvents()) hostLoops += fx.path.find("test_loop_fx") != std::string::npos;
+                const net::ClientSnapshot* snap = g.client->latest();
+                if (snap && snap->valid && snap->serverTime != lastApplied) {
+                    lastApplied = snap->serverTime;
+                    view.frame();
+                    rv.apply(view, *snap, g.client->configstrings, a, view.timeMs());
+                }
+                (void)view.takeFxReset();
+                for (const auto& fx : view.takeFxEvents()) loops += fx.path.find("test_loop_fx") != std::string::npos;
             }
-            s.take(view);
         };
-        sc.now = [&] { return lastTime; };
-        scenario("network killcam", sc);
+        pump(10);
+        const int before = loops, hostBefore = hostLoops;
+        CHECK(before == 1); // played at once, then every 5 s
+        CHECK(hostBefore >= 1);
+        startKillcam(*alpha, *hostPlayer, 1.0f);
+        pump(6);
+        CHECK(loops - before >= 1); // the killcam's start dropped the effects: the loop begins again at once
+        const int mid = loops;
+        endKillcam(*alpha);
+        pump(6);
+        CHECK(loops - mid >= 1); // and so does its end
+        std::cout << "looped effects: " << before << " before the killcam, " << loops << " after (client); host " << hostLoops << "\n";
+    }
+
+    // An effect older than the 60 s of the frames is still there: the effect log keeps the explosions and script effects 400 s.
+    {
+        gBolted = false;
+        gPath = "test_old_fx";
+        const Value oldId = call(g.host, "loadfx", {Value("fx/props/test_old_fx.efx")});
+        call(g.host, "playfx", {oldId, Value(game::Vec3{aEye[0], aEye[1], aEye[2] + 30.0f}), Value(game::Vec3{0, 0, 1})});
+        for (int i = 0; i < 1500; ++i) g.step(); // 75 s: its frame is gone from the archive
+        (void)g.host.takeFxEvents();
+        startKillcam(*hostPlayer, *alpha, 1.0f);
+        FxSeen seen;
+        for (int i = 0; i < 4; ++i) {
+            g.step();
+            seen.take(g.host);
+        }
+        std::cout << "effect from 75 s before: " << seen.smoke.size() << " seed(s)\n";
+        CHECK(seen.smoke.size() == 1);
+        if (seen.smoke.size() == 1) CHECK(seen.smoke[0].age > 70000 && seen.smoke[0].age < 80000);
+        endKillcam(*hostPlayer);
     }
     g.client->disconnect();
 }

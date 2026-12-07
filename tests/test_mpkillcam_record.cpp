@@ -66,6 +66,7 @@ struct Game {
         host.vm().setLoopGuardIterations(200000u);
         host.cvars["mapname"] = kMap;
         host.mpStart("dm");
+        (void)host.mpNav(); // the bots wait for the navigation graph (made in wall-clock time)
         const int local = host.mpConnect("host");
         host.mpBegin(local);
         host.frame();

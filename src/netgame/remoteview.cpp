@@ -471,7 +471,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
     // dropped, then the explosions of the seed in this snapshot begin again at their age.
     for (const auto& [number, es] : snap.entities)
         if ((getI(es, 4) & 0xff) == kEtEvents + kEventGrenadeExplode && getI(es, 88) < 0 && seenEvents_.insert({number, getI(es, 84)}).second)
-            w.mpRemoteFxReset();
+            w.mpRemoteFxReset(getI(es, 88) == -1, int(getF(es, 24))); // -1 starts the killcam (origin x: its delay), -2 ends it
     // Entities: obituary events (once each) and script models.
     std::vector<game::World::RemoteModel> models;
     std::set<std::pair<int, int>> live;
@@ -504,6 +504,16 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             w.mpRemoteExplosion(type == kEtEvents + kEventRocketExplode, weaponNameFromList(cs, getI(es, 200)),
                                 {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)},
                                 getI(es, 136) & 0xff, getI(es, 88)); // time2: the age of a killcam seed's explosion
+        } else if (type == kEtEvents + kEventScriptFx) {
+            // A script effect (playfx): at the event's point along its direction; time2 is the age of a killcam's seed.
+            const std::pair<int, int> key{number, getI(es, 84)};
+            live.insert(key);
+            if (seenEvents_.count(key)) continue;
+            if (const std::string* fx = cfg(cs, kEffectConfigstrings + (getI(es, 160) & 0xff) - 1))
+                w.mpRemoteScriptFx(*fx, {getF(es, 24), getF(es, 28), getF(es, 32)}, {getF(es, 92), getF(es, 96), getF(es, 100)}, getI(es, 88));
+        } else if (type == kEtLoopFx) { // a looped effect: again every repeat delay (angles2[1], ms)
+            if (const std::string* fx = cfg(cs, kEffectConfigstrings + getI(es, 216) - 1))
+                w.mpRemoteLoopFx(number, *fx, {getF(es, 24), getF(es, 28), getF(es, 32)}, int(getF(es, 108)));
         } else if (type == kEtEvents + kEventScriptSound || type == kEtEvents + kEventScriptSoundMaster) {
             // A script sound (playSound / playSoundAsMaster of an entity, docs/spec/net.md section 13 "Script sound events"): played once
             // at the event's origin, by every client including the speaker's. Its sound's configstring may still be on its way: not
@@ -609,6 +619,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
     seenEvents_.insert(live.begin(), live.end());
     // Forget events no longer in the snapshots (their slot may carry a new one with another time).
     std::erase_if(seenEvents_, [&](const auto& k) { return !live.count(k); });
+    w.mpRemoteLoopFxEnd();
     w.mpSetRemoteModels(models);
 }
 

@@ -802,13 +802,20 @@ public:
     std::vector<MpState::BulletHit> mpTakeBulletHits();
     // The script sounds `playSound` / `playSoundAsMaster` made on entities since the last call (docs/spec/net.md section 13).
     std::vector<MpState::EntitySound> mpTakeEntitySounds();
+    // The script effects (playfx) since the last call, for the network server's script effect events.
+    std::vector<MpState::ScriptFx> mpTakeScriptFx();
+    // A network client's play of a script effect event / a looped effect entity (docs/spec/net.md section 13); ageMs > 0: a killcam seed.
+    void mpRemoteScriptFx(const std::string& path, const Vec3& at, const Vec3& forward, int ageMs);
+    void mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, int delayMs); // call each snapshot
+    void mpRemoteLoopFxEnd(); // after the entities of a snapshot: the loops not mentioned are gone
     // A network client's play of a script sound event of the server: positional, without a slot owner.
     void mpRemoteEntitySound(const std::string& alias, const Vec3& at);
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
     // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
     void mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret = nullptr);
-    void mpRemoteFxReset() { fxReset_ = true; fxEvents_.clear(); } // a network client's killcam starts or ends (docs/spec/mp-hud.md "Effects in the killcam")
+    // A network client's killcam starts (delayMs: how far back it is shown) or ends (docs/spec/mp-hud.md "Effects in the killcam").
+    void mpRemoteFxReset(bool entering, int delayMs);
     // ageMs > 0: the explosion of the killcam's seed (it began that long ago), played without sound.
     void mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs = 0);
     // A network client's grenade bounce event (MP cgame 0x4e1524): grenade_bounce_<surface> at the drawn missile of
@@ -1470,6 +1477,7 @@ public:
         if (!alias.empty() && std::find(l.begin(), l.end(), alias) == l.end()) l.push_back(alias);
     }
     // playLoopedFx calls: (loadfx index, repeat delay in s, origin).
+    std::string fxName(int id) const { return id >= 0 && size_t(id) < fxNames_.size() ? fxNames_[size_t(id)] : std::string(); } // loadfx's path
     std::vector<std::tuple<int, float, Vec3>> loopedFxList() const {
         std::vector<std::tuple<int, float, Vec3>> out;
         for (const auto& l : loopedFx_) out.emplace_back(l.id, l.delayS, l.origin);
@@ -2373,8 +2381,17 @@ private:
     // The effects of the killcam (docs/spec/mp-hud.md "Effects in the killcam"; src/game/killcamfx.cpp): at its start and end the
     // running effects are replaced by those of the archive as they stood then.
     bool fxReset_ = false, fxQuiet_ = false; // fxQuiet_: an effect seeded from the past plays no sound
-    void mpKillcamFxResync(int64_t lastFrame, int64_t refTimeMs);
-    void mpPastExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs);
+    void mpKillcamFxResync(bool entering, int64_t beforeMs, int64_t refTimeMs);
+    void mpPastExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs, bool marks);
+    int64_t fxEntryLiveMs_ = 0;       // the live time the killcam was entered at: what happened after it was never played live
+    struct RemoteLoop { std::string path; Vec3 at{}; int delayMs = 0; int64_t nextMs = 0; bool seen = false; };
+    std::map<int, RemoteLoop> remoteLoopFx_;
+    int64_t fxRemoteDelayMs_ = -1;    // a network client's killcam: how far back it is shown (-1 none)
+    bool fxRemoteExiting_ = false;    // ... and the client's seed after the killcam
+public:
+    // The time the killcam shows (the front end hides the marks made after it, MarkSystem::syncKillcam), -1 outside it.
+    int64_t mpKillcamShownMs(int64_t nowMs) const;
+private:
     void registerChatBuiltins(); // sayAll / sayTeam / pingPlayer (src/game/mpchat.cpp)
     void mpBotsFrame();
     bool mpNavStart();

@@ -35,6 +35,8 @@ struct Mark {
     int lightmap = 0;
     std::vector<MarkVertex> vertices;
     int64_t lastVisibleMs = 0; // +8: set when spawned and each time the mark is drawn (0x4ad710)
+    int64_t createdMs = 0;     // the time it was made (openiw2: the killcam shows the marks of its moment)
+    bool replay = false;       // made while the killcam runs
 };
 
 class MarkSystem {
@@ -48,6 +50,10 @@ public:
     const std::list<Mark>& marks() const { return marks_; }
     // The draw (0x4ad710) stamps every drawn mark with the time.
     void markDrawn(int64_t nowMs);
+    // The killcam (docs/spec/mp-hud.md "Effects in the killcam"): `shownMs` is the moment it shows (-1 outside it). Entering sets aside
+    // the marks made after that moment and marks every mark made meanwhile as the replay's; leaving drops those and brings the
+    // marks back. A shown moment that goes back starts it again.
+    void syncKillcam(int64_t shownMs);
     int limit = 1024; // cg_marksLimit (0x1040c48), default 1024
     bool enabled = true; // cg_marks (0xf48b40), default 1
 
@@ -60,7 +66,9 @@ private:
     std::vector<assets::BspVertex> vertices_;
     std::vector<uint16_t> indices_;
     std::vector<Surface> surfaces_;
-    std::list<Mark> marks_;
+    std::list<Mark> marks_, aside_;
+    bool killcam_ = false;
+    int64_t killcamFrom_ = 0;
 };
 
 } // namespace iw2::game

@@ -369,6 +369,13 @@ if(IW2_TEST_MAIN)
   set_tests_properties(fxcatchup PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
 
+add_executable(test_killcamfxunit tests/test_killcamfxunit.cpp)
+target_link_libraries(test_killcamfxunit PRIVATE iw2_game)
+add_test(NAME killcamfxunit COMMAND test_killcamfxunit)
+if(IW2_TEST_MAIN)
+  set_tests_properties(killcamfxunit PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
+endif()
+
 add_executable(test_hitboxes tests/test_hitboxes.cpp)
 target_link_libraries(test_hitboxes PRIVATE iw2_game)
 add_test(NAME hitboxes COMMAND test_hitboxes)

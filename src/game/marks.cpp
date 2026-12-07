@@ -97,6 +97,8 @@ void MarkSystem::setWorld(const assets::D3dBsp& bsp, const fs::Vfs& vfs) {
     indices_ = bsp.indices();
     surfaces_.clear();
     marks_.clear();
+    aside_.clear();
+    killcam_ = false;
     std::vector<int> usable(bsp.materials().size(), -1);
     for (size_t i = 0; i < bsp.materials().size(); ++i) {
         const auto md = vfs.read("materials/" + bsp.materials()[i].name);
@@ -146,6 +148,23 @@ void MarkSystem::markDrawn(int64_t nowMs) {
 // (0x4ba8d0): FxSystem::noImmediateMarks, not a state of this class.
 // TODO(spec): the surface order of the BSP walk (FUN_10015990; matters only when the limits are reached), the
 // tangent / binormal the renderer also writes.
+void MarkSystem::syncKillcam(int64_t shownMs) {
+    if (killcam_ && (shownMs < 0 || shownMs < killcamFrom_)) {
+        marks_.remove_if([](const Mark& m) { return m.replay; });
+        marks_.splice(marks_.end(), aside_);
+        killcam_ = false;
+    }
+    if (!killcam_ && shownMs >= 0) {
+        for (auto it = marks_.begin(); it != marks_.end();) {
+            const auto next = std::next(it);
+            if (it->createdMs > shownMs) aside_.splice(aside_.end(), marks_, it);
+            it = next;
+        }
+        killcam_ = true;
+    }
+    if (killcam_) killcamFrom_ = shownMs;
+}
+
 void MarkSystem::impactMark(const std::string& material, const MVec& origin, const MVec& dir, float rotationDeg,
                             const std::array<float, 4>& rgba, float radius, int64_t nowMs) {
     if (!enabled || surfaces_.empty() || limit <= 0 || !(radius > 0)) return;
@@ -245,6 +264,8 @@ void MarkSystem::impactMark(const std::string& material, const MVec& origin, con
         m.material = material;
         m.lightmap = f.lightmap;
         m.lastVisibleMs = nowMs;
+        m.createdMs = nowMs;
+        m.replay = killcam_;
         for (const ClipVert& cv : f.verts) {
             MarkVertex mv;
             mv.position = cv.p;
