@@ -962,6 +962,11 @@ add_test(NAME weaponpredict COMMAND test_weaponpredict)
 add_executable(test_netshot tests/test_netshot.cpp)
 target_link_libraries(test_netshot PRIVATE iw2_netgame)
 add_test(NAME netshot COMMAND test_netshot)
+# The server's spread check (docs/spec/net.md section 13 "Spread check"): made-up honest clients are never flagged, the
+# ones that use the spread seed are (tests/test_spreadcheck.cpp).
+add_executable(test_spreadcheck tests/test_spreadcheck.cpp)
+target_link_libraries(test_spreadcheck PRIVATE iw2_netgame)
+add_test(NAME spreadcheck COMMAND test_spreadcheck)
 add_executable(test_healthoverlay tests/test_healthoverlay.cpp)
 target_link_libraries(test_healthoverlay PRIVATE iw2_game)
 add_test(NAME healthoverlay COMMAND test_healthoverlay)
@@ -1113,7 +1118,7 @@ add_library(iw2_net
 target_include_directories(iw2_net PUBLIC src)
 target_link_libraries(iw2_net PUBLIC iw2_log)
 # Network game layer: shared movement for server and client prediction, snapshot interpolation (docs/spec/net.md 10).
-add_library(iw2_netgame src/netgame/netmove.cpp src/netgame/netshot.cpp src/netgame/netcombat.cpp src/netgame/worldgame.cpp src/netgame/remoteview.cpp)
+add_library(iw2_netgame src/netgame/netmove.cpp src/netgame/netshot.cpp src/netgame/spreadcheck.cpp src/netgame/netcombat.cpp src/netgame/worldgame.cpp src/netgame/remoteview.cpp)
 target_link_libraries(iw2_netgame PUBLIC iw2_game iw2_net)
 # The dedicated server loop (tools/iw2server and the dedicated start of iw2view) and its console window's model.
 add_library(iw2_dedicated src/netgame/dedicated.cpp src/netgame/consoleview.cpp src/netgame/serverargs.cpp)
@@ -1522,6 +1527,11 @@ if(IW2_TEST_MAIN)
   add_test(NAME mplag_hitmark COMMAND test_mplag)
   set_tests_properties(mplag_hitmark PROPERTIES TIMEOUT 300 ENVIRONMENT
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=scan;IW2_LAG_SECONDS=40;IW2_LAG_HITMARK=1")
+  # The server's spread check with the storms on both clients' paths: both fire submachine guns from the hip and
+  # neither is flagged (docs/spec/net.md section 13 "Spread check").
+  add_test(NAME mplag_spread COMMAND test_mplag)
+  set_tests_properties(mplag_spread PROPERTIES TIMEOUT 240 ENVIRONMENT
+    "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=scanboth;IW2_LAG_SECONDS=25;IW2_LAG_SPREAD=1")
   add_test(NAME mplag_weapon COMMAND test_mplag)
   set_tests_properties(mplag_weapon PROPERTIES TIMEOUT 240 ENVIRONMENT
     "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache;IW2_LAG_SERVER=$<TARGET_FILE:iw2server>;IW2_LAG_PROFILE=wan;IW2_LAG_ASWITCH=150;IW2_LAG_SECONDS=12;IW2_NET_WAN=1")

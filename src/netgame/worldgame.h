@@ -21,6 +21,7 @@
 #include "net/server.h"
 #include "netgame/eventrack.h"
 #include "netgame/netcombat.h"
+#include "netgame/spreadcheck.h"
 #include "script/value.h"
 
 namespace iw2::game {
@@ -206,6 +207,12 @@ public:
     int subFrameMs(int64_t nowMs) override;
     // The weapon side of a network slot (tests); nullptr when the slot has no client.
     const NetCombat* combat(int slot) const;
+    // The spread check of a network slot (docs/spec/net.md section 13 "Spread check"); nullptr when the slot has no
+    // client. The dvar sv_spreadCheck: 0 off, 1 a flagged client is logged (the default), 2 it is also dropped through
+    // dropClient at the next game frame.
+    const SpreadCheck* spreadCheck(int slot) const;
+    // Drops a network slot with a reason; set by the owner of the net::Server (a server without it only logs).
+    std::function<void(int, const std::string&)> dropClient;
     // User-command weapon byte <-> weapon name: the weapon configstring index + 1, 0 none (docs/spec/net.md section 13).
     int weaponByte(const std::string& name) {
         if (name.empty() || name == "none") return 0;
@@ -236,6 +243,7 @@ private:
         bool subFrame = false;   // his last snapshot was one of those sent between the frames
         bool turretMoved = false; // on a map turret at the last think, or the turret code moved the client since
         float viewPitch = 0, viewYaw = 0;
+        SpreadCheck spreadCheck;  // his shots' spread points against the views of his commands
         std::shared_ptr<NetCombat> combat = std::make_shared<NetCombat>();  // the weapon side (netcombat.h)
         // The client entity's event ring (docs/spec/net.md section 13): the new movement events of ps (footsteps,
         // jumps, landings) and the weapon events of the combat ring, in the order the command produced them.
@@ -256,6 +264,7 @@ private:
         int spawnCount = -1;
     };
     std::map<int, FramePlace> framePrev_, frameCur_;
+    std::vector<int> spreadDrops_;  // slots the spread check drops at the next game frame (sv_spreadCheck 2)
     int frameLenMs_ = 50;
     int frameLateMs_ = 0;         // the coming frame's lateness against the server's schedule (frameLate)
     int64_t frameSeenTime_ = -1;  // the world time the frame places were last taken at

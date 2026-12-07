@@ -25,6 +25,9 @@
 // relay mode. The server's NETTRACE
 // counters (docs/debug-flags.md) are printed. The evenness checks (loopback, spike) leave out the second after each
 // stall of the machine (this process or the server descheduled, see kStallMs): on a busy machine they measured it.
+// IW2_LAG_SPREAD=1 (ctest mplag_spread, profile scanboth: the storms on both paths) is a run of its own: both fire
+// submachine guns from the hip; it fails when the server's spread check flags one of them or counts too few of their
+// shots (docs/spec/net.md section 13 "Spread check"). Every other run also fails on a flag.
 // IW2_LAG_HITMARK=1 (ctest mplag_hitmark, profile scan: the storms on the shooter's path) is another run: B taps a
 // self-loading rifle every 400 ms, sights up, at the walking A, who cannot die. It fails when B's hit marker comes late
 // after the press (kMaxMarkerP50 / kMaxMarkerP90), when the server held a command with the attack button, or when a
@@ -125,6 +128,8 @@ struct ServerProcess {
     std::map<std::string, int> trace;
     int shotsHeld = 0;       // `NETTRACE shot` lines of an attack press that waited in the command hold
     int64_t lateFrameMs = 0; // when a frame of the server more than kStallMs late was read
+    int spreadFlags = 0;     // clients the server's spread check flagged (docs/spec/net.md section 13 "Spread check")
+    std::map<std::string, std::string> spreadSums; // slot -> the last `NETTRACE spread` line of it
     void command(const std::string& l) {
         const std::string t = l + "\n";
         if (in >= 0) (void)!write(in, t.data(), t.size());
@@ -169,9 +174,18 @@ struct ServerProcess {
                 std::fprintf(log, "%s\n", l.c_str());
                 std::fflush(log);
             }
+            if (l.rfind("spread check: ", 0) == 0) {
+                ++spreadFlags;
+                std::printf("  server: %s\n", l.c_str());
+            }
             if (l.rfind("NETTRACE ", 0) == 0) {
                 const std::string kind = l.substr(9, l.find(' ', 9) - 9);
                 ++trace[kind];
+                if (kind == "spread") {
+                    const size_t at = l.find("slot="), sp = l.find(' ', at);
+                    if (at != std::string::npos && sp != std::string::npos) spreadSums[l.substr(at, sp - at)] = l.substr(sp + 1);
+                    continue;
+                }
                 if (kind == "shot" && l.find(", held") != std::string::npos) ++shotsHeld;
                 if (kind == "frame") { // IW2_NET_TRACE=2: a frame of the server that ran late (a stall of its process)
                     const auto at = l.find(" late=");
@@ -593,6 +607,9 @@ struct Run {
         // IW2_LAG_BSEMI: B takes the side's self-loading rifle (a shot per tap without the bolt's wait).
         else if (top.rfind("weapon_", 0) == 0 && c.name == "lagB" && std::getenv("IW2_LAG_BSEMI"))
             respondMenu(c, top == "weapon_german" ? "g43_mp" : top == "weapon_russian" ? "SVT40_mp" : "m1garand_mp");
+        // IW2_LAG_SMG: both take the side's submachine gun (many shots with a hip spread, for the spread check's run).
+        else if (top.rfind("weapon_", 0) == 0 && std::getenv("IW2_LAG_SMG"))
+            respondMenu(c, top == "weapon_german" ? "mp40_mp" : top == "weapon_russian" ? "ppsh_mp" : top == "weapon_british" ? "sten_mp" : "thompson_mp");
         else if (top.rfind("weapon_", 0) == 0) respondMenu(c, top == "weapon_german" ? "kar98k_mp" : top == "weapon_russian" ? "mosin_nagant_mp" : top == "weapon_british" ? "enfield_mp" : "m1garand_mp");
     }
 
@@ -1290,6 +1307,26 @@ bool runProfile(const fs::Vfs& vfs, const std::string& mainDir, const std::strin
             ok = false;
         }
     }
+    // The server's spread check: these clients send the views they have, so none of them may be flagged, whatever the
+    // path does to their commands (a result of every run).
+    for (const auto& [slot, sums] : server.spreadSums) std::printf("%s: spread check %s: %s\n", prof.name.c_str(), slot.c_str(), sums.c_str());
+    if (std::getenv("IW2_LAG_SPREAD")) {
+        // The spread check's run checks only that: both clients fired enough from the hip to be judged, and neither
+        // was flagged; its result replaces the others.
+        int judged = 0;
+        for (const auto& [slot, sums] : server.spreadSums)
+            if (const size_t at = sums.find("shots="); at != std::string::npos && std::atoi(sums.c_str() + at + 6) >= 64) ++judged;
+        if ((!ok && !clientDropped) || notJudged) std::printf("%s: (the movement checks above are not part of the spread check run's result)\n", prof.name.c_str());
+        ok = !clientDropped, notJudged = false;
+        if (judged < 2) {
+            std::printf("FAIL %s: fewer than 64 counted shots of a client\n", prof.name.c_str());
+            ok = false;
+        }
+    }
+    if (server.spreadFlags > 0) {
+        std::printf("FAIL %s: the server's spread check flagged a client (%d times)\n", prof.name.c_str(), server.spreadFlags);
+        ok = false;
+    }
     if (unjudged) *unjudged = notJudged;
     return ok;
 }
@@ -1311,6 +1348,13 @@ int main() {
         setenv("IW2_LAG_BTAP", "400", 0);
         setenv("IW2_MP_DEMIGOD", "lagA", 0);
         setenv("IW2_MP_PLACE", "lagA=1234,2433,111;lagB=1000,2233,111", 0);
+    }
+    // IW2_LAG_SPREAD: both clients fire submachine guns from the hip the whole run, A walking and B turned at A, and
+    // neither can die; the server's spread check must flag neither (docs/spec/net.md section 13 "Spread check").
+    if (std::getenv("IW2_LAG_SPREAD")) {
+        for (const char* on : {"IW2_LAG_BFIRE", "IW2_LAG_BAIM", "IW2_LAG_SMG"}) setenv(on, "1", 0);
+        setenv("IW2_LAG_AFIRE", "0", 0);
+        setenv("IW2_MP_DEMIGOD", "lagA;lagB", 0);
     }
     fs::Vfs vfs;
     vfs.mountDirectory(mainDir);

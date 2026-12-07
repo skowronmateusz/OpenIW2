@@ -2177,10 +2177,11 @@ server and the shooter's prediction must fire the same bullet. One function fire
   sequence). A deliberate deviation: without it the predicted impact is not the server's. Its price: the point is
   a function of two numbers the client sends, so a modified client could work out the spread point of a shot
   before it fires and aim against it, or pick the command time that gives the point it wants (a millisecond either
-  way is another point): for such a client the spread is gone. A server that wants the 1.3 behaviour only has to
-  stop seeding (`World::fireSpreadSeed`; there is no setting for it yet), and the prediction's impacts are then
-  its own again. Every other shooter (the host's own player, bots, turrets, single player) keeps the world's
-  sequence.
+  way is another point): for such a client the spread is gone. "The spread seed" below weighs the ways to close
+  this against what they cost, and "Spread check" is what the server does about it. A server that wants the 1.3
+  behaviour only has to stop seeding (`World::fireSpreadSeed`; there is no setting for it yet), and the
+  prediction's impacts are then its own again. Every other shooter (the host's own player, bots, turrets, single
+  player) keeps the world's sequence.
 Left out on both sides, so they stay in step: the four view-angle offsets, the aimed weapon's own angles, the view
 bob at the eye, the 8-unit floor and the damage's spread add (the server keeps no weapon-view state for a client).
 The sights a network client draws can therefore differ from its bullet by the gun kick and sway of an aimed weapon
@@ -2196,6 +2197,128 @@ degrees, which is how far apart the rule before put the two bullets (the server 
 kick, the client along its kicked gun). tests/test_netshot.cpp (the seed, the kicked view, the prediction's shot
 inputs and aim spread notes), tests/test_mpweaponevents.cpp (the server's shot follows the shot inputs, not the
 command's own angles; the same seed gives the same bullet).
+
+**The spread seed: what a client could do with it, and the options.** openiw2's own question; 1.3 has no shared seed.
+What 1.3 has: the spread point comes from the server process's random sequence, which takes nothing from any client
+and is never sent, and its client draws no impact of its own. A client learns the point of a shot from the impact
+event, after the bullet. (The sequence is no secret in the strict sense, it is a small generator and every impact
+shows two of its numbers, but which numbers a shot will get depends on everything else on the server that draws from
+it.) The recoil is another matter: the kick is the client's own on both engines, a modified client can cancel it, and
+1.3 could not stop that either. It is not a goal here.
+With the shared seed two things are open that 1.3 did not allow, both ending in bullets that go where the view points:
+- turning against the point. The shot of a command is fired along the view the command before left, and the client
+  makes both commands; it can work out the point of the coming shot and turn the earlier command's view the other way
+  by as much;
+- picking the point. The command's time is the client's to choose within the server's limits, and a millisecond
+  either way is another point. Of k times to choose from, the best point lies at 1 / (k + 1) of the spread on average;
+  the client can as well pick the point that lies towards its target.
+The rule behind every option: what a client knows of the point before the shot can be used; what it learns after the
+shot (the impact event tells it anyway) cannot. And the prediction draws its impact at the press. So a prediction that
+draws the server's point needs that point before the shot: predicted impacts that are the server's, and a point no
+client knows in advance, exclude each other.
+
+| option | closes it | hit marker | blood with the marker | the shooter's predicted world impacts | work |
+|---|---|---|---|---|---|
+| (a) a seed keyed with a secret of the server (per match or per life); the prediction draws without it and is put right by the impact event | yes | as now | as now (both are the server's events) | not the server's; putting them right means moving a mark that is drawn and a sound that was played | medium |
+| (b) the seed revealed after the shot (a number of the server in the next snapshot) | yes | as now | as now | as (a): the reveal comes after the press, and tells nothing the impact event does not | medium, and a field on the wire |
+| (c) commit and reveal (the server sends a hash of the seed first) | yes | as now | as now | as (a); it only proves to the client that the server kept to its seed, which nobody doubts | high |
+| (d) the seed given to the client after a delay | only when the delay ends after the shot, and then it is (b) | as now | as now | as (a) | medium |
+| (e) spread on the server alone, the client draws the server's impacts (what 1.3 does) | yes | as now | as now | they wait for the round trip, which "Bullet hit events" below set out to avoid | small |
+| (f) the prediction draws a point of its own sequence and keeps it | yes | as now | as now | drawn at the press, but not where the bullet went (measured below) | small |
+| (g) the seed stays; the server checks the shots against the views ("Spread check") | no: it finds the plain ways of using it, after the fact | as now | as now | as now | small |
+
+None of (a) to (f) touches the hit marker or the blood: both come from the server's events alone since "Bullet hit
+events". What they all give up is the predicted world impact being the bullet's. Measured for (f), which is also what
+(a) to (d) show until they correct (the client's prediction drawing from its own sequence, an mp40 magazine fired
+from the hip in the `ownShots` burst): the predicted and the server's bullet lie 2.4 degrees apart in the median, 4.3
+at the 90th percentile, 4.9 at most, against 0 with the shared seed; where they meet the world the two impacts are
+234 units apart in the median, 1001 at the 90th percentile and 2261 at most (two bullets a few degrees apart pass a
+corner on different sides). The bound is twice the spread angle: nothing for a rifle aimed at rest, up to 1 degree for
+an aimed submachine gun, up to 11 for a rifle or submachine gun fired from the hip at its widest. How it looks: the cloud of marks has the size it should have, and
+the shooter has nothing to hold a single mark against, except
+- a player inside the cone. The predicted bullet meets him and the server's does not: nothing at all is drawn for
+  that round (the prediction draws nothing at a player, and the server's world impact of an own shot is not
+  played). The other way round: a puff on the wall beside him, and his blood with the marker. It grows with the
+  range: in bursts of three or four rounds at a standing player, none of 35 rounds at 250 units, 1 of 35 at 300,
+  and 9 of 35 at 1300 (of the 20 rounds there in which either bullet passed through a box of the player's size);
+  with independent points it cannot pass half of the rounds;
+- the killcam and every other player, who see the server's impacts;
+- a shot through a gap or past an edge, where the mark says the bullet stopped and the kill says it did not.
+That is a visible change for fire from the hip at a player some way off, small beside the marker and the blood
+staying right, but not nothing: none of (a) to (f) is free. Decision: the seed stays as it is and the server checks
+(g). (f) is a change of one line in `netgame::fireShot` (the prediction sets no seed), and (e) the way back to what
+1.3 does, should the check ever show the seed being used in earnest.
+
+**Spread check (server).** openiw2's own (`netgame::SpreadCheck`, src/netgame/spreadcheck.cpp; per network client in
+`WorldGame::clientThink`). The server has, for every bullet of a network client's hand weapon, the seed and so the
+point of the disc (its direction and its distance from the middle) and the spread angle, and it has the view every
+command of the client left. It keeps four tests per client, the first on the points alone, the other three sums on
+the points against the views:
+- radius: how the points' distances from the middle (0 to 1) are spread, against the even spread chance gives them:
+  the largest gap, at 32 steps, between the part of the points within a distance and that distance. A client that
+  picks its command times by their points has too many near the middle, or near whatever it picks them for;
+- step: the turn of the view in the last command before the shot's view (the view the shot is fired along against
+  the one before it);
+- lead: the turn of the view over the last 100 ms or more before the shot's view (against the newest view at least
+  that far back, not more than 400 ms; one view every 5 ms is kept);
+- burst: the turn of the view since the shot before, when that was not more than 300 ms ago.
+For the three turns the term is the cosine of the angle between the turn of the view and the opposite of the turn the
+spread point gives the bullet (pitch, and yaw across the view; `netgame::spreadTurn`), 1 when the view went exactly
+against the point. A turn larger than the point could account for counts by the part of it the point's size is (a
+turn of 5 degrees says little about a point of half a degree); a turn below 0.02 degrees has no direction and is left
+out, as is a shot with less than 0.1 degrees of spread, which has nothing to gain.
+Why this cannot accuse a player who does not use the seed: for such a client the direction of the point is even
+around the disc and has nothing to do with anything the client sent before the shot (the point is a mix of the
+command's time; the player cannot know it; and what a player does after seeing where a bullet went is in the views
+after that shot, which no sum of that shot reads). So each cosine has the mean 0 and the variance one half times its
+weight squared, whatever the player was doing with the view: turning, strafing, pulling the recoil down, walking the
+fire onto a target, with commands lost, late or sent twice on the way (the server counts the commands it ran). The
+distances are even between 0 and 1. Each test is taken over the newest 128 counted shots and over all since the
+client's last flag. A sum is divided by its standard deviation; for a sum of independent terms of this kind with
+weights fixed beforehand the chance of z deviations or more is at most exp(-z^2 / 2), and about that when the weights
+come from the earlier views, as here. The radius test is put on the same scale: twice the root of the count times
+the gap, which chance takes past z with at most 2 exp(-z^2 / 2). The limit is 7, with at least 16 shots counted:
+about 2.3e-11 for one look at a sum and 4.6e-11 at the gap, eight looks per shot (four tests, two spans), so about
+one false flag in four thousand million shots. Only a turn against the point counts for the three sums: a view that
+turns with the point gains nothing.
+What happens: the dvar `sv_spreadCheck` (0 off, 1 the default, 2). With 1 a flagged client is logged (`spread check:
+client <slot> (<name>) flagged, test <name>: ...`, with the deviations and the shots of both spans) and that test
+starts again; with 2 the server also drops it with the kick's reason at the next game frame, where it has a hook for
+it (`WorldGame::dropClient`: the dedicated server; a listen server logs only). The default only logs: the check costs
+nothing and changes nothing a client gets, so it can always run, but a flag rests on the server's shot rule having no
+tie between the point and the earlier views, which later changes to that rule have to keep true; a mistake there
+should fill a log, not empty a server. Whether to drop is the administrator's call. `IW2_NET_TRACE` prints the sums
+every 16 counted shots (docs/debug-flags.md).
+How fast, on made-up clients over an honest player's view (tests/test_spreadcheck.cpp; counted shots to the flag,
+median of 40 runs): the view turned against the point in the last command 32, for half of the shots 120, in every
+command against the next command's point 73, held since the shot before 142, eased in over 80 ms 111; the command
+time picked from 8 candidates 26, from 4 50, from 2 184, and from 8 with the nearest and the farthest point in turn
+(the mean distance as chance has it) 226. On real connections (tests/test_mpnetcombat.cpp
+`spreadCheckRuns`): the client that turns every command's view against the point fires an mp40 with a median of
+0.07 degrees between bullet and meant view where the honest one has 2.1, and is flagged after 96 to 160 shots,
+three to five magazines, from run to run (the recoil's kick is in the same views and turns them more than the points
+do); the one that picks its command time from six is flagged in its third magazine.
+Limits. The check finds, it does not prevent: a client keeps what it gained until the flag. Its tests are in the
+source, and a client written against them gets through: one that uses the seed for a small part of its shots takes
+long to find; one that picks a point near the middle for the shots that matter and far points for the rest, in the
+proportions chance would give, has distances no test of the distances alone can tell from chance, and so has one
+that picks points towards its target (the server would have to compare the points with the directions of the
+targets, or fire each shot again with fresh points and compare the hits; not done). The view held against the point is the hardest of
+the turns to tell from a player's own (one made-up run in forty got through four minutes). A client's mounted gun,
+the bots and the host's own player draw from the world's sequence, where there is no seed to use, and are not
+checked. Cancelling the recoil is not looked at.
+Tests: tests/test_spreadcheck.cpp (no game data: the point and its turn; what is counted and what is not; 600
+made-up honest sessions of two minutes, 385471 shots, with still, turning, pulling and correcting views and storms
+that lose commands, and 800000 shots at the even cadences of a held trigger: no flag, no test beyond 5.0; at those
+cadences a point's direction says nothing about the three before it, so a player who turns against the bullet he saw
+is not taken for one who turns against the coming one; the nine kinds of use above, each flagged),
+tests/test_mpnetcombat.cpp (`spreadCheckRuns`: with the dvar at 0 nothing is counted; an honest client's six
+magazines, turning and strafing, pulling down and still, are not flagged; the two clients above are, and the second
+is dropped with the dvar at 2), tests/test_mpweaponevents.cpp (the shot tells its seed and angle, the server's weapon
+keeps them per command, and the view turned by `spreadTurn` points along the real bullet within 0.2 degrees),
+tests/test_mplag.cpp (every run fails when the server flags one of its clients: they send the views they have, on
+paths that hold, lose and repeat their commands; the run `mplag_spread` has both fire submachine guns from the hip
+with the storms on both paths and needs 64 counted shots of each).
 
 **Entity events.** Event numbers are indices of the event-name table at 0x8183da0 (pointers to the names, in order):
 0x92 no ammo, 0x96 reload, 0x97 reload from empty, 0x9a raise, 0x9b put away, 0x9e fire, 0xa0 fire (last shot),

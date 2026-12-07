@@ -148,6 +148,8 @@ a bad password): only the natural values differ (ping, addresses, challenges).
 
 openiw2 adds the dvar `sv_snaps` (default 60, 20 to 100, read when the server starts; not a server-info cvar): the
 snapshots a second offered to clients that ask for them (docs/spec/net.md section 10 "Snapshot rate").
+It also adds `sv_spreadCheck` (default 1; not a server-info cvar): 0 switches the server's check of its clients' shots
+against their views off, 1 logs a flagged client, 2 also drops it (docs/spec/net.md section 13 "Spread check").
 
 ## 4. Remote console (0x8097188)
 

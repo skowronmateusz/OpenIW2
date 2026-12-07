@@ -18,6 +18,7 @@
 #include "game/world.h"
 #include "netgame/netcombat.h"
 #include "netgame/netshot.h"
+#include "netgame/spreadcheck.h"
 
 namespace {
 
@@ -192,6 +193,36 @@ int main() {
                 for (size_t k : {size_t(0), size_t(4), size_t(5)}) CHECK(angleBetween(flight(fired[k]), view) <= 5.5f + 0.01f); // hipSpreadMax
             }
             CHECK(w.fireSpreadSeed == -1 && !w.firePredicted); // both are one shot's
+            // What the server's spread check reads (docs/spec/net.md section 13 "Spread check"): the shot tells its seed
+            // and spread angle, the server's weapon keeps those of a command's bullets, and the point and turn the check
+            // works out from them are the bullet's: the view turned by spreadTurn points along the bullet.
+            float worst = 0;
+            for (int k = 0; k < 200; ++k) {
+                const netgame::ShotAim aim{-35.0f + float(k % 15) * 5.0f, float(k * 37 % 360), float(k % 4) * 85.0f, 0.0f};
+                fired.clear();
+                netgame::ShotSpread told;
+                (void)netgame::fireShot(w, *e, "kar98k_mp", ps, aim, 200000 + k * 13, k % 2, false, 0.0f, false, &told);
+                CHECK(fired.size() == 1 && told.seed == netgame::shotSpreadSeed(200000 + k * 13, k % 2));
+                CHECK(std::fabs(told.degrees - w.weaponFireSpread("kar98k_mp", ps.viewHeight, aim.aimSpread, 0.0f)) < 1e-4f);
+                if (fired.size() != 1) break;
+                const auto o = netgame::spreadTurn(netgame::spreadDiscPoint(told.seed), told.degrees);
+                const float pr = (aim.pitch + o[0]) * float(M_PI) / 180.0f;
+                const float yr = (aim.yaw + o[1] / std::cos(aim.pitch * float(M_PI) / 180.0f)) * float(M_PI) / 180.0f;
+                worst = std::max(worst, angleBetween(flight(fired[0]), {std::cos(pr) * std::cos(yr), std::cos(pr) * std::sin(yr), -std::sin(pr)}));
+            }
+            std::cout << "spread turn against the bullets: at most " << worst << " deg off\n";
+            CHECK(worst < 0.2f); // of up to 5.5 degrees of spread; the rest is the small-angle form
+            cmd.buttons = int(game::Button::Attack);
+            for (int i = 0; i < 4 && nc.firedSpreads().empty(); ++i) {
+                cmd.serverTime = (t += 50);
+                nc.think(w, slot, cmd, ps, 50, "kar98k_mp", along, cmd.serverTime);
+                if (!nc.firedSpreads().empty()) CHECK(nc.firedSpreads()[0].seed == netgame::shotSpreadSeed(cmd.serverTime, 0) && nc.firedSpreads()[0].degrees > 1.0f);
+            }
+            CHECK(nc.firedSpreads().size() == 1);
+            cmd.buttons = 0;
+            cmd.serverTime = (t += 50);
+            nc.think(w, slot, cmd, ps, 50, "kar98k_mp", along, cmd.serverTime);
+            CHECK(nc.firedSpreads().empty()); // a think's own
         }
         w.firedBulletLog = nullptr;
     }

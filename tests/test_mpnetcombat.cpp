@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <functional>
+#include <array>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -35,6 +37,7 @@
 #include "netgame/netmove.h"
 #include "netgame/netshot.h"
 #include "netgame/remoteview.h"
+#include "netgame/spreadcheck.h"
 #include "netgame/weaponselect.h"
 #include "netgame/worldgame.h"
 
@@ -1215,6 +1218,14 @@ struct Shooter {
     int markersWithoutBlood = 0;
     int predictedFlesh = 0;      // flesh impacts drawn by the prediction itself
     int64_t markerStart = -1;    // the server time the hit marker's fade last started at
+    // A client that uses the spread seed (docs/spec/net.md section 13 "Spread check"): Against turns the view of every
+    // command against the point a shot of its next command would get; Pick takes, of the six milliseconds from its
+    // clock's time on, the command time whose point lies nearest the middle.
+    enum class SeedUse { None, Against, Pick };
+    SeedUse seedUse = SeedUse::None;
+    int sentTime = 0, plannedTime = 0;
+    std::array<float, 2> meant{};                 // the view the last command would have carried without the turn
+    std::vector<std::array<float, 2>> meantAim;   // per predicted shot: the view its player meant it to be fired along
 
     Shooter(net::GameClient& client, fs::Vfs& files) : gc(client), vfs(files), view(files, "mp_toujane", true) {
         view.vm().setLoopGuardIterations(200000u);
@@ -1338,9 +1349,31 @@ struct Shooter {
                 weaponByte = wi;
                 break;
             }
-        const auto kv = netgame::kickedView(pitch, yaw, recoil.viewKick());
+        auto kv = netgame::kickedView(pitch, yaw, recoil.viewKick());
         const float carried = angleBetween(viewForward(pitch, yaw), viewForward(kv[0], kv[1]));
-        const net::UserCmd uv = netgame::makeUserCmd(gc.commandTime(now), buttons, forward, right, kv[0], kv[1], weaponByte);
+        int commandTime = gc.commandTime(now);
+        const std::array<float, 2> meantBefore = meant;  // the shot of this command is fired along the view before it
+        meant = kv;
+        if (seedUse != SeedUse::None) {
+            if (plannedTime > sentTime) commandTime = plannedTime;
+            commandTime = std::max(commandTime, sentTime + 1);
+            plannedTime = 0;
+            if (seedUse == SeedUse::Pick) {
+                int best = commandTime;
+                for (int k = 1; k < 6; ++k)
+                    if (netgame::spreadDiscPoint(netgame::shotSpreadSeed(commandTime + k, 0)).radius <
+                        netgame::spreadDiscPoint(netgame::shotSpreadSeed(best, 0)).radius)
+                        best = commandTime + k;
+                commandTime = best;
+            } else {
+                plannedTime = commandTime + 10;  // its next frame's command
+                const float deg = view.weaponFireSpread(pweapon.name(), ps.viewHeight, ps.aimSpread, pweapon.adsFrac());
+                const auto o = netgame::spreadTurn(netgame::spreadDiscPoint(netgame::shotSpreadSeed(plannedTime, 0)), deg);
+                kv = {kv[0] - o[0], kv[1] - o[1] / std::cos(kv[0] * float(M_PI) / 180.0f)};
+            }
+        }
+        sentTime = commandTime;
+        const net::UserCmd uv = netgame::makeUserCmd(commandTime, buttons, forward, right, kv[0], kv[1], weaponByte);
         gc.sendCommand(last ? netgame::viewCommand(uv, last->ps) : uv, now);
         bool dead = true;
         if (last) {
@@ -1402,6 +1435,7 @@ struct Shooter {
             const auto push = netgame::fireShot(view, *pl, pweapon.name(), ps, predictor.shotAim(), cmd->serverTime, i, lastShot, pweapon.adsFrac(), true);
             for (size_t k = 0; k < 3; ++k) ps.velocity[k] -= push[k];
             sentKick.push_back(carried);
+            meantAim.push_back(meantBefore);
         }
         predictedFlesh += view.stats.fleshImpacts - flesh;
         if (cmd && !wi.dead) predictor.noteAimSpread(cmd->serverTime, ps.aimSpread);
@@ -1627,6 +1661,173 @@ void ownShots(fs::Vfs& vfs) {
     for (const auto& e : g.host.vm().errors()) std::cerr << "own shots script error: " << e << "\n";
 }
 
+// The server's spread check on real connections (docs/spec/net.md section 13 "Spread check"): a client run as iw2view
+// runs one is never flagged, whatever it does with its view while it fires; one that turns its commands' views against
+// the coming spread point, or picks its command times by their points, fires without spread and is flagged within a
+// few magazines, and dropped when the server is set to.
+void spreadCheckRuns(fs::Vfs& vfs) {
+    Game g(vfs, "dm");
+    g.host.mpAutoJoin(0);
+    if (!g.open()) {
+        std::cerr << "cannot open a UDP port\n";
+        ++failures;
+        return;
+    }
+    const int a = g.connect("alpha");
+    CHECK(a > 0);
+    if (a <= 0) return;
+    g.host.mpAutoJoin(a, "mp40_mp", "axis");
+    for (int i = 0; i < 10; ++i) g.frame();
+    Shooter sh(*g.clients[0], vfs);
+    g.external = 0;
+    std::vector<World::FiredBullet> served;
+    g.host.firedBulletLog = &served;
+    const auto idle = [&] {
+        sh.buttons = 0;
+        sh.forward = sh.right = 0;
+    };
+    for (int i = 0; i < 60; ++i) stepShooter(g, sh, idle);
+    Entity* ae = g.host.mpClientEntity(a);
+    CHECK(ae && field(ae, "sessionstate") == "playing" && sh.pweapon.name() == "mp40_mp");
+    if (!ae) return;
+    const int slot = g.slotOf(a);
+    const netgame::SpreadCheck* check = g.game.spreadCheck(slot);
+    CHECK(check != nullptr);
+    if (!check) return;
+    using netgame::SpreadCheck;
+
+    // One magazine fired with `input`, the next one loaded after it. Returns how far the server's bullets went from the
+    // views the player meant them to be fired along: the median and the widest angle, degrees.
+    struct Spread { float median = 0, widest = 0; int bullets = 0; };
+    int frames = 0;
+    const auto magazine = [&](const std::function<void()>& input) {
+        const size_t served0 = served.size(), fired0 = sh.bullets.size();
+        frames = 0;
+        if (Entity* e = g.host.mpClientEntity(a))  // the stock never runs out
+            for (auto& [name, rounds] : g.host.inventory(*e).ammo) rounds = std::max(rounds, 96);
+        for (int i = 0; i < 120 && sh.pweapon.clip() > 0; ++i) stepShooter(g, sh, input);
+        for (int i = 0; i < 80; ++i) stepShooter(g, sh, idle);
+        std::map<int64_t, const World::FiredBullet*> bySeed;
+        for (size_t i = served0; i < served.size(); ++i)
+            if (served[i].shooter == ae->number) bySeed[served[i].seed] = &served[i];
+        std::vector<float> off;
+        for (size_t i = fired0; i < sh.bullets.size(); ++i) {
+            const auto it = bySeed.find(sh.bullets[i].seed);
+            if (it == bySeed.end()) continue;
+            const World::FiredBullet& b = *it->second;
+            off.push_back(angleBetween(viewForward(sh.meantAim[i][0], sh.meantAim[i][1]), {b.end[0] - b.start[0], b.end[1] - b.start[1], b.end[2] - b.start[2]}));
+        }
+        std::sort(off.begin(), off.end());
+        return off.empty() ? Spread{} : Spread{off[off.size() / 2], off.back(), int(off.size())};
+    };
+    const float yaw0 = sh.yaw;
+    const auto turning = [&] {  // the burst of ownShots: a turn of 20 degrees a second, a strafe for a part of it
+        ++frames;
+        sh.buttons = game::Button::Attack;
+        sh.yaw = yaw0 + 0.2f * float(frames);
+        sh.pitch = 5.0f * std::sin(float(frames) * 0.02f);
+        sh.forward = 0;
+        sh.right = frames > 120 && frames < 260 ? 1.0f : 0.0f;
+    };
+    const auto pulling = [&] {  // the sights pulled down against the recoil, with a hand that is not steady
+        ++frames;
+        sh.buttons = game::Button::Attack;
+        sh.pitch = std::min(20.0f, 0.03f * float(frames)) + 0.4f * std::sin(float(frames) * 0.31f);
+        sh.yaw = yaw0 + 0.6f * std::sin(float(frames) * 0.17f);
+        sh.forward = sh.right = 0;
+    };
+    const auto steady = [&] {  // a still view
+        ++frames;
+        sh.buttons = game::Button::Attack;
+        sh.pitch = 2.0f;
+        sh.yaw = yaw0 + 30.0f;
+        sh.forward = sh.right = 0;
+    };
+    const auto widest = [&] {
+        float w = 0;
+        for (int t = 0; t < SpreadCheck::kTests; ++t) {
+            const SpreadCheck::Stat st = check->stat(t);
+            w = std::max({w, st.z, st.zAll});
+        }
+        return w;
+    };
+
+    // 0. Switched off: nothing is counted.
+    g.host.cvars["sv_spreadCheck"] = "0";
+    (void)magazine(turning);
+    CHECK(check->shots() == 0);
+    g.host.cvars["sv_spreadCheck"] = "1";
+
+    // 1. The honest client: six magazines, turning and strafing, pulling down, holding still. Never flagged; its
+    //    bullets have the weapon's spread.
+    Spread honest;
+    for (int m = 0; m < 6; ++m) {
+        const Spread sp = magazine(m % 3 == 0 ? std::function<void()>(turning) : m % 3 == 1 ? std::function<void()>(pulling) : std::function<void()>(steady));
+        honest.median = std::max(honest.median, sp.median);
+        honest.widest = std::max(honest.widest, sp.widest);
+        honest.bullets += sp.bullets;
+    }
+    std::cout << "honest client: " << check->shots() << " shots counted, " << check->flags() << " flags, widest sum " << widest() << " (limit "
+              << SpreadCheck::kFlagZ << "); its bullets up to " << honest.widest << " deg from the view (median of a magazine up to " << honest.median
+              << ")\n";
+    CHECK(check->shots() >= 150 && honest.bullets >= 150);
+    CHECK(check->flags() == 0);
+    CHECK(widest() < SpreadCheck::kFlagZ);
+    CHECK(honest.widest > 2.0f);
+
+    // 2. The view turned against the coming point: the bullets go where the player's view points, and the turns give
+    //    the client away.
+    {
+        sh.seedUse = Shooter::SeedUse::Against;
+        const int shots0 = check->shots();
+        Spread used;
+        int magazines = 0;
+        while (check->flags() == 0 && magazines < 10) {
+            const Spread sp = magazine(turning);
+            used.median = std::max(used.median, sp.median);
+            used.widest = std::max(used.widest, sp.widest);
+            ++magazines;
+        }
+        std::cout << "view against the point: flagged after " << check->shots() - shots0 << " shots (" << magazines << " magazines); its bullets up to "
+                  << used.widest << " deg from the meant view (median up to " << used.median << ")\n";
+        // (The recoil's kick is in the same views and turns them more than the points do: it takes a few magazines.)
+        CHECK(check->flags() == 1);
+        CHECK(magazines <= 8);
+        CHECK(used.median < 0.25f * honest.median);
+        sh.seedUse = Shooter::SeedUse::None;
+    }
+
+    // 3. The command time picked by its point: the points lie near the middle. With sv_spreadCheck 2 the flagged client
+    //    is dropped at the next game frame.
+    {
+        std::vector<int> dropped;
+        g.game.dropClient = [&](int s, const std::string& reason) {
+            dropped.push_back(s);
+            g.server.dropClient(s, reason);
+        };
+        g.host.cvars["sv_spreadCheck"] = "2";
+        sh.seedUse = Shooter::SeedUse::Pick;
+        const int shots0 = check->shots(), flags0 = check->flags();
+        Spread used;
+        int magazines = 0, shots = 0;
+        while (dropped.empty() && magazines < 6) {
+            const Spread sp = magazine(steady);
+            used.median = std::max(used.median, sp.median);
+            ++magazines;
+            if (const netgame::SpreadCheck* c = g.game.spreadCheck(slot)) shots = c->shots() - shots0;
+            else break;
+        }
+        std::cout << "command time picked: dropped after " << magazines << " magazines (" << shots << " shots counted before the last); its bullets' median up to "
+                  << used.median << " deg from the meant view\n";
+        CHECK(dropped.size() == 1 && dropped[0] == slot);
+        CHECK(magazines <= 4);
+        CHECK(g.game.spreadCheck(slot) == nullptr || g.game.spreadCheck(slot)->flags() > flags0);
+        CHECK(used.median < 0.5f * honest.median);
+        CHECK(g.game.slots().count(slot) == 0);
+    }
+    for (const auto& e : g.host.vm().errors()) std::cerr << "spread check script error: " << e << "\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1642,6 +1843,7 @@ int main(int argc, char** argv) {
     if (only.empty() || only == "sd") sd(vfs);
     if (only.empty() || only == "hints") dmHints(vfs);
     if (only.empty() || only == "shots") ownShots(vfs);
+    if (only.empty() || only == "check") spreadCheckRuns(vfs);
     if (failures) std::cerr << failures << " check(s) failed\n";
     else std::cout << "mpnetcombat: ok\n";
     return failures ? 1 : 0;

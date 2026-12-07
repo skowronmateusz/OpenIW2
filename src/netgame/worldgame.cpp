@@ -824,6 +824,29 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
     }
     shotAim.eyeYaw = inputFromUsercmd(cmd).yaw; // the eye leans along this command's view (with the prone yaw cap applied above)
     if (!onTurret) m.combat->think(*w_, it->second, cmd, m.ps, usercmdMsec(prevTime, cmd.serverTime), cmdWeapon, shotAim, sent.serverTime);
+    // The spread check (docs/spec/net.md section 13 "Spread check"): the points of this command's bullets against the
+    // views of the commands before it.
+    if (const int mode = onTurret ? 0 : int(w_->cvarFloat("sv_spreadCheck", 1.0f)); mode > 0) {
+        for (const ShotSpread& sp : m.combat->firedSpreads()) {
+            const int test = m.spreadCheck.shot(cmd.serverTime, sp.seed, sp.degrees);
+            if (test < 0) continue;
+            const SpreadCheck::Stat st = m.spreadCheck.flagged();
+            const Entity* who = w_->mpClientEntity(it->second);
+            std::printf("spread check: client %d (%s) flagged, test %s: %.1f deviations over the last %d shots, %.1f over %d%s\n", slot,
+                        who ? who->obj->get("name").toString().c_str() : "", SpreadCheck::name(test), double(st.z), st.n, double(st.zAll),
+                        st.nAll, mode >= 2 && dropClient ? "; dropped" : "");
+            std::fflush(stdout);
+            if (mode >= 2 && dropClient) spreadDrops_.push_back(slot);
+        }
+        if (netTrace && !m.combat->firedSpreads().empty() && m.spreadCheck.shots() % 16 == 0 && m.spreadCheck.shots() > 0) {
+            const auto z = [&](int t) { return m.spreadCheck.stat(t); };
+            log::tracef("net", "NETTRACE spread slot=%d shots=%d radius=%.2f/%.2f step=%.2f/%.2f (%d) lead=%.2f/%.2f (%d) burst=%.2f/%.2f (%d)\n",
+                        slot, m.spreadCheck.shots(), double(z(SpreadCheck::Radius).z), double(z(SpreadCheck::Radius).zAll),
+                        double(z(SpreadCheck::Step).z), double(z(SpreadCheck::Step).zAll), z(SpreadCheck::Step).nAll,
+                        double(z(SpreadCheck::Lead).z), double(z(SpreadCheck::Lead).zAll), z(SpreadCheck::Lead).nAll,
+                        double(z(SpreadCheck::Burst).z), double(z(SpreadCheck::Burst).zAll), z(SpreadCheck::Burst).nAll);
+        }
+    }
     // A script's weapon change goes to the client as the selection command (docs/spec/net.md section 10 "Weapon
     // selection"; switchToWeapon 0x80fa1b6 -> 0x8120e0a).
     if (const std::string sel = m.combat->takeScriptedSelect(); !sel.empty() && sendCommand)
@@ -860,6 +883,7 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         m.viewPitch = in.pitch;
         m.viewYaw = in.yaw;
     }
+    m.spreadCheck.view(cmd.serverTime, m.viewPitch, m.viewYaw);
     // A prone body lies along its body yaw, not the view (the leg direction of MP exe 0x515c30), so its hit boxes stay
     // where the body check put them. TODO(spec): the separate leg and torso yaws of the player animation.
     // A gunner faces as his turret pose does (the turret think, docs/spec/mp-players.md "The gunner's place").
@@ -888,6 +912,11 @@ const NetCombat* WorldGame::combat(int slot) const {
     return it == moves_.end() ? nullptr : it->second.combat.get();
 }
 
+const SpreadCheck* WorldGame::spreadCheck(int slot) const {
+    auto it = moves_.find(slot);
+    return it == moves_.end() ? nullptr : &it->second.spreadCheck;
+}
+
 void WorldGame::clientDisconnect(int slot) {
     auto it = mp_.find(slot);
     if (it == mp_.end()) return;
@@ -904,6 +933,9 @@ void WorldGame::clientDisconnect(int slot) {
 }
 
 void WorldGame::runFrame(int frameMs) {
+    // The clients the spread check drops (sv_spreadCheck 2): here, not in the middle of their own command.
+    for (const int slot : std::exchange(spreadDrops_, {}))
+        if (dropClient && mp_.count(slot)) dropClient(slot, "EXE_PLAYERKICKED");
     if (clientPing)
         for (const auto& [slot, client] : mp_) w_->mpSetClientPing(client, clientPing(slot));
     // The network clients' places for the snapshots of this frame (docs/spec/net.md section 10 "Player positions in a

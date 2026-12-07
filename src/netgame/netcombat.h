@@ -17,6 +17,7 @@
 #include "game/pmove.h"
 #include "net/gameclient.h"
 #include "netgame/netmove.h"
+#include "netgame/netshot.h"
 
 namespace iw2::game {
 class World;
@@ -133,6 +134,8 @@ public:
     const game::PlayerWeapon& weapon() const { return weapon_; }
     const EventRing& ring() const { return ring_; }
     int shots() const { return shots_; }  // total shots fired (tests)
+    // The spread of the bullets the last think fired, in their order (netgame::ShotSpread), for the owner's spread check.
+    const std::vector<ShotSpread>& firedSpreads() const { return firedSpreads_; }
     // The weapon a script selected for this playing client since the last call (switchtoweapon, a pickup, the spawn
     // weapon: a `$weapon` the weapon step did not write), empty when none. The server tells the client with the
     // command `a <index>` (docs/spec/net.md section 10 "Weapon selection").
@@ -153,6 +156,7 @@ private:
     uint32_t oldButtons_ = 0;
     EventRing ring_;
     int shots_ = 0;
+    std::vector<ShotSpread> firedSpreads_;
     int statePrev_ = 0; // the weapon state after the previous think (the offhand prepare event is the entry into 13)
 };
 

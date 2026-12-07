@@ -355,6 +355,12 @@ loaded without any and has no cached graph, the graph is generated in the backgr
   and jump. A server on a cable avoids it.
 - No CD key, no PunkBuster and no master server: the server is never listed on the internet, and nothing is
   reported anywhere.
+- Spread check. The server compares where the random spread sent each player's bullets with how that player's view
+  turned just before each shot. A modified game that cancels the spread by aiming against it, or by choosing its
+  moments, shows up in that comparison after a few magazines; an ordinary player never does, whatever the
+  connection. A found player is written to the server's output and log as `spread check: client <n> (<name>)
+  flagged, ...`. `set sv_spreadCheck 2` also kicks the player; `set sv_spreadCheck 0` turns the check off; the
+  default 1 only reports. It adds no delay and sends nothing extra to the players.
 
 ## Dedicated server from the menu
 

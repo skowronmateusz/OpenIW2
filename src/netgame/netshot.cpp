@@ -26,7 +26,8 @@ int64_t shotSpreadSeed(int commandTime, int shot) {
 }
 
 std::array<float, 3> fireShot(game::World& w, game::Entity& shooter, const std::string& weapon, const game::PlayerState& ps,
-                              const ShotAim& aim, int commandTime, int shot, bool lastShot, float adsFrac, bool predicted) {
+                              const ShotAim& aim, int commandTime, int shot, bool lastShot, float adsFrac, bool predicted,
+                              ShotSpread* note) {
     // The muzzle is the eye (0x81207ec -> 0x80f8916): the origin raised by the view height, plus the lean offset.
     const auto lean = game::leanOffset(aim.eyeYaw, ps.lean);
     const game::Vec3 eye{ps.origin[0] + lean[0], ps.origin[1] + lean[1], ps.origin[2] + ps.viewHeight + lean[2]};
@@ -41,6 +42,7 @@ std::array<float, 3> fireShot(game::World& w, game::Entity& shooter, const std::
         }
     } scope{w};
     w.fireSpreadSeed = shotSpreadSeed(commandTime, shot);
+    if (note) *note = {w.fireSpreadSeed, spread};
     w.firePredicted = predicted;
     return w.clientFire(shooter, eye, forward, lastShot, spread);
 }

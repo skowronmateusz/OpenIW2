@@ -248,6 +248,7 @@ bool PredictedWeapon::snapshot(const PsFields& server, const std::string& server
 void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::PlayerState& ps, int msec,
                       const std::string& cmdWeapon, const ShotAim& aim, int commandTime) {
     wire(w, client);
+    firedSpreads_.clear();
     Entity* e = w.mpClientEntity(client);
     if (!e) return;
     const uint32_t buttons = static_cast<uint32_t>(cmd.buttons);
@@ -332,7 +333,9 @@ void NetCombat::think(World& w, int client, const net::UserCmd& cmd, game::Playe
         w.fireAntilagFine = antilagFine;
         // The same shot as the client's prediction of it: along the view of the command before, from this command's eye,
         // with the spread angle of the scale before the move and the spread point of the command's time.
-        const game::Vec3 kick = fireShot(w, *e, wn, ps, aim, commandTime, i, last, weapon_.adsFrac(), false);
+        ShotSpread spread;
+        const game::Vec3 kick = fireShot(w, *e, wn, ps, aim, commandTime, i, last, weapon_.adsFrac(), false, &spread);
+        firedSpreads_.push_back(spread);
         w.fireAntilagTime = -1;
         w.fireAntilagFine = false;
         for (int k = 0; k < 3; ++k) ps.velocity[size_t(k)] -= kick[size_t(k)];
