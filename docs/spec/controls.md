@@ -88,6 +88,11 @@ Test: tests/test_profilekeys.cpp (ctest `profilekeys`, and `profilekeys_world` w
   `+gostand` presses its own button; standing it also presses jump, otherwise it sets stand. `+moveup` steps up
   one stance (prone → crouch → stand) and jumps only when standing.
 - `toggleads` flips a flag, `leaveads` clears it; the flag is cleared at map load (0x40e821).
+- Aim latch across a life (network client): the flag is the client's, not the weapon's, and survives a death, the
+  intermission and a round restart. The port drops it when the received player state goes from a non-playing move type
+  (spectator 4, intermission 5, dead 6/7, or none yet) to the playing one, so a new life starts out of the aim whatever
+  weapon is picked; a held `+speed` key is not a latch and keeps the aim. TODO(spec): the original is only known to clear
+  it at map load; whether it clears it at a death or a round restart is not confirmed.
 - `weapnext` / `weapprev` (cgame 0x4b6fd0 / 0x4b7030 → 0x4b7410): select the weapon in the other of the two weapon
   slots (primary, primaryb) when it has one; rounds do not count (both commands pass 0). Ignored while `cl_paused` is set, with
   pm_flags 0x8000, in a vehicle (0x20000), and sooner than `cg_weaponCycleDelay` ms (int, default 0, archived) after the last

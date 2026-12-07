@@ -76,6 +76,7 @@
 #include "netgame/ambientconfig.h"
 #include "netgame/consoleview.h"
 #include "netgame/dedicated.h"
+#include "netgame/adsreset.h"
 #include "netgame/remoteview.h"
 #include "netgame/worldgame.h"
 #include "net/server.h"
@@ -7222,6 +7223,7 @@ int main(int argc, char** argv) {
         netgame::PredictedWeapon netPredictedWeapon; // network game: own weapon, counters and shots (docs/spec/net.md section 10)
         netgame::PredictedTurret netPredictedTurret; // network game: own map-turret fire (docs/spec/net.md section 10)
         int netWeaponSnapshot = -1; // the snapshot message the predicted weapon was last compared with
+        netgame::AdsSpawnReset netAdsReset;
         std::pair<const net::GameClient*, int> netPredictorFor{nullptr, -1}; // the connection and gamestate it belongs to
         int64_t netDrawNowMs = 0; // the client time of the last prediction (correction decay)
         bool breathWeapon = false; // the equipped weapon has a scope reticle and is not an item (hold-breath weapons, 0x4dd350)
@@ -12953,6 +12955,7 @@ int main(int argc, char** argv) {
             // This frame's usercmd buttons from the bound commands (CL_CmdButtons); weapon states 0x13 / 0x14 force aim.
             // freezecontrols (client +0x8630 → pm_flags 0x8000) and an open menu: no movement or button commands.
             const bool controlsBlocked = (!frontStack.empty() && !menuBypassesInput()) || netControlsFrozen || (world && world->controlsFrozen());
+            if (netClient && netClient->latest() && netAdsReset.update(netgame::readPs(netClient->latest()->ps).pmType)) input.clearAds();
             uint32_t buttons = controlsBlocked ? input.stanceButtons() : input.buttons(inVehicle, pweapon.stateNumber() == 0x13 || pweapon.stateNumber() == 0x14);
             if (static const bool wt = std::getenv("IW2_WEAPON_TRACE") != nullptr; wt) { // debug: own weapon state changes (docs/debug-flags.md)
                 static std::string lastWt;
@@ -13033,6 +13036,7 @@ int main(int argc, char** argv) {
                     // level's commands, and so does the event sequence handled.
                     if (netPredictorFor != std::make_pair<const net::GameClient*, int>(netClient.get(), int(netClient->gamestates))) {
                         netPredictorFor = {netClient.get(), netClient->gamestates};
+                        netAdsReset.reset();
                         netPredictor.reset();
                         netPredictedWeapon.clear();
                         netPredictedTurret.clear();
