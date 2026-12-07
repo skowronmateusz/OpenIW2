@@ -438,6 +438,8 @@ public:
     // Dropped weapons (src/game/mpdrop.cpp, docs/spec/mp.md "Dropped weapons"): dropItem's weapon drop from a client; the
     // launched weapon_<name> item, or nullptr when nothing was dropped.
     Entity* mpDropWeapon(Entity& client, const std::string& weapon, const std::string& tag = "tag_weapon_right");
+    // OpenIW2 extension (option iw2_dropAllGrenades, default 1): on death the offhand grenades other than the current offhand are dropped too.
+    void mpDropOtherGrenades(Entity& client);
     static constexpr int kMpMaxDroppedWeaponsDefault = 16; // g_maxDroppedWeapons (1..32)
     // openiw2 helper for headless runs and tests (the window uses the script menus): the menu responses a player would
     // send to join, "autoassign" on the team menu and then a default weapon of the weapon menu the gametype opened

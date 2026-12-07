@@ -1093,7 +1093,7 @@ void World::mpBotFrame(MpBot& b) {
             // Any gametype: a bot hit by an enemy in the last 3 s that has one 500..1500 units away, or one in sight at
             // 700..1500 units while the bot stands in the open (not in cover), screens itself with its smoke at the
             // skill's grenade chance (docs/spec/mp-bots.md "Smoke").
-            if (!smokeRole && smokeTarget && !b.inCover) {
+            if (!smokeRole && smokeTarget && !b.inCover && mp_->gametype != "sd" && mp_->gametype != "ctf") {
                 const bool underFire = now - b.hurtMs < 3000 && smokeDist >= 500.0f;
                 const bool openGround = fighting && smokeDist >= 700.0f;
                 if ((underFire || openGround) && float(nextRand()) / 32768.0f < sk.grenadeChance) smokeRole = true;

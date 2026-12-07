@@ -415,6 +415,13 @@ weapon; throwing one never changes the selection (docs/spec/controls.md "Offhand
 for the frag grenades (all that remain) and none for smoke grenades; only a player with no frag grenade at all (frags disabled)
 has the smoke as the current offhand and drops that. Test: tests/test_cookdrop.cpp (frag), tests/test_mpdrop.cpp.
 
+OpenIW2 extension (not original behaviour), option `iw2_dropAllGrenades` (default 1; 0 gives the behaviour above): at the start of
+the death path (`mpPlayerDie`, before the killed callback) every owned offhand grenade other than the current offhand that still has
+rounds is dropped with the same drop as `dropItem` (its rounds travel on the pickup), so a killed player leaves one pickup for the
+frag grenades (from the script) and one for the smoke grenades. Each extra pickup gets a 60 units/s sideways push, alternating
+sides, so the pickups do not rest on top of each other. Picking one up gives its rounds as for any dropped weapon. Test:
+tests/test_grenadedropall.cpp.
+
 `dropItem`'s optional second argument names a tag (default `tag_weapon_right`, 0x80fb0f8). When the dropper's model has the
 tag (0x81068a1), the item is moved from the dropper's box centre to the tag by a trace with the item's box (the dropper
 passes) and takes the tag's angles; without the tag it keeps the dropper's angles (0x81069bf); the roll gains 90 degrees in both

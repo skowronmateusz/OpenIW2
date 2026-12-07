@@ -1345,6 +1345,14 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(mpdrop_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
 
+add_executable(test_grenadedropall tests/test_grenadedropall.cpp)
+target_link_libraries(test_grenadedropall PRIVATE iw2_game)
+if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
+  # iw2_dropAllGrenades: a killed MP player drops the smoke grenades as well as the frag grenades (docs/spec/mp.md "Dropped weapons").
+  add_test(NAME grenadedropall_world COMMAND test_grenadedropall)
+  set_tests_properties(grenadedropall_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
+endif()
+
 add_executable(test_mphitscale tests/test_mphitscale.cpp)
 target_link_libraries(test_mphitscale PRIVATE iw2_game)
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")

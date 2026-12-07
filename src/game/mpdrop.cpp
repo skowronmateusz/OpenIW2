@@ -114,6 +114,36 @@ Entity* World::mpDropWeapon(Entity& client, const std::string& weaponName, const
     return &item;
 }
 
+// OpenIW2 extension (docs/spec/mp.md "Dropped weapons"): the shipped killed callbacks drop only the current offhand (the frag grenade).
+// With iw2_dropAllGrenades (default 1) every other owned offhand grenade that still has rounds (the smoke grenades) is dropped here,
+// before the callback, as its own pickup carrying its rounds. Each gets a sideways push alternating left and right so the pickups do
+// not lie on top of each other or of the one the script drops.
+void World::mpDropOtherGrenades(Entity& client) {
+    if (cvarFloat("iw2_dropAllGrenades", 1.0f) == 0.0f || mpClientOf(client) < 0) return;
+    const Inventory& inv = inventory(client);
+    std::vector<std::string> names;
+    for (const std::string& w : inv.owned) {
+        const std::string oc = lower(weaponField(w, "offhandClass"));
+        if (oc != "frag grenade" && oc != "smoke grenade") continue;
+        if (w == inv.offhand) continue;
+        names.push_back(w);
+    }
+    const Value av = client.obj->get("angles");
+    const float yaw = (av.isVector() ? av.asVector()[1] : 0.0f) * float(M_PI) / 180.0f;
+    int n = 0;
+    for (const std::string& w : names) {
+        Inventory& i2 = inventory(client);
+        if (i2.clip[weaponField(w, "clipName")] + i2.ammo[weaponField(w, "ammoName")] <= 0) continue;
+        Entity* item = mpDropWeapon(client, w);
+        if (!item) continue;
+        const float side = (n++ % 2 == 0 ? 1.0f : -1.0f) * 60.0f;
+        Vec3 d = item->obj->get("$trdelta").asVector();
+        d[0] += -std::sin(yaw) * side;
+        d[1] += std::cos(yaw) * side;
+        item->obj->set("$trdelta", Value(d));
+    }
+}
+
 // A non-local client's weapon items (G_TouchTriggers per client, Touch_Item 0x8105cac): touching takes what
 // BG_CanItemBeGrabbed allows (ammunition of an owned weapon, a weapon for a free slot). `pressedOn` is the entity of this
 // frame's press of use (the client's last use search, -1 without a press): on a weapon item it swaps the weapon like the
