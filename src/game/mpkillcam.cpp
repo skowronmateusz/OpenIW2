@@ -1,5 +1,6 @@
 // Multiplayer frame archive and killcam, implemented from the spec in docs/spec/mp-hud.md "Killcam".
 // VAs in the comments are VAs in the 1.3 Linux dedicated server.
+#include "audio/sound.h"
 #include "game/mpkillcam.h"
 #include "game/clienttime.h"
 #include "game/mpbots.h"
@@ -486,7 +487,7 @@ void World::mpKillcamReplayEvents() {
                     fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, ev.viewName}); // bolted to the entity's tag as it was drawn
                 } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b, -1, {}, false, ev.marksOnly});
                 else if (ev.kind == ArchivedEvent::BulletHit) continue; // for a network spectator (WorldGame)
-                else if (ev.kind == ArchivedEvent::ScriptSound) startSound(ev.name, &ev.a, nullptr, {}, ev.owner);
+                else if (ev.kind == ArchivedEvent::ScriptSound) startSound(audio::soundVariantName(ev.name, ev.surface), &ev.a, nullptr, {}, ev.owner);
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
                     float sec = 0;

@@ -821,7 +821,7 @@ public:
     void mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, int delayMs); // call each snapshot
     void mpRemoteLoopFxEnd(); // after the entities of a snapshot: the loops not mentioned are gone
     // A network client's play of a script sound event of the server: positional, without a slot owner.
-    void mpRemoteEntitySound(const std::string& alias, const Vec3& at);
+    void mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp = 0);
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
     // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
@@ -1870,6 +1870,7 @@ private:
     bool giveWeapon(Inventory& inv, const std::string& weapon);
     void takeWeapon(Inventory& inv, const std::string& weapon);
     std::vector<ObjectPtr> hudElems_;
+    int soundStamp() const;
     int startSound(const std::string& alias, const Vec3* origin, ObjectPtr notifyObj = nullptr, const std::string& notify = {}, int owner = -1);
     static constexpr int kWorldSoundOwner = 0x7fe; // owner of the grenade / rocket bounce and explosion event sounds (0x4bb2ec, 0x4bb370, 0x4bb47c)
     struct PendingNotify { int64_t atMs; ObjectPtr obj; std::string name; };

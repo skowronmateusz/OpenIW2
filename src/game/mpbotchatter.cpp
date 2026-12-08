@@ -1,6 +1,7 @@
 // Multiplayer bot battle chatter (docs/spec/mp-bots.md "Battle chatter"): the bots call out what they do and see with the
 // voice lines of the single player squads. An OpenIW2 extension, implemented from the spec; the original multiplayer has
 // no automatic shouts.
+#include "audio/sound.h"
 #include "game/mpbots.h"
 #include "game/world.h"
 
@@ -300,12 +301,15 @@ void World::mpBotChatterEmit(const Entity& speaker, const std::string& alias) {
     s.alias = alias;
     s.at = {std::trunc(at[0]), std::trunc(at[1]), std::trunc(at[2])};
     s.optional = true;
-    mp_->entitySounds.push_back(std::move(s));
+    s.stamp = soundStamp();
+    const std::string played = audio::soundVariantName(alias, s.stamp);
+    mp_->entitySounds.push_back(s);
     if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
     ArchivedEvent ev{ArchivedEvent::ScriptSound, alias, {}, s.at};
     ev.owner = speaker.number;
+    ev.surface = s.stamp;
     mpArchiveEvent(std::move(ev)); // the killcam replays it (docs/spec/mp-hud.md "Script sounds in the killcam")
-    if (!(mp_ && !mpRemote_ && mpLocalInKillcam())) startSound(alias, &at, nullptr, {}, speaker.number);
+    if (!(mp_ && !mpRemote_ && mpLocalInKillcam())) startSound(played, &at, nullptr, {}, speaker.number);
 }
 
 // Once a server frame, after the bots' own frames: the lines and directions that are due.

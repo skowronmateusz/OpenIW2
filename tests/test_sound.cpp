@@ -1,5 +1,6 @@
 // Tests for WAV parsing and the mixer's distance attenuation, with synthetic data.
 
+#include <set>
 #include <unistd.h>
 #include <string>
 #include "audio/decode.h"
@@ -441,6 +442,21 @@ int main() {
             iw2::audio::SoundAliases ge;
             ge.loadLevel(vfs, "elalamein");
             std::mt19937 rng(1);
+            // A variant stamp (audio::soundVariantName) picks the same variant every time, whatever the random state; stamp 0 is
+            // the plain name; different stamps reach every variant of a line with several.
+            {
+                const std::string line = "GE_0_inform_attacking_grenade";
+                const auto* vars = ge.variants(line);
+                CHECK(vars && vars->size() > 1);
+                CHECK(iw2::audio::soundVariantName(line, 0) == line);
+                std::set<const iw2::audio::SoundAlias*> reached;
+                for (int stamp = 1; stamp < 400; stamp += 50) {
+                    const iw2::audio::SoundAlias* first = ge.pick(iw2::audio::soundVariantName(line, stamp), rng);
+                    for (int k = 0; k < 8; ++k) CHECK(ge.pick(iw2::audio::soundVariantName(line, stamp), rng) == first);
+                    reached.insert(first);
+                }
+                CHECK(vars && reached.size() > 1);
+            }
             for (const char* a : {"GE_3_inform_reloading_generic", "GE_0_inform_killconfirm_infantry", "GE_1_taunt"}) {
                 const iw2::audio::SoundAlias* p = ge.pick(a, rng);
                 CHECK(p != nullptr);

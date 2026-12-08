@@ -65,7 +65,8 @@ public:
         load(vfs, "menu", true, modeTag);
     }
     void clear() { aliases_.clear(); }
-    // One of the variants with this name (random), nullptr if unknown.
+    // One of the variants with this name (random), nullptr if unknown. A name with a variant stamp ("alias#stamp",
+    // soundVariantName) picks the variant from the stamp instead, so every play of that stamp is the same variant.
     const SoundAlias* pick(const std::string& name, std::mt19937& rng) const;
     bool exists(const std::string& name) const;
     // Every variant with this name (tests, tools), nullptr if unknown.
@@ -79,6 +80,12 @@ private:
 using Vec3 = std::array<float, 3>;
 
 // Per-play options of the generic play 0x4423d0 (all defaults keep the plain behaviour).
+// An alias name whose variant follows from `stamp` (openiw2: a script sound event played live and again by the killcam
+// sounds the same, docs/spec/mp-hud.md "Script sounds in the killcam"); stamp 0 leaves the pick random.
+inline std::string soundVariantName(const std::string& alias, int stamp) {
+    return stamp == 0 ? alias : alias + "#" + std::to_string(uint32_t(stamp));
+}
+
 struct PlayOptions {
     int owner = -1;          // slot owner (entity number, slot +0): sounds of one owner and channel replace each other (0x441b50), and a
                              // new sound prefers to steal its own owner's voice when the pool is full (0x441910). -1 = none (no exclusivity).

@@ -49,6 +49,7 @@ struct Heard {
     std::string alias;
     bool positional = false;
     game::Vec3 at{};
+    std::string played; // with its variant stamp: the same line sounds the same live and in the killcam
 };
 
 // A bot's voice line (<nation>_<voice>_...): the worlds play other sounds too (steps, a spawn).
@@ -85,8 +86,9 @@ struct Game {
             host.frame();
             host.mpAutoJoin(local, {}, "axis");
         }
-        host.playSound = [this](const std::string& alias, const game::Vec3* at, float*, int) {
-            if (isVoice(alias)) hostHeard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
+        host.playSound = [this](const std::string& played, const game::Vec3* at, float*, int) {
+            const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
+            if (isVoice(alias)) hostHeard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played});
             return 0;
         };
         for (int i = 0; i < fillers; ++i) host.noteSound("chatter_test_filler_" + std::to_string(i));
@@ -112,8 +114,9 @@ struct Game {
         cl.view = std::make_unique<World>(vfs, kMap, true);
         cl.view->mpStartRemote();
         Client* p = &cl;
-        cl.view->playSound = [this, p](const std::string& alias, const game::Vec3* at, float*, int) {
-            if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
+        cl.view->playSound = [this, p](const std::string& played, const game::Vec3* at, float*, int) {
+            const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
+            if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played});
             return 0;
         };
         return cl.self;
@@ -291,6 +294,9 @@ void run(fs::Vfs& vfs, bool listen) {
         g.clearHeard();
         g.host.mpBotSay(b0, before); // 1 s before the killcam starts: in its replayed span (2 s back)
         g.run(20);
+        const std::vector<Heard> liveHeard = viewerHeard();
+        const std::string livePlayed = liveHeard.empty() ? std::string() : liveHeard.back().played;
+        CHECK(livePlayed.find('#') != std::string::npos); // the event carries a variant stamp
         g.clearHeard();
         startKillcam(viewer, *killer, 2.0f);
         g.run(5);
@@ -302,6 +308,7 @@ void run(fs::Vfs& vfs, bool listen) {
         std::cout << label << ": " << who << " in the killcam heard " << v.size() << (v.empty() ? "" : " " + v[0].alias) << "\n";
         CHECK(v.size() == 1);
         if (v.size() == 1) CHECK(v[0].alias == down && v[0].positional);
+        if (v.size() == 1) CHECK(v[0].played == livePlayed); // the same variant as live
         for (const auto& h : othersHeard()) {
             CHECK(h.size() == 1);
             if (h.size() == 1) CHECK(h[0].alias == frag);

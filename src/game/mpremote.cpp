@@ -1,5 +1,6 @@
 // Network client view of a multiplayer map (docs/spec/net.md section 10): the server runs the game, this world only
 // shows the map, the local player and the other players as puppets placed from snapshots.
+#include "audio/sound.h"
 #include "game/mpchat.h"
 #include <limits>
 #include "game/bytedirs.h"
@@ -273,9 +274,9 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
 
 // A script sound event of the server (docs/spec/net.md section 13): the alias at the event's origin. The slot owner is none: the
 // event entity's number is not an entity of this world.
-void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at) {
+void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp) {
     if (!mp_ || !mpRemote_ || alias.empty()) return;
-    startSound(alias, &at);
+    startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
 }
 
 void World::mpRemoteFxReset(bool entering, int delayMs) {

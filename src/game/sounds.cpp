@@ -2,12 +2,16 @@
 // which installs World::playSound / World::stopSound.
 #include <cmath>
 #include <cstdio>
+#include "audio/sound.h"
 #include "game/fog.h"
 #include "game/world.h"
 
 namespace iw2::game {
 
 using namespace script;
+
+// openiw2: the variant stamp of a script sound event raised now (MP only; 0 elsewhere: a random variant).
+int World::soundStamp() const { return mp_ && !mpRemote_ ? int(uint32_t(timeMs_) | 1u) : 0; }
 
 int World::startSound(const std::string& alias, const Vec3* origin, ObjectPtr notifyObj, const std::string& notify, int owner) {
     if (fxQuiet_) return 0;
@@ -147,12 +151,14 @@ void World::registerSoundBuiltins() {
         const std::string alias = c.arg(0).toString();
         if (alias.empty()) return;
         const Vec3 at{std::trunc((*o)[0]), std::trunc((*o)[1]), std::trunc((*o)[2])};
-        mp_->entitySounds.push_back({alias, at, master});
+        const int stamp = soundStamp();
+        mp_->entitySounds.push_back({alias, at, master, stamp});
         if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
         const Entity* self = entityOf(c.self);
         ArchivedEvent ev{ArchivedEvent::ScriptSound, alias, {}, at};
         ev.shooter = master ? 1 : 0;
         ev.owner = self ? self->number : -1;
+        ev.surface = stamp;
         mpArchiveEvent(std::move(ev)); // the killcam replays it (docs/spec/mp-hud.md "Script sounds in the killcam")
     };
     // MP: while the listen server's own client watches a killcam, the live script sounds are not heard (the replay plays the archived ones).
@@ -167,7 +173,7 @@ void World::registerSoundBuiltins() {
         // 0x4a3660 -> 0x4423d0) with the entity number as the slot owner, so the entity's channel replaces its own previous sound.
         const Entity* self = entityOf(c.self);
         if (killcamMuted() && c.args.size() < 2) return Value(); // a notify still needs its sound's end
-        startSound(c.arg(0).toString(), local || !o ? nullptr : &*o, c.self.isObject() ? c.self.asObject() : nullptr,
+        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), local || !o ? nullptr : &*o, c.self.isObject() ? c.self.asObject() : nullptr,
                    c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
         return Value();
     });
@@ -177,7 +183,7 @@ void World::registerSoundBuiltins() {
         const auto o = originOf(c);
         const Entity* self = entityOf(c.self);
         if (killcamMuted() && c.args.size() < 2) return Value();
-        startSound(c.arg(0).toString(), o ? &*o : nullptr, c.self.isObject() ? c.self.asObject() : nullptr,
+        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), o ? &*o : nullptr, c.self.isObject() ? c.self.asObject() : nullptr,
                    c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
         return Value();
     });

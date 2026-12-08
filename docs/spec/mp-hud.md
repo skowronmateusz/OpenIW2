@@ -567,6 +567,10 @@ the live ones raised during the killcam are not sent after it either (they would
 player in the killcam hears the archived ones as its frames are shown and not the live ones (a `playSound` with a notify
 name still plays, since the script waits for its end). TODO(spec): the master flag's effect on the client is not known
 (net.md); it is replayed as it was.
+The original client picks one of the alias's entries at random each time it plays the event, so a replayed line may sound
+different from the live one. OpenIW2 extension: each script sound carries a variant stamp (the server's world time when it
+was raised; in the event's otherwise unused time2, +88), archived with it; every client, live and in the killcam, picks the
+alias entry from the stamp, so a line sounds the same everywhere and in the replay. A stamp 0 (a 1.3 server) picks at random.
 
 Effects in the killcam (openiw2; src/game/killcamfx.cpp). The effects on screen are those of the replayed moment, not of the
 live world: a smoke screen thrown after the shown moment is not there, one thrown before it is there at the age it had then

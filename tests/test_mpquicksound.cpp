@@ -74,7 +74,8 @@ struct Game {
             host.frame();
             host.mpAutoJoin(local, {}, "axis");
         }
-        host.playSound = [this](const std::string& alias, const game::Vec3* at, float*, int) {
+        host.playSound = [this](const std::string& played, const game::Vec3* at, float*, int) {
+            const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
             hostHeard.push_back({alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
             return 0;
         };
@@ -100,7 +101,8 @@ struct Game {
         cl.view = std::make_unique<World>(vfs, kMap, true);
         cl.view->mpStartRemote();
         Client* p = &cl;
-        cl.view->playSound = [p](const std::string& alias, const game::Vec3* at, float*, int) {
+        cl.view->playSound = [p](const std::string& played, const game::Vec3* at, float*, int) {
+            const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
             p->heard.push_back({alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
             return 0;
         };

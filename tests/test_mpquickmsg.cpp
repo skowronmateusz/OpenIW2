@@ -58,7 +58,8 @@ int main() {
     // network server sends it to every client) and plays on this process's own client. Axis speaks as the nation of game["axis"].
     struct Played { std::string alias; bool positional; };
     std::vector<Played> played;
-    w.playSound = [&](const std::string& alias, const iw2::game::Vec3* at, float*, int) {
+    w.playSound = [&](const std::string& played_, const iw2::game::Vec3* at, float*, int) {
+        const std::string alias = played_.substr(0, played_.find('#')); // without the variant stamp (audio::soundVariantName)
         played.push_back({alias, at != nullptr});
         return 0;
     };

@@ -364,7 +364,8 @@ void world(fs::Vfs& vfs) {
     w.mpStart("tdm");
     (void)w.mpNav();
     std::vector<Heard> heard;
-    w.playSound = [&](const std::string& alias, const script::Vec3* at, float*, int owner) {
+    w.playSound = [&](const std::string& played, const script::Vec3* at, float*, int owner) {
+            const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
         // The bots' voices only (the game plays other sounds: a death, a spawn).
         if (alias.size() > 5 && alias[2] == '_' && alias[4] == '_' && alias[3] >= '0' && alias[3] <= '3')
             heard.push_back({w.timeMs(), alias, at != nullptr, at ? *at : script::Vec3{0, 0, 0}, owner});

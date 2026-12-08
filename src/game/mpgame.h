@@ -187,6 +187,7 @@ struct MpState {
         std::string alias;
         std::array<float, 3> at{};
         bool master = false;
+        int stamp = 0;         // openiw2: the world time it was raised (ms), the variant every play of it picks (audio::soundVariantName)
         bool optional = false; // not sent when its name would use up the last free sound configstrings (the bots' chatter, docs/spec/mp-bots.md)
     };
     std::vector<EntitySound> entitySounds;

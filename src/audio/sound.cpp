@@ -4,6 +4,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -244,8 +245,14 @@ bool SoundAliases::exists(const std::string& name) const {
 }
 
 const SoundAlias* SoundAliases::pick(const std::string& name, std::mt19937& rng) const {
-    auto it = aliases_.find(lower(name));
+    const size_t mark = name.find('#');
+    auto it = aliases_.find(lower(mark == std::string::npos ? name : name.substr(0, mark)));
     if (it == aliases_.end() || it->second.empty()) return nullptr;
+    if (mark != std::string::npos) {
+        uint32_t h = uint32_t(std::strtoul(name.c_str() + mark + 1, nullptr, 10));
+        h ^= h >> 16, h *= 0x7feb352dU, h ^= h >> 15, h *= 0x846ca68bU, h ^= h >> 16; // spread the stamp over the variants
+        return &it->second[h % it->second.size()];
+    }
     return &it->second[std::uniform_int_distribution<size_t>(0, it->second.size() - 1)(rng)];
 }
 

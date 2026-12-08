@@ -550,7 +550,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const std::string* name = si > 0 ? cfg(cs, kSoundConfigstrings + si - 1) : nullptr;
             if (!name || name->empty()) continue;
             live.insert(key);
-            w.mpRemoteEntitySound(*name, {getF(es, 24), getF(es, 28), getF(es, 32)});
+            w.mpRemoteEntitySound(*name, {getF(es, 24), getF(es, 28), getF(es, 32)}, getI(es, 88));
         } else if (const int ev = type - kEtEvents; ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && ev != 0xb8) {
             // A bullet impact (docs/spec/net.md section 13): its sound, effects, the shooter's tracer once, without damage. The client's
             // own shots are not played from here: its prediction already made them (a 1.3 client has no such prediction and plays them).

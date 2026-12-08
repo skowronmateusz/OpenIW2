@@ -183,7 +183,7 @@ struct ArchivedClient {
 struct ArchivedEvent {
     enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx, BulletHit, ScriptSound } kind = Sound;
     // ScriptSound: a script sound event (playSound / playSoundAsMaster, the bots' chatter) at a; shooter 1 = master, owner the
-    // speaking entity (docs/spec/mp-hud.md "Script sounds in the killcam").
+    // speaking entity, surface its variant stamp (docs/spec/mp-hud.md "Script sounds in the killcam").
     std::string name;       // sound alias (Sound, ScriptSound), effect path (Fx, ScriptFx) or the missile's weapon (Explosion)
     std::string playerName; // Sound: the alias the shooter itself hears (firesoundplayer / lastshotsoundplayer), "" = name
     script::Vec3 a{}, b{};  // Sound: origin; Fx, ScriptFx: origin, forward; Tracer: from, to; Explosion: point, direction
