@@ -99,6 +99,8 @@ constexpr int kEventScriptSoundMaster = 0xb4;  // playSoundAsMaster
 constexpr int kEventScriptFx = 0xe0;  // playfx (openiw2's number: the 1.3 event is not read, docs/spec/mp-hud.md "Effects in the killcam")
 constexpr int kEventObituary = 0xc6;      // the obituary event (docs/spec/mp-hud.md)
 constexpr int kKillcamMissileKey = -(1 << 24); // wire keys of the killcam's archived missiles (minus the number)
+constexpr int kKillcamGrenadeHoldMs = 100;     // a killcam's first snapshots hide the prepare event of a held grenade this long
+constexpr int kArchivedKeyHoldMs = 150;        // an archived entity's wire number is held this long after it was last sent
 constexpr int kEventLifeMs = 1000;        // an event entity stays in the snapshots this long
 // Player-state pm_flags bits for the stance: 1 prone (docs/spec/vehicles.md), 2 crouch TODO(spec).
 constexpr int kPmfProne = 1;
@@ -358,6 +360,20 @@ private:
         int64_t replayed = -1;
         std::map<int, EventRing> rings;
     };
+    // A killcam spectator (MP client) -> live grenade (entity number) -> its ring's sequence when the spectator last watched
+    // a killcam: the bounces before it are not sent to that client afterwards.
+    std::map<int, std::map<int, int>> killcamBouncesHidden_;
+    // A killcam spectator (MP client) -> puppet (MP client) that held a grenade in the killcam's first frame (docs/spec/mp-hud.md
+    // "The live world and the killcam"): its ring's sequence at the prepare event and at that frame, and the server time of
+    // the killcam's first snapshot.
+    struct KillcamGrenadeHold {
+        int prepare = 0, start = 0;
+        int64_t sinceMs = 0;
+    };
+    std::map<int, std::map<int, KillcamGrenadeHold>> killcamGrenadeHolds_;
+    // The server time each wire key of an archived entity (kKillcamMissileKey - number) was last sent at: its wire number stays
+    // taken while some killcam shows it, also through the snapshots of the clients that do not.
+    std::map<int, int> archivedKeyMs_;
     std::map<int, KillcamTurrets> killcamTurrets_;                   // map turrets: stop fire sounds seen
     std::map<int, std::pair<size_t, EventRing>> grenadeRings_; // grenades (entity number): bounces seen, bounce events
     std::map<int, std::pair<int, EventRing>> otherRings_;  // map entities: origin and angles at the start (sent once moved)

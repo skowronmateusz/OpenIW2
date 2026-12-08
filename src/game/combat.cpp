@@ -936,6 +936,7 @@ void World::bulletImpact(Entity& shooter, const std::map<std::string, std::strin
     // one, whose own shots the view model's muzzle draws (the original's 0x4d7a50 skips the tracer of the first-person client).
     const bool localShooter = shooter.isPlayer && (!mp_ || &shooter == player_);
     if (!shooter.isPlayer || !localShooter) bulletTracer(shooter, at, killcam);
+    else if (mp_ && !mpRemote_) bulletTracer(shooter, at, true); // archived only: in a killcam replay the local client's body is a puppet
     const Vec3 n{tr.normal[0], tr.normal[1], tr.normal[2]};
     Vec3 d = sub(end, start);
     const float l = len(d);
@@ -1191,14 +1192,18 @@ void World::playWeaponFireSound(Entity& shooter, const std::map<std::string, std
     // snapshot is first person, flags 0xc00000, and the event entity is the player state's clientNum): another player's
     // shot plays fireSound / lastShotSound at its position (the _plr aliases are 2D "local" sounds without falloff).
     const bool viewShooter = shooter.isPlayer && (!mp_ || &shooter == player_);
-    const std::string* snd = field("firesound");
-    if (viewShooter)
-        if (const std::string* p = field("firesoundplayer")) snd = p;
-    if (lastShot) {
-        const std::string* ls = viewShooter ? field("lastshotsoundplayer") : nullptr;
-        if (!ls) ls = field("lastshotsound");
-        if (ls) snd = ls;
-    }
+    const auto pick = [&](bool player) {
+        const std::string* s = field("firesound");
+        if (player)
+            if (const std::string* p = field("firesoundplayer")) s = p;
+        if (lastShot) {
+            const std::string* ls = player ? field("lastshotsoundplayer") : nullptr;
+            if (!ls) ls = field("lastshotsound");
+            if (ls) s = ls;
+        }
+        return s;
+    };
+    const std::string* snd = pick(viewShooter);
     if (!snd) return;
     float seconds = 0;
     // The owner is the shooter's entity number (0x4b7800 pushes word [es+8] as the owner of 0x4a35c0 -> 0x4423d0): the weapon channel then
@@ -1211,8 +1216,14 @@ void World::playWeaponFireSound(Entity& shooter, const std::map<std::string, std
             mp_->clients[size_t(cl)].lastShotMs = timeMs_;
             mp_->clients[size_t(cl)].lastShotPos = start;
         }
-    // Archived for the killcam (the replay plays the followed client's own shots without a position).
-    if (mp_ && shooter.isPlayer) mpArchiveEvent({ArchivedEvent::Sound, *snd, {}, start, {}, mpClientOf(shooter), shooter.number});
+    // Archived for the killcam with both aliases: the one the others hear at the muzzle and the shooter's own. The replay plays
+    // the followed client's shots as its own sound without a position and everybody else's at the muzzle, the local client's
+    // too (its body is a puppet of the replay).
+    if (mp_ && shooter.isPlayer) {
+        const std::string* world = pick(false);
+        const std::string* own = pick(true);
+        mpArchiveEvent({ArchivedEvent::Sound, world ? *world : *snd, own ? *own : std::string(), start, {}, mpClientOf(shooter), shooter.number});
+    }
     if (!(mp_ && mpLocalInKillcam())) playSound(*snd, localShooter ? nullptr : &start, &seconds, shooter.number);
     // EV_FIRE_WEAPON (0x4b7800): for an actor (entity type 9, 0x4b79ac) whose fire alias resolved (0x4b792a), 0x4c0e20 pings
     // the compass with the length of the started sound (0x4a35c0 -> 0x4423d0, ms) at the sound position (0x4b79b7).
@@ -1795,7 +1806,9 @@ void World::registerCombatBuiltins() {
         if (ms <= 0) throw std::runtime_error("duration must be greater than 0");
         if (radius <= 0) throw std::runtime_error("Radius must be greater than 0");
         earthquakes_.push_back({scale, ms, c.arg(2).asVector(), radius, timeMs_});
-        shakeEvents_.push_back({c.arg(2).asVector(), scale, ms, radius, timeMs_}); // event 0xc7 -> cgame 0x4bf5e0
+        // event 0xc7 -> cgame 0x4bf5e0; not while the local client watches a killcam (TODO(spec): the shakes of the shown frames
+        // are not replayed).
+        if (!mpLiveEffectsHidden()) shakeEvents_.push_back({c.arg(2).asVector(), scale, ms, radius, timeMs_});
         return Value();
     });
     // viewkick(damage percent, origin) (0x4f7a40): client +0x8658 = (percent * maxhealth + 50) / 100 (error "viewkick: damage %g < 0"),

@@ -31,6 +31,8 @@ struct ArchivedEntity {
     int trType = 0;
     int64_t trTime = 0;
     script::Vec3 trBase{}, trDelta{};
+    int bounces = 0;       // a grenade: bounce events so far (a change from the frame before is a bounce in this frame)
+    int impactSurface = 0; // ... and the surface type of its last impact
     int aType = 0;   // the angle trajectory: 0 none, 2 linear
     int64_t aTime = 0;
     script::Vec3 aBase{}, aDelta{};
@@ -176,6 +178,7 @@ struct ArchivedClient {
     int viewLocked = 0;
     int turretEntity = -1;
     MpEventRing ring;          // the client's event ring at the end of the frame
+    bool pinged = false;       // its entity flag 0x400000 in that frame (pingPlayer, docs/spec/mp-chat.md "Compass ping")
 };
 
 // A client event of an archived frame: what a shot made the client show (fire sound, impact effects, tracer). The
@@ -197,6 +200,8 @@ struct ArchivedEvent {
     std::string viewName = {};
     // Fx: only the impact's mark (the effect data omits one: the mark the material table gives), no effect of its own.
     bool marksOnly = false;
+    // Fx: a grenade's bounce effect, not a bullet impact (its marks are not made again when a killcam ends).
+    bool bounce = false;
     // BulletHit (what the network server sends as the temporary events 0xb5..0xba): hitEvent the 1.3 event number, a the point, b the
     // surface normal, c the reflected direction, surface the surface type, shooter the client (-1 none), owner the turret's map entity
     // index (0 none), hitOnly / hitHidden the one client that gets / does not get it (-1 everybody). A network spectator in the killcam

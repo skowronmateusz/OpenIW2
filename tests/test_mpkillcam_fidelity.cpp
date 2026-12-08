@@ -71,7 +71,7 @@ void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& 
     }
     Entity* p = w.mpClientEntity(me);
     std::map<int64_t, std::map<int, Sample>> rec; // server time -> client -> sample
-    int killcams = 0, frames = 0, prevFrames = 0, victimFrames = 0, bodyFrames = 0, shots = 0, lateShots = 0;
+    int killcams = 0, frames = 0, prevFrames = 0, victimFrames = 0, bodyFrames = 0, shots = 0, lateShots = 0, spawnFrames = 0;
     int64_t prevShown = -1;
     float maxTurn = 0;
     for (int i = 0; i < 20 * seconds; ++i) {
@@ -130,9 +130,16 @@ void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& 
                 CHECK(angleDiff(v.angles[0], s.pitch) < 0.01f && angleDiff(v.angles[1], s.yaw) < 0.01f);
                 CHECK(v.fireCount == s.fireCount && v.ads == s.ads);
                 // The killcam view carries the bot's recorded view state of that frame, whole (weapon state, animation,
-                // aim, bob, velocity, heights).
-                CHECK(v.view == s.view);
-                if (!(v.view == s.view))
+                // aim, bob, velocity, heights). The frame of a spawn carries the cleared record (docs/spec/mp-hud.md "The
+                // recorded view state"): the controller still holds the weapon state of the last life until its next move.
+                const bool spawnFrame = ps && s.spawnCount != ps->spawnCount;
+                if (spawnFrame) {
+                    ++spawnFrames;
+                    CHECK(v.view == iw2::game::MpViewState{});
+                } else {
+                    CHECK(v.view == s.view);
+                }
+                if (!spawnFrame && !(v.view == s.view))
                     std::cout << "view state differs at " << v.frameTimeMs << ":\n  killcam " << iw2::game::mpViewStateText(v.view) << "\n  bot     "
                               << iw2::game::mpViewStateText(s.view) << "\n";
                 if (ps) {
@@ -186,7 +193,7 @@ void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& 
     }
     std::cout << map << ": " << killcams << " killcams, " << frames << " frames, " << prevFrames << " with the frame before, victim in "
               << bodyFrames << "/" << victimFrames << " frames, " << shots << " shots (" << lateShots << " late), largest view turn per frame "
-              << maxTurn << " deg\n";
+              << maxTurn << " deg, " << spawnFrames << " spawn frame(s) with the cleared record\n";
     CHECK(bodyFrames == victimFrames);
     CHECK(lateShots == 0);
     // No view snap: a bot steers its view at most at its turn rate (the veteran's 480 deg/s is 24 per frame); on top of

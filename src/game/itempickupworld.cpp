@@ -120,6 +120,9 @@ void World::debugSpawnWeaponItem(const std::string& name) {
 
 void World::touchItems() {
     if (!autoPickup_ || !player_ || !isAlive(*player_)) return;
+    // The listen server's own player touches items only while it plays, as the other clients do (World::mpClientThink): a
+    // spectator, also one in a killcam, picks up nothing.
+    if (mp_ && !mpRemote_ && player_->obj->get("sessionstate").toString() != "playing") return;
     const Value po = player_->obj->get("origin");
     if (!po.isVector()) return;
     for (size_t i = 0; i < entities_.size(); ++i) {

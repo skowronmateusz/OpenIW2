@@ -32,7 +32,9 @@ temporary event entity (event 0xc6) that every client receives (server flag 8, b
 - An attacker equal to the victim, or no attacker, gives a line without an attacker name (icon and victim only).
 - The line goes into the game-message window (0x405530): attacker name, the icon, victim name, in that order, with the
   same lifetime, fade and scroll as the other game messages (docs/spec/ui.md). Nothing is added while the killcam is
-  showing (0x151ad94).
+  showing (0x151ad94). openiw2 gets the same result on the server: it sends no obituary event to a client in a killcam,
+  and the listen host queues none for its own view then ("The live world and the killcam"; a 1.3 server sends the event
+  and leaves the test to the client: `TODO(spec)` how the client's flag is set).
 - When the local client is the attacker of another player: a centre print of `CGAME_YOUKILLED` with the victim's
   name; when the local client is the victim of another player: `CGAME_YOUWEREKILLED` with the attacker's name. With
   both on the same (non-zero) team the text is the teammate form: the name in red after the localized
@@ -626,6 +628,95 @@ could not be read (the analysis tool is broken in this environment), so what is 
 on screen are replaced by those of the archive as they stood. TODO(spec): compare it with the 1.3 client when the binary can be analysed
 again (what it does with running effects and marks when the archived snapshots begin and end).
 
+### The live world and the killcam (openiw2)
+A killcam shows and plays the replayed moment only. What the 1.3 game gives for this: the killcam snapshot is built from the
+archived frame (entity states and the followed player state), so no entity event of the live world reaches a client in a
+killcam, and the events of the archived frame's entities come again; server commands are not archived, so prints, chat lines,
+score updates and `playLocalSound` reach the client live; the client adds nothing to the kill feed while the killcam shows
+(the obituary handler's test, "Obituary" above). openiw2's rules, for a network client (the server's snapshot) and for the
+listen server's own player (its world is the server's, so the live side is hidden in place):
+
+| Live while a client is in a killcam | Network client | The listen server's own player |
+|---|---|---|
+| explosion (sound, effect, shake, marks) | the event is not sent; when the killcam ends the still running effects are seeded without sound ("Effects in the killcam") | hidden; seeded the same way |
+| bullet impact, tracer, fire sound, muzzle flash | impact events not sent; the puppets carry their archived event rings | hidden |
+| grenade bounce (sound, impact-table effect) | the live grenades are not in the snapshot; a bounce made during the killcam is blanked in the grenade's ring when the killcam ends (the client would otherwise play the last four of a grenade it sees for the first time) | hidden |
+| other players' steps, jumps, landings | archived rings | hidden |
+| script sound (`playSound`, bot chatter), script effect (`playFx`, `playFxOnTag`) | not sent | hidden ("Script sounds in the killcam") |
+| turret fire loop, shots, stop sound | archived turret state | the live loops are silent |
+| obituary (kill feed line, the kill's centre print) | the event entity is not put into a killcam snapshot | not queued for the front end (`obituary`, src/game/mphud.cpp) |
+| body of a kill, dropped weapons | bodies and items of the shown frame | drawn from the archive |
+| script HUD element with `archived` true made after the shown frame (a death icon) | not sent | not drawn |
+| compass: team mates, chat ping, turret use flag | the puppets carry the archived place, ping bit and turret bits | team mates of the shown frame |
+| script `earthquake` | (a server-side effect in openiw2: none is sent) | not started |
+| a missile's water splash | not sent | hidden |
+| melee hit sound, a cooked grenade going off in the hand (sound, effect) | never sent (open, below) | hidden; kept with the frame and replayed |
+| print, chat, score, `playLocalSound` (hit sound, announcer), menu commands | live (server commands) | live |
+
+Of the replayed frames a killcam plays, once each: the explosions, the script sounds and effects, the bullet impacts with the
+shooters' tracers, the puppets' event rings (fire, reload, bolt, raise, put away, melee, pull-back and throw, steps), the
+turrets, and the grenades' bounces. For the bounces the local killcam archives the bounce's sound and effect as events of
+the frame (the effect flagged, so its mark is not made again when a killcam ends); the network server gives each archived
+grenade an event ring of its own per spectator, to which every newly shown frame adds the bounces its bounce count gained
+against the frame before (the archived entity keeps the count and the surface type of the last impact), and sends it with
+the archived missile like a live grenade's ring (docs/spec/net.md section 13 "Grenade bounces"). An archived entity keeps
+its wire number for as long as some spectator is shown it (`kArchivedKeyHoldMs` after it was last sent): the snapshots of
+the other clients do not show it, and freeing the number there let the next event entity take it, so the replayed grenade
+came back under another number, which a client takes for a new grenade (its last bounces played again).
+
+The spectator's own body is one of the puppets ("Network clients" below): it plays its archived events like the others,
+so a client sees and hears its own last seconds as the killer did: its shots with their impacts and tracers, its reloads,
+its steps, and its grenade's pull-back and throw (the third-person hold and throw animations, docs/spec/mp-players.md
+"Grenade throws"). Before, the network client skipped every event of its own client number, also in a killcam, where the
+own entity only exists as that puppet: the usual killcam, in which the killer looks at the client it kills, showed the
+client standing still with its weapon while its grenade flew off. The server's fire sound archive keeps both aliases of a
+shot (the one for the others at the muzzle and the shooter's own): the local killcam plays the followed client's shots
+with the shooter's own alias without a position (the own-view test of the fire sound holds for the followed client, whose
+number the player state carries) and everybody else's at the muzzle, the local client's own body included; the local
+client's tracers are archived too (live they are not drawn: the view model's muzzle stands for them).
+
+A puppet that holds a grenade in the first shown frame. The puppet's hold starts with its prepare event (0xa5,
+docs/spec/mp-players.md "Grenade throws"), and a client that meets a ring for the first time takes the events in it as old
+("Network clients" below), so a killcam that started between a pull-back and the throw showed the body with its weapon in
+hand until the throw event came. The server knows the archived frame: a puppet whose recorded weapon state in the
+killcam's first frame is one of the offhand states (12..16) and whose ring's newest offhand event is a prepare event (no
+throw event after it among the ring's four) is sent, for the first 100 ms of the killcam (two snapshots at 20 Hz, so a
+client that skips one still meets it), with the ring's sequence as it was before that prepare event; after that it gets
+the real sequence, and the events between the prepare event and the killcam's first frame are sent as event 0 as long as
+the ring holds them, since they happened before the shown span. The client so plays the prepare event alone and the
+puppet holds the grenade from the killcam's first frames; a prepare event left in the ring by a cancelled throw or an
+earlier life starts nothing, since the recorded state is not an offhand one. `TODO(spec)`: whether the 1.3 client takes
+the pose from the entity state's torso animation (+208) rather than from the event; out of a killcam (a client that
+connects, or leaves a killcam, while another player holds a grenade) the first sight of a ring starts no hold.
+
+The listen server's own player touches no item while it is not playing (a spectator, also one in a killcam), as the other
+clients (`World::touchItems`; the pickup sound would otherwise be heard in the killcam).
+
+Open:
+- `TODO(spec)`: whether the 1.3 client's sound command handler (`playLocalSound`) or its print handlers test the killcam;
+  openiw2 plays and prints them live.
+- `TODO(spec)`: which client's bit of an event entity's client mask (docs/spec/net.md section 13 "Bullet hit events": the
+  flesh impact hidden from the victim, the victim's own hit sound) the 1.3 snapshot tests in a killcam, the spectator's or
+  the followed client's. openiw2 uses the spectator's own number, so the flesh impact of a hit on the spectator's own body
+  is not shown in its killcam and its own hit sound is heard there; with the followed client's number the replay would be
+  that client's view in this too.
+- `TODO(spec)`: a script `earthquake` and a missile's water splash of a replayed frame are not replayed; live ones are hidden
+  on the listen host.
+- `TODO(spec)`: whose team the 1.3 compass tests in a killcam (openiw2: the local client's).
+- A HUD element removed since the shown frame stays away (a death icon of the replayed seconds that has timed out since), and
+  script models spawned after the shown frame still appear; objectives are live.
+- A sound of the live world that started before the killcam plays to its end (an explosion in the two seconds between the
+  death and the killcam, `_killcam.gsc`, is heard live and once more when the replay reaches its frame near the end).
+- The listen host hears the other players' reload, bolt and raise sounds neither live nor in the replay; only the
+  followed client's.
+- A network client gets no melee hit sound (the events 0xad / 0xae) and nothing of a grenade that goes off in another
+  player's hand (event 200), live or replayed: openiw2's server sends neither.
+Tests: tests/test_mpkillcam_live.cpp (both paths over a real server and client connection: nothing of a loud live world in a
+killcam, each event of a loud replayed span once, the viewer's own span, and the team deathmatch scripts' own flow with a
+grenade that goes off during and before the killcam), tests/test_mpgrenadeanim.cpp (the own body's hold and throw, a killcam
+that starts between the pull-back and the throw with and without the recorded offhand state),
+tests/iw2view_killcamthrow.sh (a dedicated server, a bot and a window client: the own throw in the killcam).
+
 ### Network clients (src/netgame/worldgame.cpp, src/netgame/remoteview.cpp)
 As in the original the replay is built by the server: while a network client is a spectator following a client with
 a positive `archivetime`, its snapshot's player state is the followed client's archived one at `now - archivetime`
@@ -636,7 +727,9 @@ and view angles, the followed client is not sent as an entity, and the archived 
 followed client's ownership and team. The archived entity list skips only the entity of the sent player state's client
 number (VAs in the 1.3 Linux dedicated server: 0x8098f34 compares each archived entity with it), which in the killcam
 is the followed client: the spectator's own player is sent like the others, at its archived place while it was still
-playing, and the client draws it as a puppet of its own (its live view slot stays the camera). The followed client's
+playing, and the client draws it as a puppet of its own (its live view slot stays the camera) and plays the events of its
+archived ring and the impacts of its archived shots as for every other puppet: to the 1.3 client it is a player entity
+whose number is not the player state's, and nothing is predicted while the follow bit is set. The followed client's
 archived shots travel in the player state's event ring (`eventSequence` ps+164, `events[4]` ps+168, `eventParms[4]`
 ps+184, the field offsets of the 1.3 server's player-state field table); openiw2 sets the sequence to the archived
 shot count and fills the newest four with fire (0x9e) or fire last shot (0xa0) and the weapon byte. A following
@@ -682,7 +775,10 @@ appears, exactly as for the client's own play. openiw2 therefore records one vie
 movement state), network clients (the server's copy of their weapon state machine, src/netgame/netcombat.cpp, and
 their movement state) and the host's own front end (its weapon and movement state, passed in with its command), and
 both killcam paths draw from that record alone: the local killcam reads it from the archived frame, the network
-killcam from the followed player state the server wrote from the same archived frame. The record holds the player
+killcam from the followed player state the server wrote from the same archived frame. A spawn clears the record (the
+client spawn clears the whole client but its persistent part, docs/spec/mp.md "Client spawn"): the frame of the spawn is
+archived before the client's mover records again, and with the record of the last life a killcam of a client killed in
+the middle of a throw or a reload showed that weapon state for one frame at its respawn. The record holds the player
 state's weapon and the weapon whose definition the view model uses (the offhand grenade during a throw), the weapon
 state number, the view animation as its weapon-file key (`idleAnim`, `fireAnim`, `reloadEmptyAnim`, `holdFireAnim`,
 ...) with its elapsed time, the aim fraction and its direction, the bob cycle, the velocity, the lean and the two

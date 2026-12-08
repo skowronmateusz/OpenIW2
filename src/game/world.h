@@ -1176,6 +1176,7 @@ public:
     // MOD_FALLING; in multiplayer that goes to CodeCallback_PlayerDamage (docs/spec/mp-pmove.md).
     void clientFallEvent(Entity& client, int ev, int parm);
     void otherPlayerMoveEventSound(const Entity& client, int ev);
+    void moveEventSoundAt(const Vec3& at, int ev); // the same sounds at a point (the killcam replays a puppet's archived steps)
     // Shell shock of the player (shellshock / stopshellshock builtins, src/game/shellshockworld.cpp): the precached
     // name index (1-based, 0 = none), the start time and the duration; shellShockRecord() is the loaded record, null
     // without an active shock. The shock is over once timeMs() >= startMs + durationMs.

@@ -77,7 +77,8 @@ int main() {
         CHECK(sounds[0].at[0] == std::trunc(o[0]) && sounds[0].at[1] == std::trunc(o[1]) && sounds[0].at[2] == std::trunc(o[2]));
     }
     // The host hears its own voice (a non-positional play of the local client's entity), and the alias is registered as a sound.
-    CHECK(played.size() == 1 && played[0].alias == axisTag + "_mp_cmd_followme" && !played[0].positional);
+    // (The alias carries the event's variant stamp, "alias#stamp": docs/spec/mp-hud.md "Script sounds in the killcam".)
+    CHECK(played.size() == 1 && played[0].alias.substr(0, played[0].alias.find('#')) == axisTag + "_mp_cmd_followme" && !played[0].positional);
     {
         const auto& reg = w.precached("sound");
         CHECK(std::find(reg.begin(), reg.end(), axisTag + "_mp_cmd_followme") != reg.end());

@@ -404,7 +404,8 @@ grenade by its playerAnimType) play the throw on both or on the torso.
 OpenIW2: the server's clients hold the grenade from their prepare event (0xa5) while their recorded weapon state is
 one of the offhand states (12..16), and the throw event plays the grenade's fireweapon item with the grenade's
 conditions; a network client's puppet does the same from the entity events 0xa5 and 0xa6 (it keeps the hold until the
-throw or the death). Test `tests/test_mpgrenadeanim.cpp`. TODO(spec): the original's flag 0x10 is set by the offhand
+throw or the death; for a killcam that starts during a hold the server lets the puppet meet the prepare event,
+docs/spec/mp-hud.md "The live world and the killcam"). Test `tests/test_mpgrenadeanim.cpp`. TODO(spec): the original's flag 0x10 is set by the offhand
 use itself; the exact state that sets it for the hold before the throw (the pull-back) is not analysed (this port: the
 prepare event).
 

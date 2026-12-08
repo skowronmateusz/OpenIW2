@@ -132,11 +132,11 @@ void RemoteView::playerEvents(game::World& w, const net::ClientSnapshot& snap, c
         if ((getI(es, 4) & 0xff) != kEtPlayer) continue;
         const int client = getI(es, 144) & 0xff;
         const std::string weapon = weaponNameFromList(cs, getI(es, 200));
-        if (client == self) {  // the own body of a killcam replay: its archived weapon, no events
-            if (following(snap)) w.mpSetRemotePlayerWeapon(kOwnBodySlot, weapon);
-            continue;
-        }
-        const int slot = worldSlot(client, self);
+        // The own body of a killcam replay (docs/spec/mp-hud.md "Network clients"): to the 1.3 client it is a player entity like the
+        // others (the snapshot's player state is the followed client's), so its archived weapon and events play: its shots, its
+        // reloads, its steps and its grenade throw as the killer saw them. Out of a killcam the server sends no own entity.
+        if (client == self && !follow) continue;
+        const int slot = client == self ? kOwnBodySlot : worldSlot(client, self);
         w.mpSetRemotePlayerWeapon(slot, weapon);
         if (static const bool rt = std::getenv("IW2_REMOTE_TRACE") != nullptr; rt) { // debug: the drawn weapon (docs/debug-flags.md)
             static std::map<int, std::string> lastWeapon;
@@ -562,7 +562,9 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const int shooter = getI(es, 116) & 1023;
             const int surface = getI(es, 136) & 0xff, normalByte = getI(es, 160) & 0xff, reflectByte = getI(es, 216) & 0xff;
             const bool clientHit = ownClientHit(ev, surface, normalByte, reflectByte);
-            if (shooter == self && !clientHit) continue;
+            // In a killcam nothing is predicted: the own body's archived shots are played like the others'.
+            const bool replay = following(snap);
+            if (shooter == self && !clientHit && !replay) continue;
             // A turret's bullet (its source entity is the turret). The shown turret's shots are traced here (the own gun's
             // predicted shots, and every gun's while following: turretEvents), so their events are not played again; the own
             // gun's hit on a player is the same exception, without a second tracer.
@@ -573,7 +575,8 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const bool ownGun = gun && !following(snap) && w.playerTurretEntity() == gun;
             if (gun && (following(snap) || (ownGun && !clientHit))) continue;
             w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(normalByte), game::byteToDir(reflectByte),
-                                surface, shooter < 64 ? worldSlot(shooter, self) : -1, ownGun ? nullptr : gun, getI(es, 88)); // time2: a killcam seed's age
+                                surface, shooter >= 64 ? -1 : shooter == self && replay ? kOwnBodySlot : worldSlot(shooter, self), ownGun ? nullptr : gun,
+                                getI(es, 88)); // time2: a killcam seed's age
         } else if (type == kEtCorpse || type == kEtItem) {
             // A body (the body model of its client's client state) or a dropped weapon (its world model).
             game::World::RemoteModel m;

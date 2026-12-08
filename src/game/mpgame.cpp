@@ -480,6 +480,10 @@ void World::registerMpBuiltins() {
         cl.damageTimerMs = cl.damageDurationMs = 0;
         cl.damageBlood = 0;
         cl.damageFromWorld = false;
+        // The weapon side starts afresh too: the recorded view state of the last life must not be archived for the frame
+        // of the spawn (a killcam of this client showed the weapon state it died in, a throw or a reload, for one frame
+        // before its mover's first record; docs/spec/mp-hud.md "The recorded view state").
+        cl.view = MpViewState{};
         ++cl.spawnCount;
         cl.setViewAngles = {a[0], a[1], a[2]};  // ClientSpawn sets the view (0x80f940e -> SetClientViewAngle)
         ++cl.viewAngleSets;

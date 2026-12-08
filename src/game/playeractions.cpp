@@ -160,8 +160,19 @@ void World::meleeBlow(Entity& attacker, const Vec3& eye, const Vec3& f, const Ve
         // The hit event of 0x530f80 (0x530fcf…0x531031), sent for every counted hit, the world included: 0xad when the hit
         // entity has a client or an actor (+0xfc / +0x100), else 0xae. The cgame plays "melee_hit" on the entity (0xad,
         // 0x4a34a0) or "melee_hit_other" at the position (0xae, 0x4a35c0).
-        if (hit && (hit->isPlayer || hit->isActor)) startSound("melee_hit", hit->isPlayer ? nullptr : &tr.endPos);
-        else startSound("melee_hit_other", &tr.endPos);
+        // The local client in a killcam hears the blows of the shown frames, not the live ones (docs/spec/mp-hud.md "The live
+        // world and the killcam"): the sound is kept with its frame.
+        {
+            const bool body = hit && (hit->isPlayer || hit->isActor);
+            const char* const alias = body ? "melee_hit" : "melee_hit_other";
+            if (!mpLiveEffectsHidden()) startSound(alias, body && hit->isPlayer ? nullptr : &tr.endPos);
+            ArchivedEvent ev;
+            ev.kind = ArchivedEvent::Sound;
+            ev.name = alias;
+            ev.a = Vec3{tr.endPos[0], tr.endPos[1], tr.endPos[2]};
+            ev.owner = kWorldSoundOwner;
+            mpArchiveEvent(std::move(ev));
+        }
         if (hit) { // damage() applies the G_Damage (0x528050) takedamage check (ent+0x111)
             meleeSeed_ = meleeSeed_ * 0x343fd + 0x269ec3; // the Q3 rand() at 0x5a56f4
             damage(*hit, &attacker, int((meleeSeed_ >> 0x11) % 5) + base, f, tr.endPos, "MOD_MELEE", hitLocationName(location));
@@ -208,9 +219,28 @@ void World::clientGrenadeInHand(Entity& p, const Vec3& eye, const std::string& w
     noteCooking(p, std::string(), 0); // it went off in the hand: nothing is left to drop
     const Value ov = p.obj->get("origin");
     const Vec3 at = ov.isVector() ? ov.asVector() : eye;
-    startSound("grenade_explode_default", &at, nullptr, {}, kWorldSoundOwner);
+    // Not live while the local client watches a killcam; kept with the frame for the replay (docs/spec/mp-hud.md "The live
+    // world and the killcam").
+    const bool hide = mpLiveEffectsHidden();
+    if (!hide) startSound("grenade_explode_default", &at, nullptr, {}, kWorldSoundOwner);
+    {
+        ArchivedEvent ev;
+        ev.kind = ArchivedEvent::Sound;
+        ev.name = "grenade_explode_default";
+        ev.a = at;
+        ev.owner = kWorldSoundOwner;
+        mpArchiveEvent(std::move(ev));
+    }
     const std::string& impact = impactEffect(9, 0);
-    if (!impact.empty()) fxEvents_.push_back({impact, at, Vec3{0, 0, 1}});
+    if (!impact.empty()) {
+        if (!hide) fxEvents_.push_back({impact, at, Vec3{0, 0, 1}});
+        ArchivedEvent ev;
+        ev.kind = ArchivedEvent::Fx;
+        ev.name = impact;
+        ev.a = at;
+        ev.b = Vec3{0, 0, 1};
+        mpArchiveEvent(std::move(ev));
+    }
     ++stats.grenadeExplosions;
     if (!weaponName.empty() && weaponFloat(weaponName, "explosionInnerDamage") != 0.0f)
         radiusDamage(eye, &p, weaponFloat(weaponName, "explosionInnerDamage"), weaponFloat(weaponName, "explosionOuterDamage"),

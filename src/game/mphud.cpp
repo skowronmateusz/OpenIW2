@@ -254,7 +254,9 @@ void World::registerMpHudBuiltins() {
         mp_->prints.push_back("obituary " + nm(v) + " by " + nm(a) + " " + c.arg(2).toString() + " " + c.arg(3).toString());
         // CG_Obituary: "target out of range" for a victim outside the client slots (0x4e0527); no line then.
         if (vc >= 0) {
-            mp_->obituaries.push_back(ev);
+            // The local client's kill feed and kill centre print do not grow while its killcam shows (docs/spec/mp-hud.md
+            // "Obituary"); the network clients get the event from the log.
+            if (!mpLocalInKillcam()) mp_->obituaries.push_back(ev);
             mp_->obituaryLog.push_back(ev);
         }
         return Value();

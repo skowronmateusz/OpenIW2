@@ -523,9 +523,31 @@ void World::runGrenade(Entity& e) {
                     const int surface = int((tr.surfaceFlags >> 20) & 0x1f);
                     if (surface < 23) {
                         const Vec3 at = grenadePosition(g, hitMs);
-                        startSound(std::string(lowerStr(g.weapon) == "potato" ? "potato_bounce_" : "grenade_bounce_") + kSurf[surface], &at, nullptr, {}, kWorldSoundOwner);
+                        // The local client in the killcam hears and sees the bounces of the shown frames, not the live ones
+                        // (docs/spec/mp-hud.md "The live world and the killcam"): the event is kept with its frame.
+                        const bool hide = mpLiveEffectsHidden();
+                        const std::string alias = std::string(lowerStr(g.weapon) == "potato" ? "potato_bounce_" : "grenade_bounce_") + kSurf[surface];
+                        if (!hide) startSound(alias, &at, nullptr, {}, kWorldSoundOwner);
+                        {
+                            ArchivedEvent ev;
+                            ev.kind = ArchivedEvent::Sound;
+                            ev.name = alias;
+                            ev.a = at;
+                            ev.owner = kWorldSoundOwner;
+                            mpArchiveEvent(std::move(ev));
+                        }
                         const std::string& fx = impactEffect(8, surface);
-                        if (!fx.empty()) fxEvents_.push_back({fx, at, Vec3{tr.normal[0], tr.normal[1], tr.normal[2]}});
+                        if (!fx.empty()) {
+                            const Vec3 n{tr.normal[0], tr.normal[1], tr.normal[2]};
+                            if (!hide) fxEvents_.push_back({fx, at, n});
+                            ArchivedEvent ev;
+                            ev.kind = ArchivedEvent::Fx;
+                            ev.name = fx;
+                            ev.a = at;
+                            ev.b = n;
+                            ev.bounce = true;
+                            mpArchiveEvent(std::move(ev));
+                        }
                     }
                 }
             } else if (len(g.trDelta) != 0.0f) {
@@ -1238,12 +1260,13 @@ TraceResult World::missileTrace(const Vec3& from, const Vec3& to, uint32_t clip,
         const float l = len(d);
         if (l != 0.0f) d = scale(d, 1.0f / l);
         if (d[2] < 0.0f) d[2] = -d[2];
-        startSound("bullet_small_water", &from);
+        const bool hide = mpLiveEffectsHidden(); // the local client in the killcam: no live splash (TODO(spec): not replayed either)
+        if (!hide) startSound("bullet_small_water", &from);
         const Vec3 n{tr.normal[0], tr.normal[1], tr.normal[2]};
         const std::string& normalFx = impactEffect(0, 20);
         const std::string& reflectFx = impactEffect(1, 20);
-        if (!normalFx.empty()) fxEvents_.push_back({normalFx, from, n});
-        if (!reflectFx.empty()) fxEvents_.push_back({reflectFx, from, d});
+        if (!normalFx.empty() && !hide) fxEvents_.push_back({normalFx, from, n});
+        if (!reflectFx.empty() && !hide) fxEvents_.push_back({reflectFx, from, d});
         ++stats.waterSplashes;
         tr = locationalTrace(from, to, clip, passEnt, kHitPriorityDefault, location);
     }

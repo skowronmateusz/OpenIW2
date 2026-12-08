@@ -4,6 +4,7 @@
 #include "game/mpkillcam.h"
 #include "game/clienttime.h"
 #include "game/mpbots.h"
+#include "game/mpchat.h"
 #include "game/playerweapon.h"
 #include "game/pmove.h"
 #include "game/world.h"
@@ -307,6 +308,8 @@ void World::mpKillcamEndFrame() {
         if (e.grenade) {
             const GrenadeState& g = *e.grenade;
             ae.missile = 1;
+            ae.bounces = int(g.bounceEvents.size());
+            ae.impactSurface = g.impactSurface;
             ae.trType = g.trType;
             ae.trTime = g.trTime;
             ae.trBase = g.trType == 5 ? g.trBase : ae.origin;
@@ -381,6 +384,7 @@ void World::mpKillcamEndFrame() {
         // not when a script or the bot selects the next one); a client without a record keeps the entity's.
         if (!ac.view.weapon.empty()) ac.weapon = ac.view.weapon;
         ac.ring = cl.events;
+        ac.pinged = mpPingFlag(cl.pingEndMs, timeMs_);
         if (const Entity* t = mpClientTurretUse(int(i), ac.turretBits, ac.viewLocked)) ac.turretEntity = t->number; // 0x80f6916 copies eFlags too
         ac.shockIndex = cl.shockIndex;
         ac.shockStartMs = cl.shockStartMs;
@@ -471,6 +475,17 @@ void World::mpKillcamReplayEvents() {
                     if (const int ev = r.events[size_t(q & 3)]; ev != mpev::kFireWeapon && ev != mpev::kFireWeaponLastShot)
                         mpFollowEventSound(ev, r.weapons[size_t(q & 3)]);
             }
+            // The other players' steps, jumps and landings of the frame (their rings against the frame before), at their place
+            // in that frame; the local client's own are among them (its body is a puppet of the replay).
+            if (const ArchivedFrame* p = ar.frame(n - 1))
+                for (size_t c = 0; c < f->clients.size() && c < p->clients.size(); ++c) {
+                    const ArchivedClient& ac = f->clients[c];
+                    if (int(c) == follow || !ac.active || !p->clients[c].active) continue;
+                    const MpEventRing& r = ac.ring;
+                    int first = p->clients[c].ring.sequence;
+                    if (((r.sequence - first) & 0xff) > 4) first = (r.sequence - 4) & 0xff;
+                    for (int q = first; q != r.sequence; q = (q + 1) & 0xff) moveEventSoundAt(ac.origin, r.events[size_t(q & 3)]);
+                }
             for (const ArchivedEvent& ev : f->events) {
                 if (ev.kind == ArchivedEvent::Explosion) { // the explosion's sounds and effects, not logged again
                     killcamReplay_ = true;

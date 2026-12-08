@@ -78,11 +78,17 @@ void World::applyPlayerEvent(int ev, int parm) {
 // (playerEventSounds with local false).
 void World::otherPlayerMoveEventSound(const Entity& client, int ev) {
     if (ev < 1 || ev > 0x8b) return;
+    // The local client in the killcam hears the steps of the shown frames (World::mpKillcamReplayEvents), not the live ones.
+    if (mp_ && !mpRemote_ && mpLocalInKillcam()) return;
     const Value o = client.obj->get("origin");
     if (!o.isVector()) return;
+    moveEventSoundAt(o.asVector(), ev);
+}
+
+void World::moveEventSoundAt(const Vec3& at, int ev) {
+    if (ev < 1 || ev > 0x8b) return;
     const auto it = cvars.find("cg_footsteps");
     const bool footsteps = it == cvars.end() || it->second.empty() || std::atoi(it->second.c_str()) != 0;
-    const Vec3 at = o.asVector();
     for (const std::string& alias : playerEventSounds(ev, footsteps, false)) startSound(alias, &at);
 }
 

@@ -826,6 +826,30 @@ std::vector<World::CompassMarker> World::compassFriendlies() const {
         // MP compass (0x4dafe0): the local client's living teammates; nothing for team 0 (DM) or a spectator (3).
         const int lt = mpLocalTeam();
         if (lt == 0 || lt == 3) return out;
+        // The local client in the killcam: the player entities of the shown frame (the snapshot the killcam client gets is the
+        // archived one, docs/spec/mp-hud.md "The live world and the killcam"), not where the teammates are now.
+        // TODO(spec): whose team the 1.3 compass tests in a killcam (the followed player state's client or the own one);
+        // the own team is kept.
+        if (const int64_t kn = mpRemote_ ? -1 : mpKillcamFrame(); kn >= 0) {
+            const ArchivedFrame* f = mp_->archive.frame(kn);
+            const Value sc = mp_->clients[size_t(mp_->localClient)].ent->obj->get("spectatorclient");
+            const int follow = mpClientOfNumber(sc.isNumber() ? sc.asInt() : -1);
+            for (size_t i = 0; f && i < f->clients.size() && i < mp_->clients.size(); ++i) {
+                const ArchivedClient& ac = f->clients[i];
+                if (int(i) == mp_->localClient || int(i) == follow || !ac.active || ac.team != lt) continue;
+                const ArchivedEntity* ae = f->find(ac.entity);
+                if (!ae || ae->sessionstate != "playing") continue;
+                CompassMarker m;
+                m.pos = ac.origin;
+                m.yaw = ac.viewAngles[1];
+                m.pingEndMs = compassPings_.endMs(ac.entity);
+                int64_t& slot = compassChatPingEnd_[int(i)];
+                slot = mpCompassPingRearm(slot, timeMs_, ac.pinged);
+                m.chatPingEndMs = slot;
+                out.push_back(m);
+            }
+            return out;
+        }
         for (size_t i = 0; i < mp_->clients.size(); ++i) {
             const MpClient& cl = mp_->clients[i];
             if (int(i) == mp_->localClient || cl.state != MpClientState::Active || !cl.ent) continue;

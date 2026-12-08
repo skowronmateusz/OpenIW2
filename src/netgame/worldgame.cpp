@@ -364,6 +364,9 @@ void WorldGame::setWorld(World* w, std::string map, std::string gametype, int se
     otherRings_.clear();
     turretRings_.clear();
     killcamTurrets_.clear();
+    killcamBouncesHidden_.clear();
+    killcamGrenadeHolds_.clear();
+    archivedKeyMs_.clear();
     turretStopsSeen_.clear();
     grenadeRings_.clear();
     sentOffhand_.clear();
@@ -934,6 +937,8 @@ void WorldGame::clientDisconnect(int slot) {
     killcamExitMs_.erase(it->second);
     killcamEntryMs_.erase(it->second);
     killcamTurrets_.erase(it->second);
+    killcamBouncesHidden_.erase(it->second);
+    killcamGrenadeHolds_.erase(it->second);
     sentOffhand_.erase(slot);
     mp_.erase(it);
     moves_.erase(slot);
@@ -1670,6 +1675,15 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     // also as player entities.
     const auto& st = w_->mpState();
     const std::string selfTeam = selfEnt ? selfEnt->obj->get("sessionteam").toString() : std::string();
+    // The killcam's first snapshot for this spectator (the test of the effect seed below): the puppets that hold a grenade in
+    // its frame are noted there.
+    bool killcamStarts = false;
+    if (!kc.frame) {
+        killcamGrenadeHolds_.erase(self);
+    } else if (const auto rb = killcamReplayed_.find(self); rb == killcamReplayed_.end() || rb->second < 0 || kc.number < rb->second) {
+        killcamStarts = true;
+        killcamGrenadeHolds_.erase(self);
+    }
     for (size_t n = 0; n < st.clients.size() && n < 64; ++n) {
         const auto& cl = st.clients[n];
         if (cl.state == game::MpClientState::Free || !cl.ent) continue;
@@ -1703,17 +1717,54 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             }
             putF(es, 60, ac.viewAngles[0]);
             putF(es, 64, ac.viewAngles[1]);
-            int flags = getI(es.data(), 8) & ~(kEfFiring | kEfDead | kEfProne | kEfCrouch | kEfAiming);
+            int flags = getI(es.data(), 8) & ~(kEfFiring | kEfDead | kEfProne | kEfCrouch | kEfAiming | int(game::kMpEfPinged) | 0x300);
             if (ac.view.adsHeld) flags |= kEfAiming;
+            if (ac.pinged) flags |= int(game::kMpEfPinged);
+            // The turret it used in that frame (eFlags 0x300 and the turret's number), not the one it uses now.
+            putI(es, 116, 0);
+            if (ac.turretBits != 0 && ac.turretEntity >= 0)
+                for (const auto& te : w_->entities())
+                    if (te->number == ac.turretEntity && !te->obj->removed) {
+                        flags |= int(ac.turretBits & 0x300u);
+                        putI(es, 116, wireNumber(*te));
+                    }
+            putI(es, 124, ac.view.onGround ? 1022 : 1023);
             if (ac.view.viewHeightTarget <= 11) flags |= kEfProne;
             else if (ac.view.viewHeightTarget <= 40) flags |= kEfCrouch;
             putI(es, 8, flags);
             putI(es, 200, weaponNumber(ac.weapon));
             putI(es, 204, ac.legsWire & 1023); // the legsAnim the server sent in that frame (a climb, a mantle, a jump)
             putF(es, 212, ac.view.lean);
-            putI(es, 164, ac.ring.sequence & 0xff);
+            // A grenade held in the killcam's first frame (docs/spec/mp-hud.md "The live world and the killcam"): the client takes
+            // the ring it first meets as old, so the first snapshots carry the sequence from before the prepare event and the
+            // later ones blank what followed it before the shown span.
+            int sequence = ac.ring.sequence & 0xff;
+            std::array<int, 4> events = ac.ring.events;
+            if (killcamStarts && ac.view.weaponState >= 12 && ac.view.weaponState <= 16)
+                for (int back = 1; back <= 4; ++back) {
+                    const int ev = events[size_t((sequence - back) & 3)];
+                    if (ev == game::mpev::kUseOffhand) break;
+                    if (ev == game::mpev::kPrepOffhand) {
+                        killcamGrenadeHolds_[self][int(n)] = {(sequence - back) & 0xff, sequence, serverTime()};
+                        break;
+                    }
+                }
+            if (const auto hs = killcamGrenadeHolds_.find(self); hs != killcamGrenadeHolds_.end())
+                if (const auto h = hs->second.find(int(n)); h != hs->second.end()) {
+                    const KillcamGrenadeHold& hold = h->second;
+                    const bool hidden = serverTime() - hold.sinceMs < kKillcamGrenadeHoldMs;
+                    if (hidden) {
+                        sequence = hold.prepare;
+                    } else if (((sequence - hold.start) & 0xff) >= 4) {
+                        hs->second.erase(h); // the ring has moved past the events from before the shown span
+                    } else {
+                        for (int s = (hold.prepare + 1) & 0xff; s != hold.start; s = (s + 1) & 0xff)
+                            if (const int age = (sequence - s) & 0xff; age >= 1 && age <= 4) events[size_t(s & 3)] = 0;
+                    }
+                }
+            putI(es, 164, sequence);
             for (int i = 0; i < 4; ++i) {
-                putI(es, 168 + 4 * i, ac.ring.events[size_t(i)]);
+                putI(es, 168 + 4 * i, events[size_t(i)]);
                 putI(es, 184 + 4 * i, weaponByte(ac.ring.weapons[size_t(i)]));
             }
             v.entities[int(n)] = es;
@@ -1767,6 +1818,11 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                 const game::ArchivedFrame* p = ar ? ar->frame(n - 1) : nullptr;
                 if (!f) continue;
                 for (const game::ArchivedEntity& ae : f->entities) {
+                    if (ae.missile == 1 && p) { // a grenade's bounces in this frame (its count against the frame before; a new one: all)
+                        const game::ArchivedEntity* pg = p->find(ae.number);
+                        const int bounces = ae.bounces - (pg && pg->missile == 1 ? pg->bounces : 0);
+                        for (int i = std::max(0, bounces - 4); i < bounces; ++i) kt.rings[ae.number].push(kEvGrenadeBounce, ae.impactSurface);
+                    }
                     if (!ae.turret) continue;
                     const game::ArchivedEntity* pe = p ? p->find(ae.number) : nullptr;
                     EventRing& ring = kt.rings[ae.number];
@@ -1784,7 +1840,11 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     std::set<int> live;
     for (const auto& e : w_->entities()) {
         if (e->isPlayer || e->obj->removed) continue;
-        // The killcam: the missiles come from the archived frame (below), not the live ones.
+        // The killcam: the missiles come from the archived frame (below), not the live ones. A live grenade's bounces up to now
+        // are not for this spectator: its client meets the grenade as a new entity after the killcam and would play the last
+        // four of its ring at once.
+        if (kc.frame && e->grenade && self >= 0)
+            if (const auto r = grenadeRings_.find(e->number); r != grenadeRings_.end()) killcamBouncesHidden_[self][e->number] = r->second.second.sequence;
         if (kc.frame && (e->grenade || e->rocket || e->classname.rfind("weapon_", 0) == 0)) continue; // missiles and items of the archive
         const Value model = e->obj->get("model");
         // Entities with a model, and script models without one (sent with typeIndex 0, observed).
@@ -1891,6 +1951,13 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                     putI(es, 168 + 4 * i, ring.events[size_t(i)]);
                     putI(es, 184 + 4 * i, ring.parms[size_t(i)]);
                 }
+                // The bounces that happened while this client watched a killcam: no event in their places of the ring.
+                if (const auto hs = killcamBouncesHidden_.find(self); hs != killcamBouncesHidden_.end())
+                    if (const auto h = hs->second.find(e->number); h != hs->second.end())
+                        for (int k = 1; k <= 4; ++k) {
+                            const int q = (ring.sequence - k) & 0xff;
+                            if (((q - h->second) & 0xff) >= 128) putI(es, 168 + 4 * (q & 3), 0);
+                        }
             }
         } else if (e->rocket) {
             const game::RocketState& r = *e->rocket;
@@ -1992,6 +2059,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                 const int itemWire = wireNumber(itemKey, -1);
                 if (itemWire < 0) continue;
                 live.insert(itemKey);
+                archivedKeyMs_[itemKey] = serverTime();
                 std::vector<uint8_t> ies(size_t(net::kEntityStateSize), 0);
                 RemoteEntity ire;
                 ire.number = itemWire;
@@ -2010,6 +2078,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             const int wn = wireNumber(key, -1);
             if (wn < 0) continue;
             live.insert(key);
+            archivedKeyMs_[key] = serverTime();
             std::vector<uint8_t> es(size_t(net::kEntityStateSize), 0);
             RemoteEntity re;
             re.number = wn;
@@ -2039,6 +2108,16 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                 writeTrajectory(es, kAposTrajectory, ar);
             }
             putI(es, 140, models_.index(ae.model) + 1);
+            // Its bounce events of the frames shown to this spectator (the ring built above) and the surface of its last impact.
+            putI(es, 136, ae.impactSurface);
+            if (const auto k = killcamTurrets_.find(self); k != killcamTurrets_.end())
+                if (const auto r = k->second.rings.find(ae.number); r != k->second.rings.end()) {
+                    putI(es, 164, r->second.sequence);
+                    for (int i = 0; i < 4; ++i) {
+                        putI(es, 168 + 4 * i, r->second.events[size_t(i)]);
+                        putI(es, 184 + 4 * i, r->second.parms[size_t(i)]);
+                    }
+                }
             v.entities[wn] = es;
         }
     }
@@ -2063,6 +2142,14 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     // Wire numbers of entities that are gone become free again.
     for (auto it = wireOf_.begin(); it != wireOf_.end();) {
         bool exists = live.count(it->first) != 0;
+        // An archived entity of a killcam: kept while it was sent to some spectator within the last frames. The snapshots of the
+        // other clients would free its number otherwise, the next entity made would take it and the replayed missile would come
+        // back under another number: a new entity to the client (its bounces again, its trail cut).
+        if (!exists && it->first <= kKillcamMissileKey) {
+            const auto sent = archivedKeyMs_.find(it->first);
+            exists = sent != archivedKeyMs_.end() && serverTime() - sent->second <= kArchivedKeyHoldMs && serverTime() >= sent->second;
+            if (!exists && sent != archivedKeyMs_.end()) archivedKeyMs_.erase(sent);
+        }
         if (!exists) {
             for (const auto& e : w_->entities())
                 if (e->number == it->first && !e->obj->removed) exists = true;
@@ -2096,6 +2183,9 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         if (kc.frame && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode || type == kEtEvents + kEventScriptFx ||
                          scriptSound))
             continue;
+        // The kill feed does not grow while the killcam shows (docs/spec/mp-hud.md "Obituary", "The live world and the killcam"):
+        // a killcam snapshot carries no obituary event, neither a live one nor one of the replayed frames.
+        if (kc.frame && type == kEtEvents + kEventObituary) continue;
         if (scriptSound && e.time <= seededUntil) continue; // said during the killcam: not heard late after it
         if (e.time <= seededUntil && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode ||
                                       type == kEtEvents + kEventScriptFx || (type >= kEtEvents + kEventBulletHitSpread && type <= kEtEvents + kEventBulletHitClientLarge)))
@@ -2139,7 +2229,9 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                         if (Event ev = entitySoundEvent(es); ev.number >= 0) mine.push_back(std::move(ev));
                     } else if (ae.kind == game::ArchivedEvent::BulletHit) {
                         // The followed client's own shots are traced by the client from the sent eye; the rest of the frame's impacts
-                        // are sent as they were (not to the client they were hidden from).
+                        // are sent as they were (not to the client they were hidden from). TODO(spec): which client's bit of the
+                        // event's client mask the 1.3 snapshot tests in a killcam, the spectator's or the followed client's
+                        // (docs/spec/mp-hud.md "The live world and the killcam").
                         if (ae.shooter == kc.client || ae.hitEvent > kEventBulletHitLarge || ae.hitHidden == self || (ae.hitOnly >= 0 && ae.hitOnly != self)) continue;
                         if (Event ev = bulletHitEvent(archivedBulletHit(ae)); ev.number >= 0) mine.push_back(std::move(ev));
                     }
@@ -2298,6 +2390,7 @@ void WorldGame::forwardToClients() {
         seen = bounces.size();
     }
     std::erase_if(grenadeRings_, [&](const auto& r) { return !grenades.count(r.first); }); // a freed grenade's ring goes with it
+    for (auto& [client, hidden] : killcamBouncesHidden_) std::erase_if(hidden, [&](const auto& h) { return !grenades.count(h.first); });
     // A map_restart rebuilds the world's state in place: its logs start again.
     if (st.prints.size() < printsSent_) printsSent_ = 0;
     if (st.chat.size() < chatSent_) chatSent_ = 0;

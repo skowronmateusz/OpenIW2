@@ -44,7 +44,7 @@ void World::mpKillcamFxResync(bool entering, int64_t beforeMs, int64_t refTimeMs
         for (const ArchivedFrame& f : mp_->archive.frames)
             if (f.timeMs >= fxEntryLiveMs_)
                 for (const ArchivedEvent& ev : f.events)
-                    if (ev.kind == ArchivedEvent::Fx) {
+                    if (ev.kind == ArchivedEvent::Fx && !ev.bounce) {
                         fxEvents_.push_back({ev.name, ev.a, ev.b});
                         fxEvents_.back().marksOnly = true;
                     }

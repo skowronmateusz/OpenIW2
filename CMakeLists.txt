@@ -1025,6 +1025,13 @@ if(IW2_TEST_MAIN)
   add_test(NAME mpkillcam_grenade_e2e COMMAND test_mpkillcam_grenade)
   set_tests_properties(mpkillcam_grenade_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
+# Nothing of the live world in a killcam (tests/test_mpkillcam_live.cpp): a loud live world against a quiet replay, for the local client and a network one.
+add_executable(test_mpkillcam_live tests/test_mpkillcam_live.cpp)
+target_link_libraries(test_mpkillcam_live PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpkillcam_live_e2e COMMAND test_mpkillcam_live)
+  set_tests_properties(mpkillcam_live_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
 # A map turret in the killcam (tests/test_mpkillcam_turret.cpp): the shown frame's shots, loop and idle state, for the local client and a network one.
 add_executable(test_mpkillcam_turret tests/test_mpkillcam_turret.cpp)
 target_link_libraries(test_mpkillcam_turret PRIVATE iw2_netgame)
@@ -1295,6 +1302,11 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME iw2viewrestartclient_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_restartclient.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
   set_tests_properties(iw2viewrestartclient_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view restart client: ok" TIMEOUT 500)
+  # A network client's own grenade throw in its killcam on a dedicated server (docs/spec/mp-hud.md "Network clients"): the own body
+  # of the replay gets its archived events and plays the third-person throw.
+  add_test(NAME iw2viewkillcamthrow_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_killcamthrow.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
+    $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
+  set_tests_properties(iw2viewkillcamthrow_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view killcam throw: ok" TIMEOUT 400)
   # The 3D output below the window size and dynamic resolution (docs/render-enhanced.md "3D output scale", "Dynamic resolution").
   add_test(NAME iw2viewdynres_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dynres.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)

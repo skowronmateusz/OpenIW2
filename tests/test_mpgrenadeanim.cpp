@@ -11,6 +11,7 @@
 #include "netgame/worldgame.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -143,6 +144,7 @@ void stanceTests(const fs::Vfs& vfs) {
     netgame::RemoteView rv;
     net::ClientSnapshot snap;
     snap.valid = true;
+    int watcherState = -1; // >= 0: the watcher's recorded weapon state (it sends no moves here, so nothing else records one)
     auto step = [&](int frames, const game::PaMovement& mv, int weaponState) {
         for (int i = 0; i < frames; ++i) {
             game::MpViewState vs;
@@ -150,6 +152,13 @@ void stanceTests(const fs::Vfs& vfs) {
             vs.weaponState = weaponState;
             vs.viewHeightTarget = mv.viewHeightTarget;
             host.mpSetViewState(c, vs);
+            if (watcherState >= 0) {
+                game::MpViewState ws;
+                ws.onGround = true;
+                ws.weaponState = watcherState;
+                ws.viewHeightTarget = 60;
+                host.mpSetViewState(watcher, ws);
+            }
             if (game::MpPlayerInput* in = host.mpPlayerInput(c)) {
                 in->valid = true;
                 in->move = mv;
@@ -240,6 +249,119 @@ void stanceTests(const fs::Vfs& vfs) {
     std::cout << "killcam: the puppet starts the throw at replay frame(s)" << (frames.empty() ? " none" : frames) << "\n";
     const int seen = started;
     CHECK(seen >= 20 && seen <= 40); // the throw was 1.5 s before the start of the shown span's end
+
+    // The watcher's own throw in its own killcam (docs/spec/mp-hud.md "Network clients"): its body is a puppet of the replay like
+    // the others (the server sends it as a player entity with its archived event ring), so it holds and throws the grenade when
+    // the replay reaches those frames. This is the usual case: the killer looked at the client it killed.
+    w->obj->set("sessionstate", script::Value("playing"));
+    w->obj->set("spectatorclient", script::Value(int32_t(-1)));
+    w->obj->set("archivetime", script::Value(0.0f));
+    step(60, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kPrepOffhand, kGrenade);
+    step(8, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kUseOffhand, kGrenade);
+    step(11, still, 0);
+    w->obj->set("sessionstate", script::Value("spectator"));
+    w->obj->set("spectatorclient", script::Value(int32_t(followed->number)));
+    w->obj->set("archivetime", script::Value(2.0f));
+    int held = -1, thrown = -1;
+    bool ownSeen = false;
+    for (int i = 0; i < 50; ++i) {
+        step(1, still, 0);
+        const game::MpClient& own = view.mpState().clients[size_t(netgame::RemoteView::kOwnBodySlot)];
+        if (!own.ent || own.state == game::MpClientState::Free) continue;
+        ownSeen = true;
+        const std::string legs = name(own.anim.legsNode), torso = own.anim.torsoActive ? name(own.anim.torsoNode) : std::string();
+        if (held < 0 && own.animInput.offhand == kGrenade) held = i;
+        if (thrown < 0 && (legs.find("grenade_throw") != std::string::npos || torso.find("grenade_throw") != std::string::npos)) thrown = i;
+    }
+    std::cout << "killcam, the own body: holds the grenade from replay frame " << held << ", throws at " << thrown << "\n";
+    CHECK(ownSeen);
+    CHECK(held >= 15 && held <= 32);         // the pull-back was 0.95 s before the killcam's start, 2 s back
+    CHECK(thrown > held && thrown <= 42);    // the throw 0.4 s after it
+
+    // A pull-back before the first shown frame, the throw after it, and no recorded offhand state (as after a cancelled throw):
+    // the puppet meets the ring with the prepare event already in it (old to a ring first seen), so it does not hold the
+    // grenade, but the throw event names its weapon and plays.
+    w->obj->set("sessionstate", script::Value("playing"));
+    w->obj->set("spectatorclient", script::Value(int32_t(-1)));
+    w->obj->set("archivetime", script::Value(0.0f));
+    step(60, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kPrepOffhand, kGrenade);
+    step(8, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kUseOffhand, kGrenade);
+    step(35, still, 0); // the first shown frame, 2 s back, lies between the two events
+    w->obj->set("sessionstate", script::Value("spectator"));
+    w->obj->set("spectatorclient", script::Value(int32_t(followed->number)));
+    w->obj->set("archivetime", script::Value(2.0f));
+    held = thrown = -1;
+    for (int i = 0; i < 30; ++i) {
+        step(1, still, 0);
+        const game::MpClient& own = view.mpState().clients[size_t(netgame::RemoteView::kOwnBodySlot)];
+        if (!own.ent || own.state == game::MpClientState::Free) continue;
+        const std::string legs = name(own.anim.legsNode), torso = own.anim.torsoActive ? name(own.anim.torsoNode) : std::string();
+        if (held < 0 && own.animInput.offhand == kGrenade) held = i;
+        if (thrown < 0 && (legs.find("grenade_throw") != std::string::npos || torso.find("grenade_throw") != std::string::npos)) thrown = i;
+    }
+    std::cout << "killcam from between the pull-back and the throw, no offhand state recorded: holds from " << held << ", throws at " << thrown
+              << "\n";
+    CHECK(held < 0);
+    CHECK(thrown >= 1 && thrown <= 12);
+
+    // The same with the recorded weapon state (docs/spec/mp-hud.md "The live world and the killcam"): the archived frame at the
+    // killcam's start says the client holds a grenade, so the server lets the puppet meet the prepare event as a new one and it
+    // holds the grenade from the killcam's first frames. The rechamber event after the pull-back is from before the first shown
+    // frame too: the client must not get it as a new event.
+    w->obj->set("sessionstate", script::Value("playing"));
+    w->obj->set("spectatorclient", script::Value(int32_t(-1)));
+    w->obj->set("archivetime", script::Value(0.0f));
+    watcherState = 0;
+    step(60, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kPrepOffhand, kGrenade);
+    watcherState = 13;
+    step(1, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kRechamber, "");
+    step(7, still, 0);
+    host.mpPushClientEvent(watcher, game::mpev::kUseOffhand, kGrenade);
+    watcherState = 15;
+    step(1, still, 0);
+    watcherState = 0;
+    step(34, still, 0); // the first shown frame, 2 s back, lies between the rechamber event and the throw
+    w->obj->set("sessionstate", script::Value("spectator"));
+    w->obj->set("spectatorclient", script::Value(int32_t(followed->number)));
+    w->obj->set("archivetime", script::Value(2.0f));
+    held = thrown = -1;
+    int lastSeq = -1, prepares = 0, throws = 0, rechambers = 0;
+    for (int i = 0; i < 30; ++i) {
+        step(1, still, 0);
+        // The events the snapshots hand a client as new ones (the client's rule: the first ring is old).
+        if (const auto own = snap.entities.find(watcher); own != snap.entities.end() && own->second.size() >= 200) {
+            auto word = [&](int at) {
+                int32_t x = 0;
+                std::memcpy(&x, own->second.data() + at, 4);
+                return int(x);
+            };
+            const int seq = word(164) & 0xff;
+            if (lastSeq >= 0)
+                for (int s = lastSeq; s != seq; s = (s + 1) & 0xff) {
+                    const int ev = word(168 + 4 * (s & 3));
+                    prepares += ev == game::mpev::kPrepOffhand;
+                    throws += ev == game::mpev::kUseOffhand;
+                    rechambers += ev == game::mpev::kRechamber;
+                }
+            lastSeq = seq;
+        }
+        const game::MpClient& own = view.mpState().clients[size_t(netgame::RemoteView::kOwnBodySlot)];
+        if (!own.ent || own.state == game::MpClientState::Free) continue;
+        const std::string legs = name(own.anim.legsNode), torso = own.anim.torsoActive ? name(own.anim.torsoNode) : std::string();
+        if (held < 0 && own.animInput.offhand == kGrenade) held = i;
+        if (thrown < 0 && (legs.find("grenade_throw") != std::string::npos || torso.find("grenade_throw") != std::string::npos)) thrown = i;
+    }
+    std::cout << "killcam from between the pull-back and the throw: holds from " << held << ", throws at " << thrown << "; new events: "
+              << prepares << " prepare, " << rechambers << " rechamber, " << throws << " throw\n";
+    CHECK(held >= 1 && held <= 3);
+    CHECK(thrown > held && thrown <= 12);
+    CHECK(prepares == 1 && throws == 1 && rechambers == 0);
 }
 
 } // namespace
