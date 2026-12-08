@@ -130,7 +130,7 @@ when the named client is the one whose health the snapshot carries (0x1519e5c / 
 (1, 2f, 0) up to f = 0.5 and (2(1 - f), 1, 0) above, red through yellow to green. TODO(spec): the server's writer of
 those two player state fields (they are not among the port's networked player state fields).
 
-Implemented: `World::mpCrosshairClient()` (the trace); iw2view keeps the time and draws the name.
+Implemented: `World::mpCrosshairClient()` (the trace); iw2view keeps the time and draws the name. On a network client the trace ignores the local player entity (slot 0 has no client entity; the trace would start inside the player's own box and report no client); test `mpcrosshair_names_e2e`.
 
 ## Compass (0x4dafe0)
 

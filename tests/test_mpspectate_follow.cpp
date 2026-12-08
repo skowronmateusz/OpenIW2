@@ -217,6 +217,18 @@ void run(fs::Vfs& vfs) {
                 const auto o = t->obj->get("origin").asVector();
                 CHECK(std::fabs(s.origin[0] - o[0]) < 1.0f && std::fabs(s.origin[1] - o[1]) < 1.0f);
             }
+            // The followed client's own body is not drawn: its first-person view is the camera (the same rule as the local player's
+            // body). The other players still are.
+            if (const net::ClientSnapshot* snap = alpha->net->latest()) {
+                const auto players = netgame::RemoteView::players(*snap, *snap, 1.0f, alpha->self, alpha->net->configstrings);
+                int followedBodies = 0, others = 0;
+                for (const auto& p : players) {
+                    if (p.client == netgame::RemoteView::worldSlot(s.clientNum, alpha->self)) ++followedBodies;
+                    else ++others;
+                }
+                CHECK(followedBodies == 0);
+                CHECK(others >= 2);
+            }
             seen.push_back(s.clientNum);
         }
         // The other three players in turn (the spectator itself is skipped), a full round returning to the first.

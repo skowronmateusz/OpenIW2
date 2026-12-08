@@ -87,8 +87,12 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
     // In the killcam (the follow bit) the server sends the local client's own entity at its archived place: it is drawn
     // as a puppet in a slot of its own.
     const bool replay = following(b);
+    // Following another client (a spectator's follow view or the killcam) the player state is the followed client's: its view
+    // is the camera, so its own body is not drawn, as the local player's is not (the killcam's entity list lacks it already).
+    const int followed = replay && b.ps.size() >= 252 ? getI(b.ps, 204) : -1;
     for (const RemoteEntity& e : now) {
         if (e.eType != kEtPlayer || (e.clientNum == self && !replay)) continue;
+        if (e.clientNum == followed && e.clientNum != self) continue;
         const auto& es = b.entities.at(e.number);
         game::World::RemotePlayer rp;
         rp.client = e.clientNum == self ? kOwnBodySlot : worldSlot(e.clientNum, self);

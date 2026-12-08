@@ -97,6 +97,10 @@ weapon of its own, and runs no prediction of its own player. Evidence: the same 
 client already draws; the cycling itself is the server's, so the client only has to show the state it is sent. Before this, a
 network spectator's follow cycle ran on the server but its snapshots stayed its own, so nothing seemed to change.
 
+The followed client's own body is in the snapshot (the world is live), but the view is its eye, so the client does not draw that
+body, as it does not draw its own: the entity whose client number is the player state's is skipped (`RemoteView::players`; the
+killcam's entity list lacks the followed client already). Test `mpspectate_follow_e2e`.
+
 ## Spectator movement (MP pmove, movement type 4)
 
 The movement dispatch (0x51aac1, jump table 0x51af54) sends type 4 to 0x515e60:

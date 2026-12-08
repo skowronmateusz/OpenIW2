@@ -209,7 +209,10 @@ bool World::mpHeadIconSeen(const Vec3& eye, const MpHeadIcon& icon) const {
 // client number (< 64) is returned, else -1.
 int World::mpCrosshairClient(const Vec3& eye, const Vec3& forward) {
     if (!mp_) return -1;
+    // The local client's own body is ignored: a network client's slot 0 has no entity, its view is the player entity, which the
+    // trace would otherwise start inside (World::syncEntityClips links it at the predicted origin) and report as a non-client.
     const Entity* self = mpClientEntity(mp_->localClient);
+    if (!self && mpRemote_) self = player_;
     const Vec3 end{eye[0] + forward[0] * 8192.0f, eye[1] + forward[1] * 8192.0f, eye[2] + forward[2] * 8192.0f};
     int loc = 0;
     const TraceResult tr = locationalTrace(eye, end, 0x2000001u, self, nullptr, loc);
