@@ -115,7 +115,7 @@ the gametype and use the navigation graph of the map.
 | 2 | hardened | about 0.5 s | good, about 1 in 4 | long | checks corners, reloads behind cover |
 | 3 | veteran | about 0.3 s | steady and quick, about 1 in 3 | very long | checks corners, reloads behind cover |
 
-The server's default is 3 (veteran); the Bots & weapons page of the game's menu starts at 1. Details of the
+The default is 1 (regular), on the command line and on the Bots & weapons page of the game's menu. Details of the
 presets are in `docs/spec/mp-bots.md`.
 
 Bots are made to play like people, not like machines:
@@ -131,6 +131,10 @@ Bots are made to play like people, not like machines:
   use, as you do), throw grenades and smoke, and get on the mounted machine guns that overlook the fight, leaving them
   when flanked or when nothing happens.
 - Bots of one skill are not all alike: each has its own reaction, steadiness and boldness.
+- They talk: in their nation's voices they warn of grenades, call "frag out", "reloading" and "cover me", confirm
+  kills and report a man down. The cvar `bot_chatter` (read every frame) sets it: 0 none, 1 (the default) what the bots
+  do and what comes at them, 2 also enemy call-outs with a compass direction. Chatter changes nothing in the game
+  itself; spec in `docs/spec/mp-bots.md` ("Battle chatter").
 
 **Navigation graph.** The first time a map is loaded with bots, the server generates the graph the bots walk on. That
 takes between a few seconds and about 40 seconds depending on the map. It is made on a background thread: the server

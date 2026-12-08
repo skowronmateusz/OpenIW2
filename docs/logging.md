@@ -167,3 +167,17 @@ value already in the environment wins) and listed in the header as `traces:` lin
 
 **Options > OpenIW2 > Open log folder** (English, Polish) runs the command `iw2_openlogs`, which opens the log folder
 in Finder (`SDL_OpenURL`); the folder is created first when it does not exist.
+
+## What to send with a bug report
+
+Open an [issue](https://github.com/skowronmateusz/OpenIW2/issues) with:
+
+- what happened and what you expected, the map and roughly where;
+- steps to reproduce, and a screenshot or video if it is visual;
+- the log of that start: **Options > OpenIW2 > Open log folder** opens `~/Library/Logs/OpenIW2/`; attach the newest
+  `openiw2-<date>-<time>.log` (for a server, `iw2server-...log`), and a `...-trace-...log` next to it if there is one;
+- after a crash, also the newest `OpenIW2-*.ips` from `~/Library/Logs/DiagnosticReports/` (in Finder: `Cmd+Shift+G`,
+  paste the folder path).
+
+The first line of the log names your OpenIW2 version, the next ones your macOS version and Mac model. The log does not
+contain your user name, passwords or chat text (see "Redaction" above).
