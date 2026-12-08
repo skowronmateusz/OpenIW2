@@ -456,6 +456,7 @@ void World::mpKillcamReplayEvents() {
         if (ar.replayed >= 0) mpKillcamFxResync(false, INT64_MAX, timeMs_);
         ar.replayed = -1;
         mpKillcamTurretLoops(nullptr);
+        killcamStopVoices();
         return;
     }
     // A new killcam (or the view jumped back): the effects that were running before the shown frame, at their age then.
@@ -499,24 +500,31 @@ void World::mpKillcamReplayEvents() {
                 } else if (ev.kind == ArchivedEvent::TurretShot) { // a turret's shot: its muzzle flash, fire sound and view shake
                     const std::string& flash = ev.shooter >= 0 && ev.shooter == follow ? ev.viewName : ev.name;
                     if (!flash.empty()) fxEvents_.push_back({flash, ev.a, ev.b, ev.owner, "tag_flash"});
-                    if (!ev.playerName.empty()) startSound(ev.playerName, &ev.a);
+                    if (!ev.playerName.empty()) killcamNoteVoice(startSound(ev.playerName, &ev.a));
                     if (const Entity* t = entityByNumber(ev.owner); t && !t->obj->removed)
                         shakeEvents_.push_back({t->obj->get("origin").asVector(), 0.05f, 100, 100.0f, timeMs_});
                 } else if (ev.kind == ArchivedEvent::ScriptFx) {
                     fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, ev.viewName}); // bolted to the entity's tag as it was drawn
                 } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b, -1, {}, false, ev.marksOnly});
                 else if (ev.kind == ArchivedEvent::BulletHit) continue; // for a network spectator (WorldGame)
-                else if (ev.kind == ArchivedEvent::ScriptSound) startSound(audio::soundVariantName(ev.name, ev.surface), &ev.a, nullptr, {}, ev.owner);
+                else if (ev.kind == ArchivedEvent::ScriptSound) killcamNoteVoice(startSound(audio::soundVariantName(ev.name, ev.surface), &ev.a, nullptr, {}, ev.owner));
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
                     float sec = 0;
-                    playSound(ev.playerName.empty() ? ev.name : ev.playerName, nullptr, &sec, ev.owner);
+                    killcamNoteVoice(playSound(ev.playerName.empty() ? ev.name : ev.playerName, nullptr, &sec, ev.owner));
                 } else {
                     float sec = 0;
-                    playSound(ev.name, &ev.a, &sec, ev.owner);
+                    killcamNoteVoice(playSound(ev.name, &ev.a, &sec, ev.owner));
                 }
             }
         }
+}
+
+// The killcam ended: what its replay still sounds stops with it (docs/spec/mp-hud.md "Script sounds in the killcam"). The live world's
+// sounds (muted while it ran or started after) are not in the list.
+void World::killcamStopVoices() {
+    for (const int h : killcamVoices_) stopSound(h);
+    killcamVoices_.clear();
 }
 
 bool World::mpLocalInKillcam() const { return mpKillcamFrame() >= 0; }

@@ -5,6 +5,7 @@
 // nothing is sent. A client that watches a killcam hears the lines of the replayed frames, not the live ones, and not the live ones
 // late after it (docs/spec/mp-hud.md "Script sounds in the killcam"); so does the listen host's own player. The
 // alias takes a sound configstring when it is first said, but not one of the last 32. Listen and dedicated server. Needs IW2_MAIN.
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -50,6 +51,7 @@ struct Heard {
     bool positional = false;
     game::Vec3 at{};
     std::string played; // with its variant stamp: the same line sounds the same live and in the killcam
+    int handle = 0;     // the voice's handle (unique over every world of the game)
 };
 
 // A bot's voice line (<nation>_<voice>_...): the worlds play other sounds too (steps, a spawn).
@@ -70,6 +72,9 @@ struct Game {
     std::vector<std::unique_ptr<Client>> clients;
     std::vector<Heard> hostHeard;
     std::vector<int> bots;
+    int nextHandle = 1;
+    std::vector<int> stopped; // handles any world stopped
+    bool wasStopped(int h) const { return std::find(stopped.begin(), stopped.end(), h) != stopped.end(); }
     int64_t now = 1000;
     fs::Vfs& vfs;
 
@@ -88,9 +93,10 @@ struct Game {
         }
         host.playSound = [this](const std::string& played, const game::Vec3* at, float*, int) {
             const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
-            if (isVoice(alias)) hostHeard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played});
-            return 0;
+            if (isVoice(alias)) hostHeard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played, nextHandle});
+            return nextHandle++;
         };
+        host.stopSound = [this](int h) { stopped.push_back(h); };
         for (int i = 0; i < fillers; ++i) host.noteSound("chatter_test_filler_" + std::to_string(i));
         game.setWorld(&host, kMap, "tdm", 7);
         game.worldOwnedByHost = true;
@@ -116,9 +122,10 @@ struct Game {
         Client* p = &cl;
         cl.view->playSound = [this, p](const std::string& played, const game::Vec3* at, float*, int) {
             const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
-            if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played});
-            return 0;
+            if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played, nextHandle});
+            return nextHandle++;
         };
+        cl.view->stopSound = [this](int h) { stopped.push_back(h); };
         return cl.self;
     }
     void frame() {
@@ -313,8 +320,15 @@ void run(fs::Vfs& vfs, bool listen) {
             CHECK(h.size() == 1);
             if (h.size() == 1) CHECK(h[0].alias == frag);
         }
+        // The replayed line is still sounding while the killcam runs; it stops the moment the killcam ends. The live lines of the
+        // others (and anything started after) are not touched.
+        const int replayedHandle = v.size() == 1 ? v[0].handle : -1;
+        CHECK(replayedHandle > 0 && !g.wasStopped(replayedHandle));
         endKillcam(viewer);
         g.run(40);
+        CHECK(replayedHandle > 0 && g.wasStopped(replayedHandle)); // docs/spec/mp-hud.md "Script sounds in the killcam": the replay's voices end with it
+        for (const auto& h : othersHeard())
+            for (const Heard& o : h) CHECK(!g.wasStopped(o.handle));
         CHECK(viewerHeard().size() == 1); // the live line is not heard late after the killcam
     };
     killcamCase(*alpha, [&] { return g.clients[0]->heard; }, [&] {

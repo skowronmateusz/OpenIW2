@@ -280,12 +280,14 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
 // event entity's number is not an entity of this world.
 void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp) {
     if (!mp_ || !mpRemote_ || alias.empty()) return;
-    startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
+    const int h = startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
+    if (fxRemoteDelayMs_ >= 0) killcamNoteVoice(h); // a replayed line: it stops when the killcam ends
 }
 
 void World::mpRemoteFxReset(bool entering, int delayMs) {
     fxReset_ = true;
     fxEvents_.clear();
+    if (!entering) killcamStopVoices();
     fxRemoteExiting_ = !entering;
     fxRemoteDelayMs_ = entering ? delayMs : -1;
     for (auto& [wire, l] : remoteLoopFx_) l.nextMs = 0; // the map's looped effects start again

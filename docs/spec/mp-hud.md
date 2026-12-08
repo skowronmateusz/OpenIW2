@@ -574,6 +574,10 @@ The original client picks one of the alias's entries at random each time it play
 different from the live one. OpenIW2 extension: each script sound carries a variant stamp (the server's world time when it
 was raised; in the event's otherwise unused time2, +88), archived with it; every client, live and in the killcam, picks the
 alias entry from the stamp, so a line sounds the same everywhere and in the replay. A stamp 0 (a 1.3 server) picks at random.
+The replay's voices end with the killcam: a line (or a shot, an explosion) of a replayed frame that is still sounding when the killcam
+ends is stopped at that moment, on the listen host as well as on a network client (where the end is the killcam-end marker of the
+snapshot, "Effects in the killcam"). The live world's sounds, which were muted during the killcam or start after it, are not touched.
+TODO(spec): the original's behavior at killcam end is not analysed; it is believed to cut the replay's sounds with the view change.
 
 Effects in the killcam (openiw2; src/game/killcamfx.cpp). The effects on screen are those of the replayed moment, not of the
 live world: a smoke screen thrown after the shown moment is not there, one thrown before it is there at the age it had then

@@ -2404,6 +2404,10 @@ private:
     void antilagRelink();
     bool killcamSwapped_ = false;
     std::map<int, std::pair<std::string, int>> killcamLoops_; // turret entity number -> the replayed fire loop (alias, sound handle)
+    // The voices a killcam's replay started (script sounds, shots, explosions of the replayed frames): stopped when it ends.
+    std::vector<int> killcamVoices_;
+    void killcamNoteVoice(int handle) { if (handle > 0) killcamVoices_.push_back(handle); }
+    void killcamStopVoices();
     bool killcamReplay_ = false; // the killcam replays an archived explosion (not logged or archived again)
     // The effects of the killcam (docs/spec/mp-hud.md "Effects in the killcam"; src/game/killcamfx.cpp): at its start and end the
     // running effects are replaced by those of the archive as they stood then.
