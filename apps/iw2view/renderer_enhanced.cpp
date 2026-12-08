@@ -1106,7 +1106,16 @@ void Renderer::enhVolume(SDL_GPUCommandBuffer* cmd, uint32_t w, uint32_t h, cons
 // Depth of field while aiming: into the free history image, copied back into the scene image.
 void Renderer::enhDof(SDL_GPUCommandBuffer* cmd, uint32_t w, uint32_t h, const Camera& cam) {
     SDL_GPUTexture* scratch = taaHist[1 - taaCur];
-    if (!scratch || !frameDepth) return;
+    if (!scratch || !frameDepth || !velocityTex) return;
+    if (!dofFocusTex) {
+        SDL_GPUTextureCreateInfo ti{};
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = ti.height = 1, ti.layer_count_or_depth = 1, ti.num_levels = 1;
+        dofFocusTex = SDL_CreateGPUTexture(dev, &ti);
+        if (!dofFocusTex) return;
+    }
     game::Mat4c cur{};
     const Mat4 vp = cam.viewProj(float(w) / float(h));
     std::memcpy(cur.data(), vp.data(), sizeof(float) * 16);
@@ -1114,14 +1123,27 @@ void Renderer::enhDof(SDL_GPUCommandBuffer* cmd, uint32_t w, uint32_t h, const C
     const float eye[3] = {cam.pos.x, cam.pos.y, cam.pos.z}, fwd[3] = {fw.x, fw.y, fw.z};
     const auto zl = game::clipDepthLine(cur, eye, fwd);
     const float u[4] = {zl[0], zl[1], adsFrac * enh.dof, 262144.0f * 2.0f * 1.7f};
+    {   // the focus depth: the farthest view-model depth around the crosshair (game::aimDofFocus)
+        SDL_GPUColorTargetInfo fct{};
+        fct.texture = dofFocusTex;
+        fct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        fct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* fp = SDL_BeginGPURenderPass(cmd, &fct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(fp, enhDofFocusPipe);
+        const SDL_GPUTextureSamplerBinding fb[2] = {{frameDepth, pointClampSampler}, {velocityTex, pointClampSampler}};
+        SDL_BindGPUFragmentSamplers(fp, 0, fb, 2);
+        SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
+        SDL_DrawGPUPrimitives(fp, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(fp);
+    }
     SDL_GPUColorTargetInfo ct{};
     ct.texture = scratch;
     ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
     ct.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
     SDL_BindGPUGraphicsPipeline(p, enhDofPipe);
-    const SDL_GPUTextureSamplerBinding tb[2] = {{sceneTex, clampSampler}, {frameDepth, pointClampSampler}};
-    SDL_BindGPUFragmentSamplers(p, 0, tb, 2);
+    const SDL_GPUTextureSamplerBinding tb[3] = {{sceneTex, clampSampler}, {frameDepth, pointClampSampler}, {dofFocusTex, pointClampSampler}};
+    SDL_BindGPUFragmentSamplers(p, 0, tb, 3);
     SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
     SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
     SDL_EndGPURenderPass(p);

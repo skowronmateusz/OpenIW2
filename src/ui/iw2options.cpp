@@ -224,7 +224,7 @@ std::vector<std::pair<std::string, std::string>> openIw2Strings(const std::strin
         {"IW2_ENH_NEUTRAL", "Neutral", "Neutral"},
         {"IW2_ENH_FILM", "Period film", "Period film"},
         {"IW2_ENH_MBLUR", "Motion blur", "Motion blur"},
-        {"IW2_ENH_DOF", "Depth of field when aiming", "Depth of field when aiming"},
+        {"IW2_ENH_DOF", "Depth of field when aiming (needs TAA)", "Depth of field when aiming (needs TAA)"},
         {"IW2_ENH_EDR", "HDR display output (next start)", "HDR display output (next start)"},
         {"IW2_ENH_NOTE", "Experimental: Enhanced graphics may cause visual glitches and bugs.",
          "Funkcja eksperymentalna: Enhanced graphics mo\xBF" "e powodowa\xE6 b\xB3\xEA" "dy i usterki obrazu."},

@@ -50,7 +50,7 @@ colour), it uses the meaning given in docs/spec (material.md "Lightmaps", lightg
 | `r_enhDynResFps` | 60 | The frame rate dynamic resolution aims for (20..240; 0 = the display's refresh rate). No row, not part of a preset. |
 | `r_enhOutputScale` | 1 | The 3D output (scene, anti-aliasing, post) as a fraction of the window (0.5..1; the page offers 1, 0.85, 0.75, 0.67, 0.5), stretched to the window; the HUD and menus stay at the window's resolution (see "3D output scale"). |
 | `r_enhProbes` | 1 | Reflection probes captured when the map loads: rooms reflect themselves instead of the sky (off in the low preset). |
-| `r_enhDOF` | 0 | Depth of field while aiming down the sights (0 off .. 2). |
+| `r_enhDOF` | 0 | Depth of field while aiming down the sights (0 off .. 2); needs `r_enhTAA 1`. |
 | `r_enhPlayerShadow` | 1 | The player's shadow-only body (sun shadows, ray tracing); never drawn in the view. On in every preset. |
 | `r_enhMotionBlur` | 0 | Motion blur amount (0 off, 1 = one frame of motion; needs TAA). |
 | `r_enhRebake` | 0 | Our own lighting re-bake instead of the shipped lightmaps (no preset turns it on; no menu row yet; needs the patched SDL and Metal ray tracing, read when a level loads; see docs/render-rebake.md). |
@@ -362,9 +362,27 @@ estimate can disagree with the bake; it never makes a surface darker than black 
 
 ## Depth of field while aiming
 
-`r_enhDOF` (off by default): while the player aims down the sights, the world beyond 40 units (the weapon and its sights stay
-sharp) is blurred with a 12-tap disc whose radius grows to 2.5 px at 440 units, times the aim fraction (`game::aimDofRadius`);
-samples on the weapon are not taken. After TAA, before the tone curve.
+`r_enhDOF` (off by default): while the player aims down the sights, the eye is focused on the front sight, like a shooter's: the
+front sight and the target stay sharp, the near weapon (rear sight, receiver, hands) is blurred. After TAA, before the tone curve.
+
+Focus: the pass reads `$floatz` through the world's clip-z line, view model included (the view model's depth-hack class has its own
+near term, `r_znear_depthhack`, which shifts what the pass reads by about 4 units, `game::viewModelDofDepth`). A 65 x 65 tap
+search finds the view-model pixel nearest the crosshair (the velocity image's view-model mask, as motion blur uses it) and takes its
+depth as the focus: the front sight sits on the aim point (`game::aimDofFocus`), whatever the weapon; without a view model there
+(a scope covering the screen) there is no focus and no blur. Measured over every MP weapon with iron sights, the front sight is
+at 12 to 59 units and the rear sight and receiver at 6 to 11 (tests/test_renderenhanced.cpp lists them).
+
+Blur (`game::aimDofRadius`): a 12-tap disc, zero from 1.5 units in front of the focus on out to any distance (the target stays
+readable; the far scene is not softened), growing linearly to 2.5 px times the strength at 4.5 units in front of the focus and
+nearer, times the aim fraction. A sample in front of a pixel and sharper than the disc never bleeds into it (the sharp front sight does
+not smear into the far scene); the near blurred parts do blur over what lies behind them.
+
+Only with `r_enhTAA 1` (the low preset has none; the options page says "needs TAA"; without TAA the option is ignored): the pass
+needs `$floatz` and the mask, which the frame builds only on the TAA path or when an effect asks for the depth. Making the depth of
+field ask for it changed the picture when aiming (the same shot with the option on had darker shadows and 1.4 times the edge contrast
+away from the weapon), so it does not. Test: tests/iw2view_dof.sh (edge contrast of the front sight, the near weapon and the far scene
+with the option on against off for a rifle, an SMG and a pistol, and the rifle with MetalFX; without TAA and in the low preset the
+two shots are the same).
 
 ## Shadowed effect lights
 

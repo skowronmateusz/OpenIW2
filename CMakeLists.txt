@@ -1352,6 +1352,9 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # The 3D output below the window size and dynamic resolution (docs/render-enhanced.md "3D output scale", "Dynamic resolution").
   add_test(NAME iw2viewdynres_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dynres.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)
+  # The aiming depth of field (docs/render-enhanced.md "Depth of field while aiming"): front sight and far scene sharp, near weapon blurred.
+  add_test(NAME iw2viewdof_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dof.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} mp/mp_toujane)
+  set_tests_properties(iw2viewdof_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view depth of field: ok" TIMEOUT 300)
   # The client's state over an in-place restart (docs/spec/mp.md "Fast restart"): a host and a network client of it in live play,
   # the player's shadow body on, three restarts each. Two windows.
   # Leaving a single-player level with the ray tracing on, and Multiplayer chosen during a game (tests/iw2view_sp2mp.sh).

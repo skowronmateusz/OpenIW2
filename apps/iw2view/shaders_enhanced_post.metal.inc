@@ -616,13 +616,41 @@ fragment float4 fs_enh_motion_blur(GlowVOut in [[stage_in]], constant float4& u 
 }
 
 // ---- depth of field while aiming (game::aimDofRadius), after TAA ----
+// The focus depth (game::aimDofFocus): the depth of the view-model pixel nearest the crosshair (within 32 px at 540 lines): the front
+// sight sits on the aim point. One pixel of a 1x1 image; 0 without a view model there. u.x, u.y: clip z line; u.w: $floatz sky threshold.
+fragment float4 fs_enh_dof_focus(GlowVOut in [[stage_in]], constant float4& u [[buffer(0)]], texture2d<float> fz [[texture(0)]],
+                                 texture2d<float> vel [[texture(1)]], sampler ps [[sampler(0)]]) {
+    const int2 size = int2(fz.get_width(), fz.get_height());
+    const int2 mid = size / 2;
+    const int step = max(size.y / 540, 1);
+    float f = 0.0, best = 1e9;
+    for (int j = -32; j <= 32; ++j) {
+        for (int i = -32; i <= 32; ++i) {
+            const float d2 = float(i * i + j * j);
+            if (d2 >= best) continue;
+            const uint2 t = uint2(clamp(mid + int2(i, j) * step, int2(0), size - 1));
+            if (vel.read(t).b < 0.5) continue; // the view model only
+            const float cz = fz.read(t).r;
+            if (cz >= u.w) continue;
+            best = d2, f = (cz - u.y) / u.x;
+        }
+    }
+    return float4(f, 0.0, 0.0, 1.0);
+}
+// Blur radius in pixels at depth w for the focus f (game::aimDofRadius).
+float enh_dof_radius(float w, float f, float strength) {
+    if (f <= 0.0) return 0.0;
+    return 2.5 * strength * saturate((f - 1.5 - w) / 3.0);
+}
 fragment float4 fs_enh_dof(GlowVOut in [[stage_in]], constant float4& u [[buffer(0)]], texture2d<float> scene [[texture(0)]],
-                           texture2d<float> fz [[texture(1)]], sampler s [[sampler(0)]], sampler ps [[sampler(1)]]) {
+                           texture2d<float> fz [[texture(1)]], texture2d<float> focus [[texture(2)]], sampler s [[sampler(0)]],
+                           sampler ps [[sampler(1)]]) {
     // u.x, u.y: clip z line; u.z: ads * strength; u.w: $floatz sky threshold; texel size from the texture
     const float2 tex = 1.0 / float2(scene.get_width(), scene.get_height());
+    const float f = focus.read(uint2(0, 0)).r;
     const float cz = fz.sample(ps, in.uv).r;
     const float w = cz >= u.w ? 1e6 : (cz - u.y) / u.x;
-    const float r = 2.5 * u.z * saturate((w - 40.0) / 400.0);
+    const float r = enh_dof_radius(w, f, u.z);
     const float3 c0 = scene.sample(s, in.uv).rgb;
     if (r < 0.25) return float4(c0, 1.0);
     float3 sum = c0;
@@ -631,7 +659,9 @@ fragment float4 fs_enh_dof(GlowVOut in [[stage_in]], constant float4& u [[buffer
         const float2 o = kEnhPoisson[i] * r * tex;
         const float cz2 = fz.sample(ps, in.uv + o).r;
         const float w2 = cz2 >= u.w ? 1e6 : (cz2 - u.y) / u.x;
-        if (w2 < 40.0) continue; // never bleed the sharp weapon into the background
+        // a sharper sample in front of this pixel never bleeds over it (the sharp front sight into the far scene); everything else does,
+        // so the near rear sight blurs over what lies behind it
+        if (w2 < w && enh_dof_radius(w2, f, u.z) < length(kEnhPoisson[i]) * r) continue;
         sum += scene.sample(s, in.uv + o).rgb;
         wsum += 1.0;
     }

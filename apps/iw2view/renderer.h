@@ -414,7 +414,8 @@ struct Renderer {
         enh = n;
     }
     // Atmosphere and grading (stage 4): sun shafts at half size, motion blur.
-    SDL_GPUGraphicsPipeline *enhVolumePipe = nullptr, *enhVolumeApplyPipe = nullptr, *enhMotionBlurPipe = nullptr, *enhDofPipe = nullptr;
+    SDL_GPUGraphicsPipeline *enhVolumePipe = nullptr, *enhVolumeApplyPipe = nullptr, *enhMotionBlurPipe = nullptr, *enhDofPipe = nullptr, *enhDofFocusPipe = nullptr;
+    SDL_GPUTexture* dofFocusTex = nullptr; // 1x1 R32F: the focus depth of the aiming depth of field (enhDof)
     float adsFrac = 0.0f; // set by the caller each frame: the player's aim-down-sights fraction (depth of field)
     void enhDof(SDL_GPUCommandBuffer* cmd, uint32_t w, uint32_t h, const Camera& cam);
     SDL_GPUTexture* volTex = nullptr;
@@ -883,7 +884,8 @@ struct Renderer {
         enhVolumePipe = mk("fs_enh_volume", 3, 2, false, false, false, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
         enhVolumeApplyPipe = mk("fs_enh_volume_apply", 1, 0, true, false, true, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
         enhMotionBlurPipe = mk("fs_enh_motion_blur", 2, 1, false, false, false, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-        enhDofPipe = mk("fs_enh_dof", 2, 1, false, false, false, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+        enhDofPipe = mk("fs_enh_dof", 3, 1, false, false, false, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+        enhDofFocusPipe = mk("fs_enh_dof_focus", 2, 1, false, false, false, SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
         {   // $floatz + motion vectors (two targets); the previous position comes from a second vertex stream
             SDL_GPUShaderCreateInfo sv = vs;
             sv.entrypoint = "vs_floatz_vel";

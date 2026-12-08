@@ -256,9 +256,52 @@ int main() {
         l.pos[0] = 1600.0f; chk(!bakedShadowLightNearCamera(l, cam), __LINE__);  // origin too far
     }
 
-    // Aim depth of field: sharp near, full radius far, scaled by the ADS fraction and the strength.
-    chk(aimDofRadius(20.0f, 1.0f, 1.0f) == 0.0f && near(aimDofRadius(1000.0f, 1.0f, 1.0f), 2.5f) && near(aimDofRadius(240.0f, 1.0f, 1.0f), 1.25f), __LINE__);
-    chk(aimDofRadius(1000.0f, 0.0f, 1.0f) == 0.0f && near(aimDofRadius(1000.0f, 0.5f, 2.0f), 2.5f), __LINE__);
+    // Aim depth of field (focus on the front sight). The focus is the view-model depth nearest the crosshair; no view model, no blur.
+    {
+        const float dx[4] = {0, 3, -5, 9}, dy[4] = {0, 0, 4, -2}, depth[4] = {222.0f, 41.0f, 12.0f, 8.0f};
+        const bool vmAll[4] = {true, true, true, true}, vmNone[4] = {false, false, false, false}, vmSome[4] = {false, true, true, true};
+        chk(aimDofFocus(depth, vmAll, dx, dy, 4) == 222.0f && aimDofFocus(depth, vmSome, dx, dy, 4) == 41.0f, __LINE__);
+        chk(aimDofFocus(depth, vmNone, dx, dy, 4) == 0.0f && aimDofFocus(depth, vmAll, dx, dy, 0) == 0.0f, __LINE__);
+        chk(aimDofRadius(10.0f, 0.0f, 1.0f, 2.0f) == 0.0f && aimDofRadius(1e6f, 0.0f, 1.0f, 2.0f) == 0.0f, __LINE__); // no view model: no blur
+    }
+    chk(aimDofRadius(40.0f, 41.0f, 1.0f, 2.0f) == 0.0f && aimDofRadius(41.0f, 41.0f, 1.0f, 2.0f) == 0.0f && aimDofRadius(45.0f, 41.0f, 1.0f, 2.0f) == 0.0f, __LINE__);
+    chk(near(aimDofRadius(10.0f, 41.0f, 1.0f, 1.0f), 2.5f) && near(aimDofRadius(36.5f, 41.0f, 1.0f, 1.0f), 2.5f), __LINE__); // full from f - 4.5
+    chk(near(aimDofRadius(38.0f, 41.0f, 1.0f, 1.0f), 1.25f), __LINE__); // linear between f - 4.5 and f - 1.5
+    chk(aimDofRadius(300.0f, 41.0f, 1.0f, 2.0f) == 0.0f && aimDofRadius(5000.0f, 41.0f, 1.0f, 2.0f) == 0.0f && aimDofRadius(1e6f, 41.0f, 1.0f, 2.0f) == 0.0f, __LINE__); // the target stays readable
+    chk(aimDofRadius(10.0f, 41.0f, 0.0f, 1.0f) == 0.0f && near(aimDofRadius(10.0f, 41.0f, 0.5f, 2.0f), 2.5f), __LINE__);
+    for (float w = 1.0f; w < 40.0f; w += 0.5f) chk(aimDofRadius(w, 41.0f, 1.0f, 1.0f) >= aimDofRadius(w + 0.5f, 41.0f, 1.0f, 1.0f), __LINE__);
+    {
+        // Every MP weapon with iron sights, measured in the pass's depth space (the same ADS pose, mp_toujane): the near end of the
+        // weapon (rear sight, receiver, hands), the front sight (the view-model depth nearest the crosshair) and the far end (muzzle).
+        // The front sight and the muzzle stay sharp, the near end is blurred (from f - 4.5 fully; the pistols' sights are close: tt30 half).
+        struct Sight { const char* name; float nearEnd, focus, farEnd; };
+        const Sight sights[] = {
+            {"bar", 8.0f, 39.7f, 39.9f},      {"bren", 10.0f, 41.5f, 46.7f},     {"colt", 8.9f, 18.2f, 20.3f},     {"enfield", 7.5f, 39.5f, 40.0f},
+            {"g43", 7.7f, 42.1f, 42.8f},      {"greasegun", 10.0f, 23.6f, 24.7f}, {"kar98k", 7.4f, 41.0f, 41.0f},   {"luger", 9.0f, 18.2f, 18.4f},
+            {"m1carbine", 6.6f, 35.4f, 35.4f}, {"m1garand", 8.4f, 40.1f, 40.4f}, {"mosin", 6.2f, 39.7f, 40.0f},     {"mp40", 8.2f, 31.3f, 32.0f},
+            {"mp44", 7.1f, 29.8f, 30.0f},     {"pps42", 9.0f, 32.6f, 33.3f},     {"ppsh", 9.0f, 28.5f, 28.9f},     {"shotgun", 8.0f, 38.8f, 38.8f},
+            {"sten", 8.0f, 20.9f, 21.9f},     {"svt40", 5.8f, 36.6f, 37.0f},     {"thompson", 8.7f, 31.9f, 31.9f}, {"tt30", 8.9f, 11.9f, 20.3f},
+            {"webley", 10.9f, 23.6f, 29.7f},  {"30cal / mg42", 54.2f, 59.2f, 66.2f}};
+        for (const Sight& sg : sights) {
+            chk(aimDofRadius(sg.focus, sg.focus, 1.0f, 1.0f) == 0.0f, __LINE__);   // the front sight is sharp
+            chk(aimDofRadius(sg.farEnd, sg.focus, 1.0f, 1.0f) == 0.0f, __LINE__);  // so is the far end of the weapon
+            const float rn = aimDofRadius(sg.nearEnd, sg.focus, 1.0f, 1.0f);
+            chk(rn >= 0.5f * 2.5f - 1e-4f, __LINE__);                              // the near end is at least half blurred
+            if (sg.focus - sg.nearEnd >= kDofFullNear) chk(near(rn, 2.5f), __LINE__); // and fully, but for the closest sights
+            chk(aimDofRadius(300.0f, sg.focus, 1.0f, 1.0f) == 0.0f, __LINE__);     // the target
+        }
+        // Scoped weapons: the view-model depth nearest the crosshair is 5 .. 8 (or none): the world (all farther) stays sharp.
+        chk(aimDofRadius(8.0f, 7.0f, 1.0f, 1.0f) == 0.0f && aimDofRadius(500.0f, 7.0f, 1.0f, 1.0f) == 0.0f, __LINE__);
+        // The view model is in the world's clip-z line with its own near term: the pass reads depth-hack clip z through the world line.
+        const float eye[3] = {0, 0, 0}, fwd[3] = {0, 0, -1};
+        const Mat4c world = sceneProjection(1.0f, 1.0f, 4.0f), hack = depthHackProjection(1.0f, 1.0f, 0.1f);
+        const auto zl = clipDepthLine(world, eye, fwd);
+        for (float d : {5.0f, 30.0f, 105.0f, 114.0f}) {
+            const float p[3] = {0, 0, -d};
+            const float w = (mulPoint(hack, p)[2] - zl[1]) / zl[0];
+            chk(near(w, viewModelDofDepth(d, 0.1f)), __LINE__);
+        }
+    }
 
     // Tone curve: identity up to the knee, continuous with slope 1 there, monotonic, below white, approaching white.
     for (float x = 0.0f; x <= kToneKnee; x += 0.01f) chk(toneShoulder(x, kToneKnee, 1.0f) == x, __LINE__);

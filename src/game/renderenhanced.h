@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "game/viewprojection.h"
+
 namespace iw2::game {
 
 // ---- settings ----------------------------------------------------------------------------------------------------------------------
@@ -596,10 +598,35 @@ inline std::array<float, 3> periodFilmGrade(const std::array<float, 3>& c, float
     return o;
 }
 
-// Depth of field while aiming (our own simple model): the blur radius in pixels of a point at view depth w, for ADS fraction a and
-// strength s: nothing up to 40 units (the weapon and the sights stay sharp), growing to 2.5 px at 440 units and beyond.
-inline float aimDofRadius(float w, float ads, float strength) {
-    return 2.5f * strength * std::clamp(ads, 0.0f, 1.0f) * std::clamp((w - 40.0f) / 400.0f, 0.0f, 1.0f);
+// Depth of field while aiming (our own simple model, an openiw2 extra): the blur radius in pixels of a point at depth w, for the
+// focus depth f, ADS fraction a and strength s. The eye is focused on the front sight, like a shooter's: the front sight and the
+// target stay sharp, the near weapon (rear sight, receiver, hands) is blurred. The scene is sharp from f - kDofSharpMargin on out
+// (nothing beyond the sight blurs: the target stays readable at any range) and fully blurred at f - kDofFullNear and nearer, linear
+// between. The full radius is 2.5 px times the strength. No focus (f <= 0, no view model in sight) means no blur.
+// w and f are the depths the shader reads from $floatz through the world's clip-z line (clipDepthLine); the view model is in that
+// space too, offset by about 4 (its depth-hack near term against the world's, see viewModelDofDepth).
+constexpr float kDofSharpMargin = 1.5f, kDofFullNear = 4.5f;
+inline float aimDofRadius(float w, float focus, float ads, float strength) {
+    if (focus <= 0.0f) return 0.0f;
+    const float nearK = std::clamp((focus - kDofSharpMargin - w) / (kDofFullNear - kDofSharpMargin), 0.0f, 1.0f);
+    return 2.5f * strength * std::clamp(ads, 0.0f, 1.0f) * nearK;
+}
+
+// The focus depth: the depth of the view-model sample nearest the crosshair (the front sight sits on the aim point). Sample i is at
+// offset (dx[i], dy[i]) from the screen centre; vm[i] marks a view-model sample. 0 when there is none.
+inline float aimDofFocus(const float* depth, const bool* vm, const float* dx, const float* dy, size_t n) {
+    float f = 0.0f, best = 1e30f;
+    for (size_t i = 0; i < n; ++i) {
+        const float d2 = dx[i] * dx[i] + dy[i] * dy[i];
+        if (vm[i] && d2 < best) best = d2, f = depth[i];
+    }
+    return f;
+}
+
+// The depth the depth-of-field pass reads for a view-model point at view distance d: $floatz holds clip z, k d - zNearHack for the
+// depth-hack class, while the pass inverts the world's line k d' - zNear k (zNear 4), so d' = d + zNear - zNearHack / k.
+inline float viewModelDofDepth(float d, float zNearHack, float zNearWorld = 4.0f) {
+    return d + zNearWorld - zNearHack / kProjectionScale;
 }
 
 // ---- point light shadows ---------------------------------------------------------------------------------------------------------
