@@ -390,6 +390,24 @@ model cleared while mounted.
   right, crouched, crouch running and prone).
   TODO(spec): the duration returned by 0x80d92e8 (this port: the animation length in ms).
 
+## Grenade throws
+
+The weapon the playeranimtype and weaponclass conditions read is chosen by the 1.3 Linux dedicated server's 0x80ebd22
+(called from the condition update 0x80d9a1c of the move): the offhand weapon (player state +0xd0) while the offhand flag
+0x10 of the player state's flags (+0xc) is set, else the weapon in hand (+0xd4); a client on a turret (flag 0x20000)
+reads the turret's weapon. So while a client holds a grenade the move-type animations are those of weaponclass grenade
+(standing still: the pull-pin hold of `playeranim.script:132-136`, crouched `:165-171`, prone `:204-206`).
+The offhand use (0x80efb12) sets that flag, adds the use-offhand entity event (0xa6, parm the offhand weapon) and then
+calls the event function with fireweapon (event 2, forced, 0x80efbe9..0x80efc07); the `EVENTS` block's grenade items
+(`playeranim.script:914-942`: prone, crouched still, crouched moving, standing still and standing moving, the stick
+grenade by its playerAnimType) play the throw on both or on the torso.
+OpenIW2: the server's clients hold the grenade from their prepare event (0xa5) while their recorded weapon state is
+one of the offhand states (12..16), and the throw event plays the grenade's fireweapon item with the grenade's
+conditions; a network client's puppet does the same from the entity events 0xa5 and 0xa6 (it keeps the hold until the
+throw or the death). Test `tests/test_mpgrenadeanim.cpp`. TODO(spec): the original's flag 0x10 is set by the offhand
+use itself; the exact state that sets it for the hold before the throw (the pull-back) is not analysed (this port: the
+prepare event).
+
 ## The body (cloneplayer)
 
 `cloneplayer(deathAnimDuration)` leaves a body entity where the player died (`dm.gsc:381`, `_deathicons.gsc` reads its

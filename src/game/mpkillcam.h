@@ -181,8 +181,10 @@ struct ArchivedClient {
 // A client event of an archived frame: what a shot made the client show (fire sound, impact effects, tracer). The
 // original sends the entity events of the archived snapshot again, so the killcam shows and plays them.
 struct ArchivedEvent {
-    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx, BulletHit } kind = Sound;
-    std::string name;       // sound alias (Sound), effect path (Fx, ScriptFx) or the missile's weapon (Explosion)
+    enum Kind { Sound, Fx, Tracer, Explosion, TurretShot, ScriptFx, BulletHit, ScriptSound } kind = Sound;
+    // ScriptSound: a script sound event (playSound / playSoundAsMaster, the bots' chatter) at a; shooter 1 = master, owner the
+    // speaking entity (docs/spec/mp-hud.md "Script sounds in the killcam").
+    std::string name;       // sound alias (Sound, ScriptSound), effect path (Fx, ScriptFx) or the missile's weapon (Explosion)
     std::string playerName; // Sound: the alias the shooter itself hears (firesoundplayer / lastshotsoundplayer), "" = name
     script::Vec3 a{}, b{};  // Sound: origin; Fx, ScriptFx: origin, forward; Tracer: from, to; Explosion: point, direction
     int shooter = -1;       // Sound: the shooting client (-1 none)

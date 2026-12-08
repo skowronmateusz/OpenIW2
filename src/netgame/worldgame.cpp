@@ -1359,23 +1359,30 @@ WorldGame::Event WorldGame::bulletHitEvent(const game::MpState::BulletHit& h, in
 // "Script sound events"): eType 10 + 0xb3 / 0xb4 at the entity's origin, the sound's index (configstring 590 + index) in eventParm.
 // The alias is registered as a sound configstring here, so its first use reaches the clients with its name.
 void WorldGame::pushEntitySound(const game::MpState::EntitySound& s) {
+    Event ev = entitySoundEvent(s);
+    if (ev.number < 0) return;
+    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
+    events_.push_back(std::move(ev));
+}
+
+WorldGame::Event WorldGame::entitySoundEvent(const game::MpState::EntitySound& s) {
     // An optional sound (the bots' chatter, docs/spec/mp-bots.md "Battle chatter") does not take one of the last free sound names.
+    Event ev;
+    ev.number = -1;
     if (s.optional && int(sounds_.names().size()) + kOptionalSoundMargin >= kSoundConfigstringCount &&
         std::find(sounds_.names().begin(), sounds_.names().end(), s.alias) == sounds_.names().end())
-        return;
+        return ev;
     const int index = sounds_.index(s.alias);
-    if (index < 0) return;
-    Event ev;
+    if (index < 0) return ev;
     ev.number = eventNumber();
-    if (ev.number < 0) return;
+    if (ev.number < 0) return ev;
     ev.time = serverTime();
     ev.es.assign(size_t(net::kEntityStateSize), 0);
     putI(ev.es, 4, kEtEvents + (s.master ? kEventScriptSoundMaster : kEventScriptSound));
     putI(ev.es, 84, ev.time);
     for (int k = 0; k < 3; ++k) putF(ev.es, 24 + 4 * k, s.at[size_t(k)]);
     putI(ev.es, 160, (index + 1) & 0xff);
-    std::erase_if(events_, [&](const Event& e) { return e.number == ev.number; });
-    events_.push_back(std::move(ev));
+    return ev;
 }
 
 // A script effect (playfx) as a temporary event entity: eType 10 + kEventScriptFx at the point, the direction in origin2, the effect's
@@ -2084,7 +2091,11 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     }
     for (const Event& e : events_) {
         const int type = getI(e.es.data(), 4) & 0xff;
-        if (kc.frame && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode || type == kEtEvents + kEventScriptFx)) continue;
+        const bool scriptSound = type == kEtEvents + kEventScriptSound || type == kEtEvents + kEventScriptSoundMaster;
+        if (kc.frame && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode || type == kEtEvents + kEventScriptFx ||
+                         scriptSound))
+            continue;
+        if (scriptSound && e.time <= seededUntil) continue; // said during the killcam: not heard late after it
         if (e.time <= seededUntil && (type == kEtEvents + kEventGrenadeExplode || type == kEtEvents + kEventRocketExplode ||
                                       type == kEtEvents + kEventScriptFx || (type >= kEtEvents + kEventBulletHitSpread && type <= kEtEvents + kEventBulletHitClientLarge)))
             continue;
@@ -2117,6 +2128,13 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                         const int owner = ae.owner >= 0 ? fxOwnerWire(ae.owner, true) : -1;
                         if (ae.owner >= 0 && owner < 0) continue; // its entity is not in the shown frame
                         if (Event ev = scriptFxEvent(ae.name, ae.a, ae.b, 0, owner, ae.viewName); ev.number >= 0) mine.push_back(std::move(ev));
+                    } else if (ae.kind == game::ArchivedEvent::ScriptSound) {
+                        game::MpState::EntitySound es;
+                        es.alias = ae.name;
+                        es.at = ae.a;
+                        es.master = ae.shooter == 1;
+                        es.optional = true;
+                        if (Event ev = entitySoundEvent(es); ev.number >= 0) mine.push_back(std::move(ev));
                     } else if (ae.kind == game::ArchivedEvent::BulletHit) {
                         // The followed client's own shots are traced by the client from the sent eye; the rest of the frame's impacts
                         // are sent as they were (not to the client they were hidden from).

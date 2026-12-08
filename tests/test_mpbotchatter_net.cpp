@@ -2,10 +2,12 @@
 // on a server with network clients. The line is a script sound event (a temporary event entity, event 0xb3) in every client's
 // snapshots: each client's front end plays the alias once at the speaker's place, and the server's own World plays it once (the
 // listen host's ears). An enemy call with a direction is two events, the second after the first one's bound. With bot_chatter 0
-// nothing is sent. A client that watches a killcam gets the live event (pinned: script sounds are not part of the archive). The
+// nothing is sent. A client that watches a killcam hears the lines of the replayed frames, not the live ones, and not the live ones
+// late after it (docs/spec/mp-hud.md "Script sounds in the killcam"); so does the listen host's own player. The
 // alias takes a sound configstring when it is first said, but not one of the last 32. Listen and dedicated server. Needs IW2_MAIN.
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <span>
@@ -270,7 +272,8 @@ void run(fs::Vfs& vfs, bool listen) {
     CHECK(g.hostHeard.empty());
     g.host.cvars["bot_chatter"] = "1";
 
-    // A client in a killcam: the line said now reaches it as it reaches everybody (script sound events are not archived), once.
+    // A client in a killcam: it hears the line of the replayed time (said before the killcam), not the one said live while it runs,
+    // and that one not late after it either; everybody else hears the live line once.
     Entity* alpha = g.host.mpClientEntity(a);
     Entity* killer = g.host.mpClientEntity(b1);
     CHECK(alpha && killer);
@@ -282,23 +285,43 @@ void run(fs::Vfs& vfs, bool listen) {
         g.host.vm().builtin("setarchive")(c); // the frame archive the killcam replays from
     }
     g.run(80);
-    g.clearHeard();
-    startKillcam(*alpha, *killer, 2.0f);
-    g.run(10);
-    CHECK(g.clients[0]->view->mpKillcamShownMs(1000000) > 0); // its front end shows the replay (the time shown, -1 outside one)
-    CHECK(g.clients[1]->view->mpKillcamShownMs(1000000) == -1);
-    g.clearHeard();
-    g.host.mpBotSay(b0, BotLine::EnemyDown);
-    g.run(30);
-    const std::string down = aliasOf(g.host, b0, BotLine::EnemyDown);
-    for (size_t i = 0; i < g.clients.size(); ++i) {
-        std::cout << label << ": client " << i << (i == 0 ? " (in the killcam)" : "") << " heard " << g.clients[i]->heard.size() << "\n";
-        CHECK(g.clients[i]->heard.size() == 1);
-        if (g.clients[i]->heard.size() == 1) CHECK(g.clients[i]->heard[0].alias == down);
+    const auto killcamCase = [&](Entity& viewer, const std::function<std::vector<Heard>()>& viewerHeard,
+                                 const std::function<std::vector<std::vector<Heard>>()>& othersHeard, const char* who, BotLine before,
+                                 BotLine during) {
+        g.clearHeard();
+        g.host.mpBotSay(b0, before); // 1 s before the killcam starts: in its replayed span (2 s back)
+        g.run(20);
+        g.clearHeard();
+        startKillcam(viewer, *killer, 2.0f);
+        g.run(5);
+        g.host.mpBotSay(b1, during); // live, while the killcam runs (its replay would come 2 s later)
+        g.run(30);
+        const std::string down = aliasOf(g.host, b0, before), frag = aliasOf(g.host, b1, during);
+        CHECK(!down.empty() && !frag.empty());
+        const std::vector<Heard> v = viewerHeard();
+        std::cout << label << ": " << who << " in the killcam heard " << v.size() << (v.empty() ? "" : " " + v[0].alias) << "\n";
+        CHECK(v.size() == 1);
+        if (v.size() == 1) CHECK(v[0].alias == down && v[0].positional);
+        for (const auto& h : othersHeard()) {
+            CHECK(h.size() == 1);
+            if (h.size() == 1) CHECK(h[0].alias == frag);
+        }
+        endKillcam(viewer);
+        g.run(40);
+        CHECK(viewerHeard().size() == 1); // the live line is not heard late after the killcam
+    };
+    killcamCase(*alpha, [&] { return g.clients[0]->heard; }, [&] {
+        std::vector<std::vector<Heard>> o{g.clients[1]->heard};
+        if (listen) o.push_back(g.hostHeard);
+        return o;
+    }, "client 0", BotLine::EnemyDown, BotLine::FragOut);
+    CHECK(g.clients[0]->view->mpKillcamShownMs(1000000) == -1);
+    if (listen && g.host.player()) {
+        g.run(400); // past the chatter's own rest for the team
+
+        killcamCase(*g.host.player(), [&] { return g.hostHeard; }, [&] { return std::vector<std::vector<Heard>>{g.clients[0]->heard, g.clients[1]->heard}; },
+                    "the listen host", BotLine::Reloading, BotLine::CoverMe);
     }
-    endKillcam(*alpha);
-    g.run(40);
-    for (const auto& c : g.clients) CHECK(c->heard.size() == 1); // and it is not played again after the killcam
 }
 
 // The sound names: a line's alias is added when first said while 32 names stay free after it, and not beyond that; an alias

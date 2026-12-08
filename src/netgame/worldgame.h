@@ -298,6 +298,7 @@ private:
     void pushObituary(const game::MpObituary& ob);
     void pushExplosion(const game::MpState::Explosion& ex);
     void pushEntitySound(const game::MpState::EntitySound& s);
+    Event entitySoundEvent(const game::MpState::EntitySound& s); // the temporary event entity of a script sound (number -1: none)
     void pushBulletHit(const game::MpState::BulletHit& h);
     // ownerWire >= 0 / tag: bolted to that wire entity's tag (the number plus one in the event's other-entity field, the tag's string
     // index plus one in +216).

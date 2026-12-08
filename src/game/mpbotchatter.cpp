@@ -302,7 +302,10 @@ void World::mpBotChatterEmit(const Entity& speaker, const std::string& alias) {
     s.optional = true;
     mp_->entitySounds.push_back(std::move(s));
     if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
-    startSound(alias, &at, nullptr, {}, speaker.number);
+    ArchivedEvent ev{ArchivedEvent::ScriptSound, alias, {}, s.at};
+    ev.owner = speaker.number;
+    mpArchiveEvent(std::move(ev)); // the killcam replays it (docs/spec/mp-hud.md "Script sounds in the killcam")
+    if (!(mp_ && !mpRemote_ && mpLocalInKillcam())) startSound(alias, &at, nullptr, {}, speaker.number);
 }
 
 // Once a server frame, after the bots' own frames: the lines and directions that are due.

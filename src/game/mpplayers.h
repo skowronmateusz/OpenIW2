@@ -43,8 +43,17 @@ struct MpPlayerInput {
     // One-frame events, cleared by the driver after it plays them.
     bool fired = false;
     bool reloaded = false;
+    // The offhand grenade (docs/spec/mp-players.md "Grenade throws"): `offhand` from the prepare event (0xa5) to the throw, the
+    // weapon the conditions read meanwhile; `thrown` the grenade of a throw event (0xa6) of this frame.
+    std::string offhand, thrown;
     bool shocked = false; // the shellshock method on a living client (the script event "shellshock", 0x81163c2..0x81163fc)
 };
+
+// The offhand events in a client's animation input: the prepare event holds the grenade, the throw event throws it.
+inline void mpNoteOffhandEvent(MpPlayerInput& in, int event, const std::string& weapon) {
+    if (event == 0xa5) in.offhand = weapon;
+    else if (event == 0xa6) in.thrown = weapon.empty() ? in.offhand : weapon, in.offhand.clear();
+}
 
 struct MpPlayerAnim {
     const PaItem* legsItem = nullptr; // the move-type item playing on the legs

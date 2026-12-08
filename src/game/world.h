@@ -2490,6 +2490,7 @@ private:
     void mpPlayersFrame();
     const PlayerAnimScript* mpAnimScript();
     PaContext mpAnimContext(int client);
+    void mpAnimWeapon(PaContext& ctx, const std::string& weapon);
     // Plays one command of an item on the entity's multiplayer tree; returns its duration in ms.
     int mpPlayCommand(Entity& e, const PaItem& item, bool restart);
     int mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart);

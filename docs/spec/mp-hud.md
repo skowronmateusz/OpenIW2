@@ -557,6 +557,17 @@ client is in the killcam. The player-state copy of 0x80f6916 takes the followed 
 (the blur, the sounds and the mouse and movement effects all read it). Out of the killcam the victim's own shock is
 shown again until a spawn clears it (docs/spec/mp.md "Client spawn"). The archive keeps each client's shock fields.
 
+Script sounds in the killcam. A script sound event (`playSound` / `playSoundAsMaster` on an entity, the bots' chatter;
+docs/spec/net.md section 13 "Script sound events") is a temporary entity of the snapshot it is raised in. The killcam client
+receives the archived snapshots instead of the live ones, so it gets the events of the replayed frames and none of the live
+ones (the same reasoning as for the other events of an archived frame above). OpenIW2 keeps each script sound in the
+archived frame it was raised in (the alias, the whole-unit origin, the master flag and the speaking entity). A network
+client in the killcam gets a new event entity for each one of a frame newly shown to it and no live script sound event;
+the live ones raised during the killcam are not sent after it either (they would be heard late). The listen server's own
+player in the killcam hears the archived ones as its frames are shown and not the live ones (a `playSound` with a notify
+name still plays, since the script waits for its end). TODO(spec): the master flag's effect on the client is not known
+(net.md); it is replayed as it was.
+
 Effects in the killcam (openiw2; src/game/killcamfx.cpp). The effects on screen are those of the replayed moment, not of the
 live world: a smoke screen thrown after the shown moment is not there, one thrown before it is there at the age it had then
 (a smoke grenade's cloud lives 60 s, the length of the archive), and one that ended before it is gone. The front end keeps one

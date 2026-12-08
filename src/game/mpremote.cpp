@@ -163,7 +163,8 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
     case 0x9b: startSound(weaponPutawaySound(weaponField(wn, "putawaySound")), &o); break;      // EV_PUTAWAY_WEAPON (MP 0x4e11fa)
     case 0x9c: play({"altSwitchSound"}); break;                                                 // the switch to the altWeapon
     case 0xa3: play({"meleeSwipeSound"}); break;                                                // EV_MELEE_SWIPE
-    case 0xa6: play({"fireSound"}); break;                                                      // EV_USE_OFFHAND (the throw)
+    case 0xa5: if (pi) mpNoteOffhandEvent(*pi, event, wn); break;                                  // EV_PREP_OFFHAND (third-person hold)
+    case 0xa6: play({"fireSound"}); if (pi) mpNoteOffhandEvent(*pi, event, wn); break;          // EV_USE_OFFHAND (the throw)
     default:  // footsteps, jumps, landings (1..0x8b): another player's movement sounds
         otherPlayerMoveEventSound(*e, event);
         break;

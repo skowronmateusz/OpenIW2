@@ -146,10 +146,18 @@ void World::registerSoundBuiltins() {
         if (!o) return;
         const std::string alias = c.arg(0).toString();
         if (alias.empty()) return;
-        mp_->entitySounds.push_back({alias, {std::trunc((*o)[0]), std::trunc((*o)[1]), std::trunc((*o)[2])}, master});
+        const Vec3 at{std::trunc((*o)[0]), std::trunc((*o)[1]), std::trunc((*o)[2])};
+        mp_->entitySounds.push_back({alias, at, master});
         if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
+        const Entity* self = entityOf(c.self);
+        ArchivedEvent ev{ArchivedEvent::ScriptSound, alias, {}, at};
+        ev.shooter = master ? 1 : 0;
+        ev.owner = self ? self->number : -1;
+        mpArchiveEvent(std::move(ev)); // the killcam replays it (docs/spec/mp-hud.md "Script sounds in the killcam")
     };
-    vm_.registerBuiltin("playsound", [this, originOf, queueEntitySound](CallContext& c) {
+    // MP: while the listen server's own client watches a killcam, the live script sounds are not heard (the replay plays the archived ones).
+    auto killcamMuted = [this] { return mp_ && !mpRemote_ && mpLocalInKillcam(); };
+    vm_.registerBuiltin("playsound", [this, originOf, queueEntitySound, killcamMuted](CallContext& c) {
         if (c.argc() > 0) noteSound(c.arg(0).toString());
         queueEntitySound(c, false);
         const auto o = originOf(c);
@@ -158,15 +166,17 @@ void World::registerSoundBuiltins() {
         // 0x4ef2c0..0x4ef35b queues the alias on the entity itself (G_AddEvent 0x4d8020); the client plays it (0x4bb5ea..0x4bb69e -> 0x4a3610 /
         // 0x4a3660 -> 0x4423d0) with the entity number as the slot owner, so the entity's channel replaces its own previous sound.
         const Entity* self = entityOf(c.self);
+        if (killcamMuted() && c.args.size() < 2) return Value(); // a notify still needs its sound's end
         startSound(c.arg(0).toString(), local || !o ? nullptr : &*o, c.self.isObject() ? c.self.asObject() : nullptr,
                    c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
         return Value();
     });
-    vm_.registerBuiltin("playsoundasmaster", [this, originOf, queueEntitySound](CallContext& c) {
+    vm_.registerBuiltin("playsoundasmaster", [this, originOf, queueEntitySound, killcamMuted](CallContext& c) {
         if (c.argc() > 0) noteSound(c.arg(0).toString());
         queueEntitySound(c, true);
         const auto o = originOf(c);
         const Entity* self = entityOf(c.self);
+        if (killcamMuted() && c.args.size() < 2) return Value();
         startSound(c.arg(0).toString(), o ? &*o : nullptr, c.self.isObject() ? c.self.asObject() : nullptr,
                    c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
         return Value();

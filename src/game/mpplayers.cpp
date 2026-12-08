@@ -45,17 +45,26 @@ const PlayerAnimScript* World::mpAnimScript() {
     return d.script.get();
 }
 
+// The weapon conditions (playeranimtype, weaponclass) of `weapon` ("" or "none": none).
+void World::mpAnimWeapon(PaContext& ctx, const std::string& weapon) {
+    ctx.playerAnimType.clear();
+    ctx.weaponClass.clear();
+    if (weapon.empty() || weapon == "none") return;
+    const std::string type = weaponField(weapon, "playerAnimType");
+    ctx.playerAnimType = type.empty() ? "none" : type;
+    ctx.weaponClass = weaponField(weapon, "weaponClass");
+    for (char& c : ctx.playerAnimType) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : ctx.weaponClass) c = char(std::tolower(static_cast<unsigned char>(c)));
+}
+
 PaContext World::mpAnimContext(int client) {
     MpClient& cl = mp_->clients[size_t(client)];
     PaContext ctx;
-    const std::string weapon = cl.ent ? cl.ent->obj->get("$weapon").toString() : std::string();
-    if (!weapon.empty() && weapon != "none") {
-        const std::string type = weaponField(weapon, "playerAnimType");
-        ctx.playerAnimType = type.empty() ? "none" : type;
-        ctx.weaponClass = weaponField(weapon, "weaponClass");
-        for (char& c : ctx.playerAnimType) c = char(std::tolower(static_cast<unsigned char>(c)));
-        for (char& c : ctx.weaponClass) c = char(std::tolower(static_cast<unsigned char>(c)));
-    }
+    // The weapon the conditions read: the offhand grenade while the client holds one (MP server 0x80ebd22: the offhand
+    // weapon while the player state's offhand flag 0x10 is set), else the weapon in hand (docs/spec/mp-players.md "Grenade throws").
+    std::string weapon = cl.ent ? cl.ent->obj->get("$weapon").toString() : std::string();
+    if (!cl.animInput.offhand.empty()) weapon = cl.animInput.offhand;
+    mpAnimWeapon(ctx, weapon);
     PaMovement mv = cl.animInput.move;
     if (!cl.animInput.valid && cl.ent) { // no mover filled the input: the entity's velocity, standing, forward
         mv = PaMovement{};
@@ -351,6 +360,9 @@ void World::mpPlayersFrame() {
         const std::string weapon = e->obj->get("$weapon").toString();
         st.weaponModel = weapon.empty() || weapon == "none" ? std::string() : weaponField(weapon, "worldModel");
         if (e == player_) cl.animInput.ads = playerCmd_.adsFrac >= 0.5f; // the local client's aim (its body is drawn in the killcam)
+        // The grenade is held while the weapon state machine is in its offhand states (12..16); a hold it left without a throw
+        // (a cancelled throw) ends there. A network client's puppet keeps it until the throw event or the death.
+        if (!mpRemote_ && !(cl.view.weaponState >= 12 && cl.view.weaponState <= 16)) cl.animInput.offhand.clear();
         PaContext ctx = mpAnimContext(int(ci));
         // On a turret the body is built without the hand weapon (MP 0x4fb266..0x4fb273: entity state weapon unused with
         // eFlags 0x300).
@@ -405,6 +417,15 @@ void World::mpPlayersFrame() {
         if (cl.animInput.fired) {
             ctx.firing = true;
             event("fireweapon", ctx, true);
+        }
+        // A grenade throw (MP server 0x80efb12: the offhand flag set, then the fireweapon event, forced): the grenade's
+        // fireweapon item (the throw animations of mp/playeranim.script).
+        if (!cl.animInput.thrown.empty()) {
+            PaContext ec = ctx;
+            mpAnimWeapon(ec, cl.animInput.thrown);
+            ec.firing = true;
+            event("fireweapon", ec, true);
+            cl.animInput.thrown.clear();
         }
         if (cl.animInput.shocked) event("shellshock", ctx, true);
         cl.animInput.fired = cl.animInput.reloaded = cl.animInput.shocked = false;

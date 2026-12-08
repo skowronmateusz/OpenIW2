@@ -1141,10 +1141,10 @@ A round restart builds the game state anew, so nothing accumulates over the roun
 **Restart and leaving.** The lines and directions waiting and the teams' memory are dropped at a `map_restart`
 (the round restart of sd included); a kicked bot's go with it.
 
-**Killcam.** Script sound events are not part of the killcam archive: a client that watches a killcam gets the live
-events, so it hears a line said now at the place it is said (test `mpbotchatter_net_e2e` pins this).
-TODO(spec): whether the original sends live script sound events to a client in a killcam, and whether the listen
-server's player should hear them there, is not analysed.
+**Killcam.** A line is a script sound event like any other, so the killcam treats it as one (docs/spec/mp-hud.md
+"Script sounds in the killcam"): a client that watches a killcam hears the lines of the replayed frames at their speakers'
+places then, not the lines said live while it runs (test `mpbotchatter_net_e2e`, for a network client and the listen
+server's own player).
 
 Not done: location and landmark calls (the multiplayer maps carry no such trigger data), orders and responses, a
 `bot_chatter_voices` limit.

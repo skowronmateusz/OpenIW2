@@ -128,6 +128,7 @@ void World::mpSetLocalViewState(const MpViewState& v) {
 void World::mpPushClientEvent(int client, int event, const std::string& weapon) {
     if (!mp_ || mpRemote_ || client < 0 || size_t(client) >= mp_->clients.size()) return;
     mp_->clients[size_t(client)].events.push(event, weapon);
+    mpNoteOffhandEvent(mp_->clients[size_t(client)].animInput, event, weapon);
     // A reload begins (the bots hear it, docs/spec/mp-bots.md "Hearing").
     if (event == mpev::kReload || event == mpev::kReloadFromEmpty || event == mpev::kReloadStart) mpNoteReload(client);
 }
@@ -485,6 +486,7 @@ void World::mpKillcamReplayEvents() {
                     fxEvents_.push_back({ev.name, ev.a, ev.b, ev.owner, ev.viewName}); // bolted to the entity's tag as it was drawn
                 } else if (ev.kind == ArchivedEvent::Fx) fxEvents_.push_back({ev.name, ev.a, ev.b, -1, {}, false, ev.marksOnly});
                 else if (ev.kind == ArchivedEvent::BulletHit) continue; // for a network spectator (WorldGame)
+                else if (ev.kind == ArchivedEvent::ScriptSound) startSound(ev.name, &ev.a, nullptr, {}, ev.owner);
                 else if (ev.kind == ArchivedEvent::Tracer) tracerEvents_.push_back({ev.a, ev.b});
                 else if (ev.shooter >= 0 && ev.shooter == follow) {
                     float sec = 0;

@@ -934,6 +934,15 @@ if(IW2_TEST_MAIN)
 else()
   add_test(NAME mpjumpanim COMMAND test_mpjumpanim)
 endif()
+# Another player's grenade hold and throw animations (tests/test_mpgrenadeanim.cpp, docs/spec/mp-players.md "Grenade throws").
+add_executable(test_mpgrenadeanim tests/test_mpgrenadeanim.cpp)
+target_link_libraries(test_mpgrenadeanim PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpgrenadeanim COMMAND test_mpgrenadeanim)
+  set_tests_properties(mpgrenadeanim PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+else()
+  add_test(NAME mpgrenadeanim COMMAND test_mpgrenadeanim)
+endif()
 # A network client standing still, or just stopped, is hit by bullets and by a bot (tests/test_mpstillhit.cpp,
 # docs/spec/mp-players.md "Animation rate from the movement").
 add_executable(test_mpstillhit tests/test_mpstillhit.cpp)
