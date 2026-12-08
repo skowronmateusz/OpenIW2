@@ -17,7 +17,6 @@ using script::Value;
 
 namespace {
 
-constexpr float kDefaultBlend = 0.2f; // TODO(spec): the blend time of a command without "blendtime"
 constexpr int kAnimToggleBit = 0x200;  // legsAnim / torsoAnim: started again (MP 0x4f98af, docs/spec/mp-players.md)
 constexpr int kAnimEventJumpBack = 4, kAnimEventLand = 5; // the EVENTS numbers of the movement's legs events
 
@@ -124,44 +123,113 @@ PaContext World::mpAnimContext(int client) {
     return ctx;
 }
 
-int World::mpPlayCommand(Entity& e, const PaItem& item, bool restart) {
+int World::mpPlayCommand(Entity& e, const PaItem& item, bool restart, bool forced) {
     if (item.commands.empty() || !e.anim) return -1;
     MpAnimData& d = mp_->animData;
     d.seed = d.seed * 1103515245u + 12345u;
-    return mpPlayPaCommand(e, item.commands[size_t((d.seed >> 16) % item.commands.size())], restart);
+    return mpPlayPaCommand(e, item.commands[size_t((d.seed >> 16) % item.commands.size())], restart, forced);
 }
 
-int World::mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart) {
+int World::mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart, bool forced) {
     if (!e.anim) return -1;
     MpPlayerAnim* st = nullptr;
     if (const int c = mpClientOf(e); c >= 0) st = &mp_->clients[size_t(c)].anim;
-    return playPaCommand(*e.anim, animLib_, st, cmd, restart, timeMs());
+    return playPaCommand(*e.anim, animLib_, st, cmd, restart, timeMs(), forced);
 }
 
-int playPaCommand(AnimState& anim, AnimLibrary& lib, MpPlayerAnim* st, const PaCommand& cmd, bool restart, int64_t now) {
+int paBlendMs(int lerpMs, bool hasNew, bool newMoves, bool oldMoves, int stanceLeftMs) {
+    int base = hasNew ? lerpMs : 200, floor = -1;
+    if (!hasNew || lerpMs <= 0) floor = hasNew && newMoves ? 120 : oldMoves ? 250 : 170;
+    floor = std::max(floor, stanceLeftMs);
+    return std::max(base, floor);
+}
+
+void paTorsoWeights(AnimState& anim, bool torsoPlays, float blendS) {
     const AnimTree& tree = anim.tree();
-    const int torso = tree.find("torso");
-    const float blend = cmd.blendMs >= 0 ? float(cmd.blendMs) / 1000.0f : kDefaultBlend;
+    const int torso = tree.find("torso"), legs = tree.find("legs");
+    AnimState::SetArgs a;
+    a.blendTime = blendS;
+    if (legs > 0) {
+        a.weight = torsoPlays ? 0.01f : 1.0f;
+        anim.set(legs, a);
+    }
+    if (torso <= 0) return;
+    if (torsoPlays) {
+        a.weight = 1.0f;
+        anim.set(torso, a);
+    } else {
+        anim.clear(torso, blendS);
+    }
+}
+
+namespace {
+
+int stanceLeftMs(const MpPlayerAnim* st, int64_t now) { return st ? int(std::clamp<int64_t>(st->stanceBlendUntilMs - now, 0, 400)) : 0; }
+bool nodeMoves(AnimLibrary& lib, const AnimTree& tree, int node) { return node > 0 && animNodeMoveSpeed(lib, &tree, node) != 0.0f; }
+
+} // namespace
+
+void paEndTorso(AnimState& anim, AnimLibrary& lib, MpPlayerAnim& st, int64_t now) {
+    const bool oldMoves = st.torsoActive && nodeMoves(lib, anim.tree(), st.torsoNode);
+    paTorsoWeights(anim, false, float(paBlendMs(-1, false, false, oldMoves, stanceLeftMs(&st, now))) / 1000.0f);
+    st.torsoActive = false;
+}
+
+int playPaCommand(AnimState& anim, AnimLibrary& lib, MpPlayerAnim* st, const PaCommand& cmd, bool restart, int64_t now, bool forced) {
+    const AnimTree& tree = anim.tree();
     int duration = cmd.durationMs;
     for (const PaPart& p : cmd.parts) {
         const int n = tree.find(p.anim);
         if (n < 0) continue; // a name the tree lacks plays nothing
+        const bool torsoPart = p.body == PaBody::Torso;
+        // The torso takes nothing unforced while its hold has more than 49 ms left (MP server 0x80d91e4..0x80d91f6).
+        const bool torsoFree = !st || forced || now + 49 >= st->torsoHeldUntilMs;
+        if (torsoPart && !torsoFree) continue;
+        // The part's blend time (MP 0x4f9850): the legs' first animation comes at once; a change of the legs' stance groups
+        // starts the 400 ms of the stance change, which both parts' blends then last at least.
+        int blendMs = cmd.blendMs;
+        if (!torsoPart && st) {
+            if (p.stance != st->legsStance) st->stanceBlendUntilMs = now + 400;
+            st->legsStance = p.stance;
+        }
+        if (blendMs < 0) {
+            const int old = !st ? 0 : torsoPart ? (st->torsoActive ? st->torsoNode : 0) : st->legsNode;
+            blendMs = !torsoPart && st && st->legsNode == 0 ? 0 : paBlendMs(p.blendMs, true, nodeMoves(lib, tree, n), nodeMoves(lib, tree, old), stanceLeftMs(st, now));
+        }
+        const float blend = float(blendMs) / 1000.0f;
         AnimState::SetArgs a;
         a.blendTime = blend;
         a.knob = true;
         a.restart = restart;
         anim.set(n, a);
         const int len = duration >= 0 ? duration : animLengthMs(lib, p.anim);
-        if (p.body != PaBody::Torso && st) st->legsNode = n, st->legsTurretAnim = cmd.turretAnim;
-        if (p.body == PaBody::Torso) {
-            if (st) st->torsoHeldUntilMs = now + len, st->torsoActive = true, st->torsoNode = n;
-        } else if (p.body == PaBody::Both && (!st || now >= st->torsoHeldUntilMs)) {
-            anim.clear(torso, blend);
-            if (st) st->torsoActive = false;
+        if (!torsoPart && st) st->legsNode = n, st->legsTurretAnim = cmd.turretAnim, st->legsBlendMs = blendMs;
+        if (torsoPart) {
+            paTorsoWeights(anim, true, blend);
+            if (st) st->torsoHeldUntilMs = now + len + kPaHoldPadMs, st->torsoActive = true, st->torsoNode = n;
+        } else if (p.body == PaBody::Both && torsoFree) {
+            // The torso part goes to no animation (nothing to do when it has none); an event's command holds it there for
+            // the duration (0x80d91d3..0x80d9241).
+            if (!st) paTorsoWeights(anim, false, float(paBlendMs(-1, false, false, false, 0)) / 1000.0f);
+            else {
+                if (st->torsoActive) paEndTorso(anim, lib, *st, now);
+                if (restart) st->torsoHeldUntilMs = now + len + kPaHoldPadMs;
+            }
         }
         if (duration < 0) duration = len;
     }
     return duration;
+}
+
+bool paTorsoWaits(const PaItem& item, const MpPlayerAnim& st, int64_t now) {
+    if (now + 49 >= st.torsoHeldUntilMs) return false;
+    bool any = false;
+    for (const auto& c : item.commands)
+        for (const auto& p : c.parts) {
+            if (p.body != PaBody::Torso) return false;
+            any = true;
+        }
+    return any;
 }
 
 bool paEventAllowed(const PaItem& item, const MpPlayerAnim& st, int64_t now, bool forced) {
@@ -335,7 +403,6 @@ void World::mpPlayersFrame() {
     const PlayerAnimScript* script = mpAnimScript();
     const AnimTree* tree = animLib_.tree("multiplayer");
     if (!script || !tree) return;
-    const int torso = tree->find("torso");
     const int64_t now = timeMs();
     for (size_t ci = 0; ci < mp_->clients.size(); ++ci) {
         MpClient& cl = mp_->clients[ci];
@@ -347,7 +414,8 @@ void World::mpPlayersFrame() {
             st.legsNode = st.torsoNode = st.eventLegsNode = st.serverLegsPlayed = 0;
             st.moveType.clear();
             st.rateSampled = false;
-            st.legsHeldUntilMs = st.torsoHeldUntilMs = 0;
+            st.legsHeldUntilMs = st.torsoHeldUntilMs = st.stanceBlendUntilMs = st.throwUntilMs = st.throwSwingUntilMs = 0;
+            st.legsStance = 0;
             cl.animInput = MpPlayerInput{};
             cl.damageTimerMs = 0;
             continue;
@@ -384,7 +452,9 @@ void World::mpPlayersFrame() {
         }
         // Events of this frame (docs/spec/mp-players.md, "Events"). An unforced one is refused while the legs or the torso
         // it plays on are held for more than 49 ms (0x80d90d6).
+        int eventMs = -1; // the duration of the last event command played
         auto event = [&](const char* name, const PaContext& ec, bool forced) -> bool {
+            eventMs = -1;
             const PaItem* it = script->event(name, ec);
             if (!it) return false;
             bool legs = false;
@@ -395,8 +465,11 @@ void World::mpPlayersFrame() {
                 for (const auto& c : it->commands)
                     for (const auto& p : c.parts)
                         log::tracef("remote", "remotetrace t=%lld client=%zu animevent=%s body=%d anim=%s\n", (long long)now, ci, name, int(p.body), p.anim.c_str());
-            const int d = mpPlayCommand(*e, *it, true);
-            if (legs) st.legsHeldUntilMs = now + std::max(d, 0), st.legsItem = nullptr;
+            const int d = mpPlayCommand(*e, *it, true, forced);
+            eventMs = d;
+            // An event's animation on the legs replaces the jump or landing animation the other clients were sent (the jump
+            // and land events set theirs after this).
+            if (legs) st.legsHeldUntilMs = now + std::max(d, 0) + kPaHoldPadMs, st.legsItem = nullptr, st.eventLegsNode = 0;
             return legs;
         };
         // The movement's jump or landing (docs/spec/mp-players.md "Jumps and landings"): called inside the move, so the
@@ -424,16 +497,14 @@ void World::mpPlayersFrame() {
             PaContext ec = ctx;
             mpAnimWeapon(ec, cl.animInput.thrown);
             ec.firing = true;
-            event("fireweapon", ec, true);
+            const bool onLegs = event("fireweapon", ec, true);
+            if (eventMs > 0) st.throwUntilMs = now + eventMs, st.throwSwingUntilMs = now + eventMs * 3 / 5, st.throwOnLegs = onLegs;
             cl.animInput.thrown.clear();
         }
         if (cl.animInput.shocked) event("shellshock", ctx, true);
         cl.animInput.fired = cl.animInput.reloaded = cl.animInput.shocked = false;
         // The torso falls back to the legs' animation when its hold ends.
-        if (st.torsoActive && now >= st.torsoHeldUntilMs) {
-            e->anim->clear(torso, kDefaultBlend);
-            st.torsoActive = false;
-        }
+        if (st.torsoActive && now >= st.torsoHeldUntilMs) paEndTorso(*e->anim, animLib_, st, now);
         // A puppet whose server sends a legs animation that is no climb or mantle (a jump, a landing): played as it is,
         // started again when the number or its toggle bit changes; no move type meanwhile.
         const int serverLegs = mpRemote_ && (cl.animInput.serverLegsNode & ~kAnimToggleBit) > 0 && !paServerOnlyMoveType(ctx.moveType)
@@ -444,11 +515,9 @@ void World::mpPlayersFrame() {
                 if (size_t(node) < tree->nodes().size()) {
                     PaCommand cmd;
                     PaPart part{PaBody::Legs, tree->nodes()[size_t(node)].name};
-                    if (const PaCommand* c = script->legsCommand(part.anim, {"jump", "jumpbk", "land"})) {
-                        cmd.blendMs = c->blendMs;
+                    if (const PaCommand* c = script->legsCommand(part.anim, {"jump", "jumpbk", "land"}))
                         for (const PaPart& p : c->parts)
-                            if (p.anim == part.anim) part.body = p.body;
-                    }
+                            if (p.anim == part.anim) part = p;
                     cmd.parts.push_back(part);
                     mpPlayPaCommand(*e, cmd, true);
                 }
@@ -461,7 +530,8 @@ void World::mpPlayersFrame() {
             // A move-type animation waits for the legs' hold to run out to its last 49 ms (0x80d913f).
             if (!hold && now + 49 >= st.legsHeldUntilMs) {
                 const PaItem* it = script->animation(ctx.moveType, ctx);
-                if (it && it != st.legsItem) {
+                // An item of torso commands only (a flinch) waits for the torso's hold (docs/spec/mp-players.md "Events").
+                if (it && it != st.legsItem && !paTorsoWaits(*it, st, now)) {
                     mpPlayCommand(*e, *it, false);
                     st.legsItem = it;
                     st.eventLegsNode = 0;
@@ -503,6 +573,27 @@ void World::mpPlayersFrame() {
             st.rateSampled = true;
             st.rateSampleMs = now;
             st.rateSampleOrigin = {o[0], o[1], o[2]};
+        }
+        // debug: every change of a client's legs and torso animation, and a throw animation's progress (docs/debug-flags.md)
+        if (static const bool at = std::getenv("IW2_ANIM_TRACE") != nullptr; at) {
+            static std::map<size_t, std::pair<int, int>> last;
+            auto nm = [&](int n) { return n > 0 && size_t(n) < tree->nodes().size() ? tree->nodes()[size_t(n)].name.c_str() : "-"; };
+            const int tn = st.torsoActive ? st.torsoNode : 0;
+            auto& [ll, lt] = last[ci];
+            if (ll != st.legsNode || lt != tn) {
+                log::tracef("remote", "animtrace t=%lld client=%zu legs=%s torso=%s legsHold=%lld torsoHold=%lld move=%s weapon=%s offhand=%s\n",
+                            (long long)now, ci, nm(st.legsNode), nm(tn), (long long)std::max<int64_t>(st.legsHeldUntilMs - now, 0),
+                            (long long)std::max<int64_t>(st.torsoHeldUntilMs - now, 0), st.moveType.c_str(), weapon.c_str(), cl.animInput.offhand.c_str());
+                ll = st.legsNode, lt = tn;
+            }
+            for (const int n : {st.legsNode, tn})
+                if (n > 0 && size_t(n) < e->anim->nodeStates().size() && tree->nodes()[size_t(n)].name.find("grenade_throw") != std::string::npos) {
+                    const AnimNodeState& ns = e->anim->nodeStates()[size_t(n)];
+                    const int torsoNode = tree->find("torso"), legsNode = tree->find("legs");
+                    log::tracef("remote", "animtrace t=%lld client=%zu throw=%s time=%.3f rate=%.2f weight=%.2f goal=%.2f torsonode=%.3f legsnode=%.3f\n",
+                                (long long)now, ci, nm(n), double(ns.time), double(ns.rate), double(ns.weight), double(ns.goalWeight),
+                                torsoNode > 0 ? double(e->anim->weight(torsoNode)) : 0.0, legsNode > 0 ? double(e->anim->weight(legsNode)) : 0.0);
+                }
         }
     }
 }

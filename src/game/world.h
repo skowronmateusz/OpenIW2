@@ -2500,8 +2500,8 @@ private:
     PaContext mpAnimContext(int client);
     void mpAnimWeapon(PaContext& ctx, const std::string& weapon);
     // Plays one command of an item on the entity's multiplayer tree; returns its duration in ms.
-    int mpPlayCommand(Entity& e, const PaItem& item, bool restart);
-    int mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart);
+    int mpPlayCommand(Entity& e, const PaItem& item, bool restart, bool forced = false);
+    int mpPlayPaCommand(Entity& e, const PaCommand& cmd, bool restart, bool forced = false);
     void mpTurretPose(Entity& e, Entity& turret, int top);
     bool turretTagWeapon(Entity& t, std::array<float, 3>& pos, float& yaw);
 public:

@@ -12,7 +12,7 @@ namespace iw2::game {
 
 namespace {
 
-constexpr float kDefaultBlend = 0.2f; // a command without "blendtime" (as playPaCommand)
+constexpr float kDefaultBlend = 0.2f; // the aim animation's blend without a `blendtime` (our own rule)
 constexpr float kMaxStepS = 0.1f;   // a longer gap (a pause, a stall) steps this much
 constexpr int kStandHeight = 60, kCrouchHeight = 40, kProneHeight = 11;
 constexpr int kStateRaising = 1, kStateDropping = 2, kStateReload = 5, kStateReloadEmpty = 7, kStateMelee = 10, kStateMeleeHit = 11;
@@ -73,11 +73,11 @@ bool PlayerShadowBody::event(const char* name, const PaContext& ctx, bool forced
     if (!it || it->commands.empty() || !paEventAllowed(*it, st_, now, forced)) return false;
     seed_ = seed_ * 1103515245u + 12345u;
     const PaCommand& cmd = it->commands[size_t((seed_ >> 16) % it->commands.size())];
-    const int d = playPaCommand(*anim_, lib_, &st_, cmd, true, now);
+    const int d = playPaCommand(*anim_, lib_, &st_, cmd, true, now, forced);
     bool legs = false;
     for (const PaCommand& c : it->commands)
         for (const PaPart& p : c.parts) legs |= p.body != PaBody::Torso;
-    if (legs) st_.legsHeldUntilMs = now + std::max(d, 0), st_.legsItem = nullptr;
+    if (legs) st_.legsHeldUntilMs = now + std::max(d, 0) + kPaHoldPadMs, st_.legsItem = nullptr;
     return true;
 }
 
@@ -156,8 +156,7 @@ bool PlayerShadowBody::update(const PlayerShadowInput& in) {
     // The torso falls back to the legs' animation when its hold ends.
     if (st_.torsoActive && now >= st_.torsoHeldUntilMs) {
         switchHold_ = false;
-        anim_->clear(tree_->find("torso"), 0.2f);
-        st_.torsoActive = false;
+        paEndTorso(*anim_, lib_, st_, now);
     }
 
     // The move type's animations, re-chosen when an item changes; they wait for the legs' hold to run out to its last 49 ms. The
@@ -166,12 +165,12 @@ bool PlayerShadowBody::update(const PlayerShadowInput& in) {
         const PaItem* item = script_.animation(hip.moveType, hip);
         float blend = kDefaultBlend;
         bool hipPlayed = false;
-        if (item && item != st_.legsItem && !item->commands.empty()) {
+        if (item && item != st_.legsItem && !item->commands.empty() && !paTorsoWaits(*item, st_, now)) {
             seed_ = seed_ * 1103515245u + 12345u;
             PaCommand cmd = item->commands[size_t((seed_ >> 16) % item->commands.size())];
             if (fresh) cmd.blendMs = 0;
-            blend = cmd.blendMs >= 0 ? float(cmd.blendMs) / 1000.0f : kDefaultBlend;
             playPaCommand(*anim_, lib_, &st_, cmd, false, now);
+            blend = float(st_.legsBlendMs) / 1000.0f;
             st_.legsItem = item;
             hipPlayed = true;
         }
@@ -181,7 +180,12 @@ bool PlayerShadowBody::update(const PlayerShadowInput& in) {
             if (aimItem && !aimItem->commands.empty()) {
                 seed_ = seed_ * 1103515245u + 12345u;
                 const PaCommand& cmd = aimItem->commands[size_t((seed_ >> 16) % aimItem->commands.size())];
-                if (aimItem != aimItem_ || hipPlayed) blend = fresh ? 0.0f : cmd.blendMs >= 0 ? float(cmd.blendMs) / 1000.0f : kDefaultBlend;
+                if (aimItem != aimItem_ || hipPlayed) {
+                    int lerp = -1;
+                    for (const PaPart& p : cmd.parts)
+                        if (p.body != PaBody::Torso) lerp = p.blendMs;
+                    blend = fresh ? 0.0f : lerp >= 0 ? float(lerp) / 1000.0f : kDefaultBlend;
+                }
                 for (const PaPart& p : cmd.parts)
                     if (p.body != PaBody::Torso && (node = tree_->find(p.anim)) > 0) break;
             }

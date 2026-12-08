@@ -12,16 +12,24 @@ namespace iw2::game {
 
 enum class PaBody { Legs, Torso, Both };
 
+// The stance groups of an animation (docs/spec/mp-players.md "Blend times"): a crouched or a prone move type's block plays
+// it on the legs.
+constexpr unsigned kPaStanceCrouch = 1u, kPaStanceProne = 2u;
+
 struct PaPart {
     PaBody body = PaBody::Both;
     std::string anim; // lower case
+    // Of the animation, the same in every part that names it (filled at the end of the parse): its `blendtime` in ms (the
+    // last one in the file for it; -1 none) and its stance groups.
+    int blendMs = -1;
+    unsigned stance = 0;
 };
 
 // One command line: its body parts and modifiers (-1 when absent).
 struct PaCommand {
     std::vector<PaPart> parts;
     int durationMs = -1;
-    int blendMs = -1;
+    int blendMs = -1; // not from the file: a caller's blend time for the whole command (-1: the rule of paBlendMs)
     bool turretAnim = false;
     std::string sound;
 };

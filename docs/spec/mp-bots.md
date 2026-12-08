@@ -540,6 +540,28 @@ inventory of the gametype's loadout, the weapon state machine (docs/spec/weapons
   is not in cover and either an enemy hit it in the last 3 s and one is known 500..1500 units away, or an enemy is in sight
   700..1500 units away (open ground). The point is a third of the way to the enemy, as above; the frag rules are unchanged.
   Smoke hides what is behind it from every bot ("Smoke clouds").
+- **After a throw.** These rules are openiw2's choice for its bots, so that the third-person animation of a bot's throw is
+  seen; a player may still shoot, reload or jump at once. The engine's rules they work around are in
+  docs/spec/mp-players.md "Events" and "Grenade throws": the weapon is ready again 0.31 s after the throw, and a shot, a
+  reload, a melee blow, a jump and a landing are forced animation events that replace the throw for everybody who watches
+  (a jump or a landing also when only the torso plays the throw; that one not on a network client's puppet, see there).
+  - During the swing of the throw's animation a bot does not fire, does not press reload and does not strike. The swing is
+    the first three fifths of the throw item's duration from the throw event (750 of 1250 ms standing, 680 of 1133 ms
+    crouched, 420 of 700 ms prone; the animation driver records it, `MpPlayerAnim::throwSwingUntilMs`): in the shipped
+    animations the arm's fast motion is over 400..450 ms after the start, and what follows is the hand coming back to the
+    weapon.
+  - From the decision to throw to the end of the throw's animation (`throwUntilMs`) a bot does not jump by itself and
+    does not begin a leap, mantle or ladder of its path: it waits on the link's start node.
+  - No throw is begun with an empty clip while there are rounds left: the weapon state reloads as soon as the weapon is
+    back, and that reload's animation would replace the throw 0.35..0.4 s after it started.
+  Why the wait for the weapon is the swing and not the whole animation: a bot that does not shoot back is an easy
+  target. Nine veteran bots on mp_carentan tdm in one process (the test below, on that map and gametype), about 330
+  throws each: with no wait 8.5 % of the throws ended with the thrower's death (and 7 % were replaced during the swing
+  by the thrower's own shot or reload), with the swing 9.9 % (none replaced during it, 11 % after it), with the whole
+  animation 14.3 %. What the bots cannot avoid is a drop they walk off during the throw (a landing): about 1 % of the
+  throws.
+  Test `tests/test_mpthrowlive.cpp` (eight veteran bots on mp_toujane, 300 throws: none replaced during its swing by
+  anything but a jump or a landing of the movement, and no jump press of the bot during its throw animation).
 - **Corner checks** (hardened and veteran). Walking with no known enemy, every 1.5–3 s the bot looks for 700 ms along the
   most open of the four directions 45° and 90° left and right of its walk (sight traces of 512 units from the eye).
 - **Looking around.** A bot that stands with nobody known (a guard on its objective, a bot planting or defusing)

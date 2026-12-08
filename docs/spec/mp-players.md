@@ -40,10 +40,56 @@ In the tree file (`multiplayer.atr:9-558`) `main` has two blend children: `torso
 `multiplayer.atr:1-7`). A `pt_` animation has tracks for the upper body only (for `pt_stand_shoot`: `j_spine1` and every
 bone above it); a `pb_` animation has tracks for the whole skeleton.
 
-Port rule: a "both" command plays its animation on the `legs` node and clears `torso`; a "legs" command plays on `legs`;
-a "torso" command plays on `torso`. With both nodes weighted the shared upper-body bones are the weighted mean of the
-two, as for any blend node (docs/spec/animtree.md). TODO(spec): how the original weights the torso against the legs
-(the per-bone mask, if any); the `turning` node (in-place turns) is not used.
+Port rule: a "both" command plays its animation on the `legs` node and ends the torso's; a "legs" command plays on
+`legs`; a "torso" command plays on `torso`. The `turning` node (in-place turns) is not used.
+
+### The torso against the legs
+
+A client's animation state has two parts, the legs and the torso, each with the number of the animation it plays (from
+the entity state's legsAnim and torsoAnim). When a part's number changes, toggle bit included, the client gives the part
+its new animation (MP 0x4f9d80 → 0x4f9850): the part's old animation goes to goal weight 0 and the new one to goal
+weight 1 over the part's blend time (0x4f9b0b..0x4f9c73; "Blend times"). For the torso part the routine also sets the
+two nodes, over the same blend time:
+- the torso gets an animation: `torso` to goal weight 1 and `legs` to goal weight 0.01 (0x4f9c90..0x4f9d07; the constant
+  is the pushed float 0x3c23d70a);
+- the torso gets none (number 0): `torso` to goal weight 0 and `legs` to goal weight 1 (0x4f9d11..0x4f9d74).
+The legs part leaves the two nodes alone. There is no per-bone mask: by the blend rule of docs/spec/animtree.md a bone's
+sums are divided by its weight sum, so an upper-body bone is (1 × torso + 0.01 × legs) / 1.01, the torso's animation at
+99 %, while a bone only the legs' animation has tracks for keeps that pose in full. A torso animation (a throw, a reload,
+a shot) therefore moves the arms as it would alone, whatever the legs play.
+
+openiw2: `paTorsoWeights` (src/game/mpplayers.cpp), called by `playPaCommand` for a torso part and when the torso ends
+(`paEndTorso`: its hold ran out, or a "both" command). Before this rule both nodes stayed at weight 1 and a torso
+animation over a run showed half way between the two (the arms up to 63° from the throw's pose in the test). Test
+`tests/test_mpthrowlive.cpp` (the node weights, the arms within 2° of the throw alone and the legs equal to the run
+alone); `tests/iw2view_livethrow.sh` reads the `legs` node's weight of every torso throw on a network client.
+
+### Blend times
+
+The blend time of a part's new animation (ms, the part's field +0x18, set in 0x4f9850):
+- Every animation entry has one (entry +0x40): the number after the script's `blendtime` modifier, which is stored in
+  the animation named by the body part the modifier follows (0x4f81bd..0x4f81cc), so it belongs to the animation and the
+  last one in the file counts for every command that plays it; an animation without one has -1 (0x4f765d, 0x4f7693). In
+  `mp/playeranim.script` eleven animations have one: the four jump takeoffs and `pb_chicken_dance_crouch` 100, the two
+  landings and the two shellshock animations 50, and the two standing grenade throws 10 (`playeranim.script:933-941`;
+  the stick grenade's standing item at `:929` names `pb_stand_grenade_throw` without the modifier and gets the 10 too).
+- The legs' first animation (the part had none): 0 (0x4f996e..0x4f997e).
+- A part that gets no animation (the torso's end): 200 (0x4f9991).
+- A floor applies when the entry's time is 0 or less and when the part gets no animation (0x4f999a..0x4f99e1): 120 when
+  the new animation has a move speed ("Animation rate from the movement"); else 250 when the old one had; else 170.
+- The time left of a stance change is a floor for every blend (0x4f99e6..0x4f9a07). When the legs get an animation whose
+  crouch group or prone group differs from that of the legs' old animation, the client's stance-change time (client
+  info +0x4ac) becomes now + 400 (0x4f9902..0x4f995c). The groups are read from a 64-bit mask in the entry (+0x58): bit
+  n is set when the block of move type n plays the animation with a body part other than `torso` (0x4f7eee..0x4f7f13;
+  body part numbers from the table at 0x5d8c80: legs 1, torso 2, both 3). Crouch group (0x4f9750): move types 2, 6, 7,
+  39 and 40 (idlecr, walkcr, walkcrbk and the two crouched stumbles); prone group (0x4f97b0): 3, 8 and 9 (idleprone,
+  walkprone, walkpronebk). An animation only events play (a throw, a jump) is in neither group, so a crouched "both"
+  throw out of the crouched idle blends in over 400 ms and the idle comes back over 400 ms.
+
+openiw2: `paBlendMs` and `playPaCommand` (src/game/mpplayers.cpp); the script parser fills each part's blend time and
+stance groups (`PaPart::blendMs`, `PaPart::stance`, src/game/playeranimscript.cpp). The first-person shadow body plays
+its commands the same way (src/game/playershadowbody.cpp). Tests `tests/test_mpthrowlive.cpp` (the rule, the stock
+script's values, the times a body blends with) and `tests/test_mpplayers.cpp` (the parser).
 
 ## The player animation script
 
@@ -211,7 +257,12 @@ plays the server's choice. openiw2's clients choose the move type themselves fro
 velocity, docs/spec/net.md section 11), which carries nothing about a ladder, a mantle, a jump or a landing, so the
 server sends in legsAnim (number and toggle bit as in "Animation numbers on the wire") what the client cannot derive:
 the animation it plays for a climb or mantle move type, and the jump or landing animation from its event until the
-driver chooses a move type again (so for the whole time in the air); 0 for anything else. A climb or mantle number makes
+driver chooses a move type again (so for the whole time in the air) or another event's animation takes the legs; 0 for
+anything else. The second end matters when a landing and a grenade throw fall into one server frame: the movement's
+landing plays first and the throw's "both" animation replaces it on the server's legs (in the original the entity state
+then carries the throw's number, the last one written), so the landing must not be sent: a client that got it played it
+over the throw its event had just started and showed no throw at all (1 of 113 throws in a measured game; test
+`tests/test_mpthrowlive.cpp`). A climb or mantle number makes
 the client use the move type whose animation that is; any other number is played on the legs as it is (restarted when
 the number or its toggle bit changes) and no move type is chosen while it lasts. The killcam's archived players carry
 the value the server sent in the archived frame.
@@ -370,6 +421,34 @@ model cleared while mounted.
   A body part whose remaining hold is over 49 ms refuses a new animation unless the call forces it (0x80d90d6). The move-type
   animation is never forced; `fireweapon`, `jump`, `land`, `reload` and the death are forced, so a newer one cuts an older one;
   raising and dropping the weapon and the stance changes are not.
+- The routine that gives a body part an animation (MP server 0x80d90d6; its callers say whether the call sets the hold
+  and whether it is forced). For a "legs" or a "both" part the legs take the animation unless their hold has more than
+  49 ms left and the call is not forced (0x80d913c..0x80d914b); they are held for the duration when the call sets holds
+  (0x80d9194..0x80d91a0). The duration it is given is the command's plus 50 ms (0x80d930c..0x80d9313), and the command's
+  is the animation's own (its entry +0x48) unless the `duration` modifier set it (the parser, MP 0x4f7ec3..0x4f7ed5 and
+  0x4f811d): with the 49 ms rule a hold therefore lasts the whole duration. A "both" part then goes on to the torso with
+  animation 0 (0x80d91d3..0x80d91dd), a "torso" part starts there with its own animation: the torso refuses it while its
+  hold has more than 49 ms left and the call is not forced (0x80d91e4..0x80d91f6); otherwise the torso gets the
+  animation (none for "both") and, when the call sets holds, is held for the duration too (0x80d9216..0x80d9241). The
+  move type's step calls it without holds and not forced (0x80d95bc..0x80d95e0), on every step; the events call it with
+  holds (0x80d97ac..0x80d97c1).
+  So a forced "both" event (a throw standing still, a jump, a landing) ends a torso animation that is still held (the
+  reload the throw interrupted, a shot), and for the event's duration the torso takes nothing that is not forced. And a
+  move type's torso command waits while the torso is held: the only ones in the shipped script are the flinches
+  (`playeranim.script:215-273`), so a hit does not replace a throw, a reload or a shot on the torso; the flinch starts
+  when the hold has run out, if the client still flinches then.
+  openiw2: `playPaCommand` (its `forced` argument; the torso's hold of a "both" part for an event's command; the holds
+  last the duration plus `kPaHoldPadMs`, before this they ended 50 ms early) and `paTorsoWaits` for the move type's
+  step. Two differences remain on a network client's puppets, which get the events and the legs' jump or landing
+  animation but not the torso's animation number: a jump or landing the server sends is played without force, so it
+  leaves a held torso animation (a torso throw goes on through a landing that ended it on the server); and puppets do
+  not flinch (the damage timer reaches only the hit client), so the flinch rule shows on the server's own bodies only.
+  Before, a "both" part left a held torso animation alone even when forced: a throw standing still during a reload
+  showed the reload on the upper body, on the legs only the throw. And the move type's torso command replaced a held
+  torso animation: the throw of a client that was hit a moment before never showed (when the grenade leaves, the weapon
+  class changes and the flinch item is chosen again in the same frame), or was replaced by the flinch of a later hit.
+  Test `tests/test_mpthrowlive.cpp` (a reload and then a throw standing still; a hit and then a throw; on the server and
+  on a network client's puppet).
 - `death` (lnxded `player_die` 0x810175a → 0x80d96ee, event 1, forced): the event function returns −1 when the player
   is dead already (pm_type above 5) and the event is not death, or when no item matches; otherwise it plays the chosen
   command and returns its duration, which becomes the last argument of `CodeCallback_PlayerKilled`
@@ -388,7 +467,10 @@ model cleared while mounted.
   openiw2: the step stores `condMoveType` / `condStrafing` per client (`World::mpPlayersFrame`), and `World::mpDeathAnim`
   matches with them. Test `tests/test_mpplayers.cpp` (explosive deaths standing still, running forward, back, left and
   right, crouched, crouch running and prone).
-  TODO(spec): the duration returned by 0x80d92e8 (this port: the animation length in ms).
+  The duration the command routine 0x80d92e8 returns: the command's duration plus 50 ms (above) when its legs or both
+  part was given the animation, else −1 (0x80d9361..0x80d936b, 0x80d948c..0x80d94a1). openiw2: `World::mpDeathAnim`
+  returns the command's duration, or the animation's length when the script gives none, without the 50 ms (TODO: add
+  them together with a test of the value the kill callback gets).
 
 ## Grenade throws
 
@@ -408,6 +490,30 @@ throw or the death; for a killcam that starts during a hold the server lets the 
 docs/spec/mp-hud.md "The live world and the killcam"). Test `tests/test_mpgrenadeanim.cpp`. TODO(spec): the original's flag 0x10 is set by the offhand
 use itself; the exact state that sets it for the hold before the throw (the pull-back) is not analysed (this port: the
 prepare event).
+
+What ends a throw animation early. The weapon is back in the hands 0.31 s after the throw event (the grenade's
+`fireTime` 0.3 s, then the weapon's `quickRaiseTime` 0.01 s, docs/spec/controls.md "Offhand"), while the throw
+animations last 1250 ms (standing), 1133 ms (crouched) and 700 ms (prone). The events of what the thrower does next are
+forced ("Events": fireweapon, reload, the jump and the landing of "Jumps and landings"), so in the original too a shot or
+a reload 0.4 s after the throw replaces the throw with the shot's or the reload's animation on the torso, and a jump or
+a landing, which are "both" commands, replaces a throw on the legs and ends one on the torso. A reload of an empty clip
+starts by itself once the weapon is back. openiw2 keeps all of that for players; its bots avoid what they can
+(docs/spec/mp-bots.md "After a throw").
+
+Measured with real processes (a dedicated tdm server, nine veteran bots on mp_carentan, 20 slots, a network client
+logging its puppets with `IW2_ANIM_TRACE`, 330 s each). Before the changes of this section, of 113 throws:
+- 84 played to the end and 6 ended with the thrower's death;
+- 1 never showed: the landing of the same frame was sent in place of the throw ("Ladder and mantle move types");
+- 22 started and were replaced after 400..1000 ms by the thrower's own shot (12), reload (6) or jump (4), 16 of them
+  during the swing (the first three fifths of the animation);
+- each of the 94 torso throws was drawn half way to the legs' animation ("The torso against the legs").
+A longer run in one process (ten veteran bots on mp_toujane, 329 throws) showed two more: a throw standing still during a
+reload, which kept the reload on the upper body (4 throws), and the throw of a client hit a moment before, replaced by
+its flinch (1; "Events").
+After them, of 104 throws: 87 played to the end, 11 ended with the thrower's death, 6 were replaced after the swing (each
+by the thrower's shot); none never showed, none was replaced during the swing, and every one of the 91 torso throws had
+the `legs` node at 0.01. Tests: `tests/iw2view_livethrow.sh` (the same setup, 25 throws) and
+`tests/test_mpthrowlive.cpp`.
 
 ## The body (cloneplayer)
 

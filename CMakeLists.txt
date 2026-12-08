@@ -958,6 +958,18 @@ if(IW2_TEST_MAIN)
 else()
   add_test(NAME mpgrenadeanim COMMAND test_mpgrenadeanim)
 endif()
+# Another player's grenade throw in live play (tests/test_mpthrowlive.cpp; docs/spec/mp-players.md "The animation tree", "Blend
+# times", "Events"; docs/spec/mp-bots.md "After a throw"): the torso over the legs, the blend times, a landing and a throw in
+# one frame, the torso's hold (a throw during a reload, a flinch), and bots whose own shots, reloads and jumps leave the swing
+# of their throw animation alone.
+add_executable(test_mpthrowlive tests/test_mpthrowlive.cpp)
+target_link_libraries(test_mpthrowlive PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpthrowlive COMMAND test_mpthrowlive)
+  set_tests_properties(mpthrowlive PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 600)
+else()
+  add_test(NAME mpthrowlive COMMAND test_mpthrowlive)
+endif()
 # A network client standing still, or just stopped, is hit by bullets and by a bot (tests/test_mpstillhit.cpp,
 # docs/spec/mp-players.md "Animation rate from the movement").
 add_executable(test_mpstillhit tests/test_mpstillhit.cpp)
@@ -1332,6 +1344,11 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME iw2viewkillcamthrow_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_killcamthrow.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
   set_tests_properties(iw2viewkillcamthrow_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view killcam throw: ok" TIMEOUT 400)
+  # Other players' grenade throws in live play on a dedicated server with bots (tests/iw2view_livethrow.sh): every throw's
+  # third-person animation on the client starts, is not replaced during its swing and takes the upper body.
+  add_test(NAME iw2viewlivethrow_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_livethrow.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
+    ${IW2_TEST_MAIN})
+  set_tests_properties(iw2viewlivethrow_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view live throw: ok" TIMEOUT 420)
   # The 3D output below the window size and dynamic resolution (docs/render-enhanced.md "3D output scale", "Dynamic resolution").
   add_test(NAME iw2viewdynres_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dynres.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)

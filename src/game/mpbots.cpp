@@ -788,7 +788,12 @@ void World::mpBotFrame(MpBot& b) {
                 }
             }
     }
-    if (traverse && b.traverseSinceMs < 0 && xySpeed > 40.0f) { // stop on the start node first, as the generator's run
+    // A throw under way (docs/spec/mp-bots.md "After a throw"): from the decision (the weapon goes down, the grenade is
+    // pulled back and let go) to the end of the throw's third-person animation.
+    const bool throwBusy = b.throwPending.valid || now < cl.anim.throwUntilMs || (b.weapon.stateNumber() >= 12 && b.weapon.stateNumber() <= 15);
+    // Stop on the start node first, as the generator's run; and no leap, mantle or ladder is begun during a throw (its jump
+    // would end the throw's animation): the bot waits on the start node.
+    if (traverse && b.traverseSinceMs < 0 && (xySpeed > 40.0f || throwBusy)) {
         traverse = nullptr;
         moveDir = {0, 0};
     }
@@ -1052,10 +1057,16 @@ void World::mpBotFrame(MpBot& b) {
 
     // Reload (botWeaponAction): the weapon state reloads an empty clip by itself; the reload button is pressed once for
     // a tactical reload and for an empty clip the state did not reload (prone and moving).
-    const bool wantReload = holding && b.wantReload && !reloading && reserveOf(weaponName) > 0;
+    // After a throw (docs/spec/mp-bots.md "After a throw"): during the swing of the third-person throw animation the bot
+    // neither fires, reloads nor strikes (each event's animation would replace the throw).
+    const bool throwAnim = now < cl.anim.throwSwingUntilMs;
+    const bool wantReload = holding && b.wantReload && !reloading && reserveOf(weaponName) > 0 && !throwAnim;
 
     // Grenades (docs/spec/mp-bots.md "Grenades"): every 2 s, by client number.
-    if (b.combat && !traverse && b.ps.onGround && !cl.weaponDisabled && now >= b.grenadeCheckMs) {
+    // None with an empty clip: the weapon state reloads it as soon as the weapon is back, 0.31 s after the throw, and the
+    // reload's animation would replace the throw's.
+    const bool emptyClip = holding && b.clip == 0 && reserveOf(weaponName) > 0;
+    if (b.combat && !traverse && b.ps.onGround && !cl.weaponDisabled && !emptyClip && now >= b.grenadeCheckMs) {
         b.grenadeCheckMs = now + 2000 + (b.client * 61) % 400;
         Entity* tgt = b.enemy >= 0 ? entityByNumber(b.enemy) : nullptr;
         if (now >= b.nextGrenadeMs && tgt && isAlive(*tgt) && now - b.enemySeenMs < 3000) {
@@ -1126,9 +1137,9 @@ void World::mpBotFrame(MpBot& b) {
     // The trigger: the weapon state machine decides when a shot leaves (fireTime, rechamber, reload, raise / drop); a
     // semi-automatic or bolt-action trigger is released between shots (docs/spec/mp-bots.md "Weapon state").
     const bool wantFire = engage && !cl.weaponDisabled && now >= b.reactAtMs && now >= b.nextFireMs && b.clip > 0 && aimErr < fireTol &&
-                          holding && !sniperWait && !throwing && b.weapon.name() == weaponName;
+                          holding && !sniperWait && !throwing && !throwAnim && b.weapon.name() == weaponName;
     // The melee blow (docs/spec/mp-bots.md "Melee"): a press, released the next frame.
-    const bool wantMelee = engage && holding && !cl.weaponDisabled && now >= b.reactAtMs &&
+    const bool wantMelee = engage && holding && !cl.weaponDisabled && now >= b.reactAtMs && !throwAnim &&
                            botWantMelee(dist3(eye, chestNow), aimErr, wclass, b.clip, reloading || wstate == 1 || wstate == 2);
     PlayerWeapon::Input wi;
     const bool semi = holding && mpBotWeaponInfo(weaponName).semi;
@@ -1346,7 +1357,8 @@ void World::mpBotFrame(MpBot& b) {
         if (!b.jumpLatch && b.ps.onGround && stance == Stance::Stand && b.ps.timeMs - b.ps.lastJumpMs > 550) ++b.stats.turretJumpHeld;
         wantJump = false;
     }
-    in.jump = botJumpPress(wantJump, b.jumpLatch, b.jumpFails, b.ps) && stance == Stance::Stand;
+    // The jump waits for a throw to end: a jump's event takes the legs and ends the torso's animation.
+    in.jump = !throwBusy && botJumpPress(wantJump, b.jumpLatch, b.jumpFails, b.ps) && stance == Stance::Stand;
     b.jumpLatch = in.jump;
     if (wantJump && !in.jump) {
         b.wantJump = true;

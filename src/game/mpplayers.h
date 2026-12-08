@@ -74,6 +74,16 @@ struct MpPlayerAnim {
     int64_t legsHeldUntilMs = 0;      // an event's "both" / "legs" command holds the legs until then
     int64_t torsoHeldUntilMs = 0;     // a torso command holds the torso until then
     bool torsoActive = false;
+    // Blend times (docs/spec/mp-players.md "Blend times"): the stance groups of the legs' animation, the end of the stance
+    // change it started, and the blend time the legs' animation was taken with (ms).
+    unsigned legsStance = 0;
+    int64_t stanceBlendUntilMs = 0;
+    int legsBlendMs = 0;
+    // The grenade throw animation the last throw event started: its end, the end of its swing (the first three fifths, which
+    // the bots wait for, docs/spec/mp-bots.md "After a throw") and whether the legs play it (a "both" throw).
+    int64_t throwUntilMs = 0;
+    int64_t throwSwingUntilMs = 0;
+    bool throwOnLegs = false;
     std::string weaponModel;          // world model drawn at tag_weapon_right ("" none)
     std::string deathAnim;            // chosen at the death, played by the body
     // The script conditions the footsteps step stored for this client (lnxded: movetype, condition 3, written at 0x80d958f
@@ -83,11 +93,33 @@ struct MpPlayerAnim {
     std::string condStrafing;
 };
 
-// Plays one command of the player animation script on `anim` (a "multiplayer" tree state): each part on its node with the
-// command's blend time, a "both" part clearing the torso, a torso part holding it for the command's duration (or the
-// animation's length). `st` (null when the caller keeps no state) records the nodes and holds; `nowMs` is the caller's clock.
+// The blend time in ms of an animation the legs or the torso take (docs/spec/mp-players.md "Blend times", MP 0x4f9850):
+// `lerpMs` the animation's own `blendtime` (-1 none); `hasNew` false when the part ends with no animation (the torso's
+// end, base 200); the floors 120 / 250 / 170 by the new and the old animation's move speed when the animation has no blend
+// time of its own, and the time left of a stance change.
+int paBlendMs(int lerpMs, bool hasNew, bool newMoves, bool oldMoves, int stanceLeftMs);
+// The weights of the tree's `torso` and `legs` nodes (docs/spec/mp-players.md "The animation tree"): a torso animation
+// playing puts `torso` at 1 and `legs` at 0.01, so the upper body follows the torso animation over any legs animation;
+// none puts `torso` at 0 (its subtree cleared) and `legs` at 1.
+void paTorsoWeights(AnimState& anim, bool torsoPlays, float blendS);
+// Ends the torso's animation (its hold ran out): the torso falls back to the legs' animation over the blend time of a
+// part that ends.
+void paEndTorso(AnimState& anim, AnimLibrary& lib, MpPlayerAnim& st, int64_t nowMs);
+// Plays one command of the player animation script on `anim` (a "multiplayer" tree state): each part on its node with its
+// blend time (paBlendMs; the command's blendMs when a caller set one), a "both" part ending the torso, a torso part holding
+// it for the command's duration (or the animation's length) and taking the upper body (paTorsoWeights). `st` (null when
+// the caller keeps no state) records the nodes and holds; `nowMs` is the caller's clock.
+// The torso's hold (docs/spec/mp-players.md "Events"): while it has more than 49 ms left and the call is not `forced`, a
+// torso part is not played and a "both" part leaves the torso's animation alone. `restart` is an event's command: the
+// animation starts again, and a "both" part that ends the torso holds it for the duration.
 // Returns the command's duration in ms. Shared by World::mpPlayPaCommand and the player shadow body (playershadowbody.h).
-int playPaCommand(AnimState& anim, AnimLibrary& lib, MpPlayerAnim* st, const PaCommand& cmd, bool restart, int64_t nowMs);
+int playPaCommand(AnimState& anim, AnimLibrary& lib, MpPlayerAnim* st, const PaCommand& cmd, bool restart, int64_t nowMs, bool forced = false);
+// What a hold lasts beyond the command's duration (docs/spec/mp-players.md "Events": the timers are set to the duration plus
+// 50 ms, and a part is free again with 49 ms or less left).
+constexpr int kPaHoldPadMs = 50;
+// Whether the move type's step waits with an item: all its parts are torso parts and the torso's hold has more than 49 ms
+// left (the step tries again on every frame).
+bool paTorsoWaits(const PaItem& item, const MpPlayerAnim& st, int64_t nowMs);
 // Whether an event's item may play now: an unforced one is refused while the legs or the torso it plays on are held for more
 // than 49 ms (docs/spec/mp-players.md "Events").
 bool paEventAllowed(const PaItem& item, const MpPlayerAnim& st, int64_t nowMs, bool forced);

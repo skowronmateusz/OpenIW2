@@ -51,6 +51,8 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
         seen.insert(p.client);
         MpClient& cl = mp_->clients[size_t(p.client)];
         if (cl.state == MpClientState::Free || !cl.ent) {
+            if (static const bool at = std::getenv("IW2_ANIM_TRACE") != nullptr; at) // debug: a puppet appears (docs/debug-flags.md)
+                log::tracef("remote", "animtrace t=%lld client=%d puppet created\n", (long long)timeMs(), p.client);
             cl = MpClient{};
             Entity& e = spawnEntity("player");
             e.isPlayer = true;
@@ -105,6 +107,8 @@ void World::mpSetRemotePlayers(const std::vector<RemotePlayer>& players) {
     for (size_t i = 1; i < mp_->clients.size(); ++i) {
         MpClient& cl = mp_->clients[i];
         if (cl.state == MpClientState::Free || seen.count(int(i))) continue;
+        if (static const bool at = std::getenv("IW2_ANIM_TRACE") != nullptr; at) // debug: a puppet goes (docs/debug-flags.md)
+            log::tracef("remote", "animtrace t=%lld client=%zu puppet removed\n", (long long)timeMs(), i);
         if (cl.ent) cl.ent->obj->removed = true;
         cl = MpClient{};
     }

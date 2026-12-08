@@ -65,6 +65,21 @@ STATE COMBAT
 			legs a_left
 		}
 	}
+	idlecr
+	{
+		default
+		{
+			both a_crouch
+			torso t_two
+		}
+	}
+	walkprone
+	{
+		default
+		{
+			legs a_crawl
+		}
+	}
 }
 EVENTS
 fireweapon
@@ -82,12 +97,21 @@ fireweapon
 		torso t_two
 	}
 }
+land
+{
+	default
+	{
+		both a_crouch blendtime 50
+		both a_default
+		legs a_crawl
+	}
+}
 )";
     PlayerAnimScript s;
     std::string err;
     CHECK(s.parse(text, &err));
     if (!err.empty()) std::cerr << err << "\n";
-    CHECK(s.animationCount() == 2 && s.eventCount() == 1);
+    CHECK(s.animationCount() == 4 && s.eventCount() == 2);
     PaContext c;
     c.weaponClass = "pistol";
     CHECK(firstAnim(s.animation("idle", c)) == "a_default"); // hip: the ads item does not hold
@@ -110,7 +134,20 @@ fireweapon
     CHECK(firstAnim(e, &b) == "t_auto_move" && b == PaBody::Torso && e->commands[0].durationMs == 150);
     c.moveType = "idle";
     e = s.event("fireweapon", c);
-    CHECK(e && e->commands.size() == 2 && e->commands[0].blendMs == 10 && e->commands[1].blendMs == -1);
+    CHECK(e && e->commands.size() == 2 && e->commands[0].parts[0].blendMs == 10 && e->commands[1].parts[0].blendMs == -1);
+    // A blend time belongs to its animation, whichever command gives it (docs/spec/mp-players.md "Blend times"), and so do the
+    // stance groups: on the legs of a crouched or a prone move type's block. The parser leaves the command's own blend time unset.
+    c.moveType = "idlecr";
+    const PaItem* cr = s.animation("idlecr", c);
+    const PaItem* land = s.event("land", c);
+    CHECK(cr && cr->commands.size() == 2 && land && land->commands.size() == 3);
+    if (cr && cr->commands.size() == 2 && land && land->commands.size() == 3) {
+        CHECK(cr->commands[0].parts[0].blendMs == 50 && cr->commands[0].parts[0].stance == kPaStanceCrouch && cr->commands[0].blendMs == -1);
+        CHECK(cr->commands[1].parts[0].anim == "t_two" && cr->commands[1].parts[0].stance == 0); // a torso part is in no group
+        CHECK(land->commands[0].parts[0].blendMs == 50 && land->commands[0].parts[0].stance == kPaStanceCrouch);
+        CHECK(land->commands[1].parts[0].blendMs == -1 && land->commands[1].parts[0].stance == 0);
+        CHECK(land->commands[2].parts[0].stance == kPaStanceProne);
+    }
     // Syntax errors are reported with a line.
     PlayerAnimScript bad;
     CHECK(!bad.parse("EVENTS\nfireweapon\n{\n default\n {\n  wobble x\n }\n}\n", &err) && err.find("line 6") != std::string::npos);

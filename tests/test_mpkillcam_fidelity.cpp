@@ -128,11 +128,12 @@ void fights(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds, Totals& 
                 CHECK(std::fabs(v.eye[0] - s.origin[0]) < 0.01f && std::fabs(v.eye[1] - s.origin[1]) < 0.01f);
                 CHECK(v.eye[2] > s.origin[2] + 10.0f && v.eye[2] <= s.origin[2] + 60.01f);
                 CHECK(angleDiff(v.angles[0], s.pitch) < 0.01f && angleDiff(v.angles[1], s.yaw) < 0.01f);
-                CHECK(v.fireCount == s.fireCount && v.ads == s.ads);
                 // The killcam view carries the bot's recorded view state of that frame, whole (weapon state, animation,
                 // aim, bob, velocity, heights). The frame of a spawn carries the cleared record (docs/spec/mp-hud.md "The
-                // recorded view state"): the controller still holds the weapon state of the last life until its next move.
+                // recorded view state"): the controller still holds the weapon state of the last life, its aim too, until
+                // its next move.
                 const bool spawnFrame = ps && s.spawnCount != ps->spawnCount;
+                CHECK(v.fireCount == s.fireCount && v.ads == (spawnFrame ? false : s.ads));
                 if (spawnFrame) {
                     ++spawnFrames;
                     CHECK(v.view == iw2::game::MpViewState{});

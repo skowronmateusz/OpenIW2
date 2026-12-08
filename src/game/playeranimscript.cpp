@@ -101,7 +101,8 @@ public:
                     } else if (w.text == "duration" || w.text == "blendtime") {
                         if (atEnd() || peek().line != line) return fail("missing number", err);
                         const int v = std::atoi(next().text.c_str());
-                        (w.text == "duration" ? cmd.durationMs : cmd.blendMs) = v;
+                        if (w.text == "duration") cmd.durationMs = v;
+                        else if (!cmd.parts.empty()) blend[cmd.parts.back().anim] = v; // of the animation (MP 0x4f81cc)
                     } else if (w.text == "turretanim") {
                         cmd.turretAnim = true;
                     } else if (w.text == "sound") {
@@ -117,6 +118,8 @@ public:
         }
         return expect("}", err);
     }
+
+    std::map<std::string, int> blend; // animation -> its `blendtime`, the last one read
 
 private:
     std::vector<Tok> t_;
@@ -171,6 +174,27 @@ bool PlayerAnimScript::parse(std::string_view text, std::string* error) {
             return ps.fail("text outside a section", error);
         }
     }
+    // What belongs to an animation, not to a command (docs/spec/mp-players.md "Blend times"): its blend time, and the stance
+    // groups of the move types whose blocks play it on the legs (MP 0x4f7eee..0x4f7f13, 0x4f9750, 0x4f97b0).
+    std::map<std::string, unsigned> stance;
+    for (const auto& [moveType, items] : anims_) {
+        const bool crouch = moveType == "idlecr" || moveType == "walkcr" || moveType == "walkcrbk" || moveType == "stumble_crouch_forward" ||
+                            moveType == "stumble_crouch_backward";
+        const bool prone = moveType == "idleprone" || moveType == "walkprone" || moveType == "walkpronebk";
+        if (!crouch && !prone) continue;
+        for (const PaItem& it : items)
+            for (const PaCommand& c : it.commands)
+                for (const PaPart& p : c.parts)
+                    if (p.body != PaBody::Torso) stance[p.anim] |= crouch ? kPaStanceCrouch : kPaStanceProne;
+    }
+    for (auto* blocks : {&anims_, &events_})
+        for (auto& [name, items] : *blocks)
+            for (PaItem& it : items)
+                for (PaCommand& c : it.commands)
+                    for (PaPart& p : c.parts) {
+                        if (const auto b = ps.blend.find(p.anim); b != ps.blend.end()) p.blendMs = b->second;
+                        if (const auto s = stance.find(p.anim); s != stance.end()) p.stance = s->second;
+                    }
     return true;
 }
 
