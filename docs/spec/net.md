@@ -1924,13 +1924,21 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   spectator's own bit.
 - The remote view finds the map entity of a wire number by the same rule, so both sides spawn the map in the same
   order.
-- Turrets late in the map list (openiw2): the rule above has 936 numbers (72..1007) and a map's entity list is longer on some maps
-  (a turret at position 1695 on mp_burgundy). Such a turret gets a free number like a later entity, and its entity state
-  (eType 9) carries its position in the map's entity list in `constantLight`, which a turret does not use (0 when the number
-  follows the rule). The remote view takes the turret of a wire number from that field when the entity state is in the
-  snapshot (the otherEntityNum of a gunner, the view lock entity of the own player state, the source of a turret's bullet and
-  the aim and fire events of the turret itself). Without it the turret was neither aimed nor mounted on the network client
-  (a gunner stood beside the gun). `TODO(spec)`: how the 1.3 server numbers such entities; the field is openiw2's own.
+- Map entities late in the map list (openiw2): the rule above has 936 numbers (72..1007) and a map's entity list is longer on
+  some maps (a turret at position 1695 on mp_burgundy; places up to about 8700 on mp_brecourt). Such an entity gets a free number
+  like a later entity, and its entity state carries its position in the map's entity list in `constantLight`, which map entities
+  do not use (0 when the number follows the rule). This holds for turrets (eType 9) and for script models and script brush
+  models (eType 6). The remote view takes the map entity of a wire number from that field when the entity state is in the
+  snapshot: a turret's otherEntityNum in a gunner, the view lock entity of the own player state, the source of a turret's
+  bullet and the aim and fire events of the turret itself, the entity of a general state, and the entity a bolted script effect
+  names. Without it a turret was neither aimed nor mounted on the network client (a gunner stood beside the gun), and a script
+  model or brush model was not bound to the client's copy of the map entity: the copy stayed hidden and not solid as an
+  entity the server does not send, and a loose model took its place. Measured on all 15 maps with the
+  gametypes dm, tdm, ctf, sd and hq: entities past the numbers occur on mp_brecourt (every gametype, 6 to 12 script models and brush models),
+  mp_burgundy (sd, 8), mp_farmhouse (dm, tdm, ctf, 1) and mp_rhine (sd, 10), and turrets past them on mp_brecourt, mp_burgundy and
+  mp_trainstation; brush triggers and script origins past the numbers are not drawn on the client and need no binding.
+  Tested end to end with a UDP client: tests/test_mpwirerange.cpp (ctest `mpwirerange_e2e`; 64 sent entities past the numbers,
+  none bound before the change). `TODO(spec)`: how the 1.3 server numbers such entities; the field is openiw2's own.
 - The network client draws only what the snapshots carry: the world model, the static models compiled into the map
   (misc_model) and the entities of the current snapshot. A map entity the server does not send (one the gametype
   script deleted, such as the objects of the other gametypes: the sd bombs and their targets, the ctf flags, the hq

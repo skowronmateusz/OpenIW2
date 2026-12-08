@@ -38,19 +38,20 @@ const std::string* cfg(const std::map<int, std::string>& cs, int index) {
     auto it = cs.find(index);
     return it == cs.end() ? nullptr : &it->second;
 }
-// The map turret an entity number stands for. The server numbers a map entity 71 + its place in the map's entity list while that
-// stays in the map range; a turret placed late in a long list (mp_brecourt, mp_burgundy, mp_trainstation) takes a free number
-// instead and says its place in the constantLight of its entity state (docs/spec/net.md section 11, "Turrets late in the map
-// list"). The place of the turret a wire number stands for, 0 when it is none.
-int turretPlaceOfWire(const std::map<int, std::vector<uint8_t>>& entities, int wire) {
+// The map entity an entity number stands for. The server numbers a map entity 71 + its place in the map's entity list while that
+// stays in the map range; one placed late in a long list (mp_brecourt, mp_burgundy, mp_farmhouse, mp_rhine, mp_trainstation) takes
+// a free number instead and says its place in the constantLight of its entity state, which map entities do not otherwise use
+// (docs/spec/net.md section 11, "Map entities late in the map list"). The place of the map entity a wire number stands for, 0 when
+// it is none.
+int mapPlaceOfWire(const std::map<int, std::vector<uint8_t>>& entities, int wire) {
     if (wire < kFirstMapEntity || wire >= 1022) return 0;
-    if (const auto st = entities.find(wire); st != entities.end() && (getI(st->second, 4) & 0xff) == kEtTurret)
+    if (const auto st = entities.find(wire); st != entities.end())
         if (const int place = getI(st->second, 128); place > 0) return place;
     return wire - kFirstMapEntity + 1;
 }
 template <class W> auto* turretByWire(W& w, const std::map<int, std::vector<uint8_t>>& entities, int wire) {
     using E = std::conditional_t<std::is_const_v<W>, const game::Entity, game::Entity>;
-    const int place = turretPlaceOfWire(entities, wire);
+    const int place = mapPlaceOfWire(entities, wire);
     for (const auto& e : w.entities())
         if (place > 0 && e->mapIndex == place && e->turret) return static_cast<E*>(e.get());
     return static_cast<E*>(nullptr);
@@ -123,7 +124,7 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
         rp.legsAnim = getI(es, 204) & 1023; // the server's climb / mantle / jump animation (docs/spec/mp-players.md)
         // On a map turret: eFlags 0x300 and the turret's number in otherEntityNum (lnxded 0x80dfe76..0x80dfe91).
         if (const int other = getI(es, 116) & 1023; (flags & 0x300) && other >= kFirstMapEntity && other < 1022)
-            rp.turretMapIndex = turretPlaceOfWire(b.entities, other);
+            rp.turretMapIndex = mapPlaceOfWire(b.entities, other);
         rp.firing = (flags & kEfFiring) != 0;
         rp.aiming = (flags & kEfAiming) != 0;
         rp.pinged = (flags & int(game::kMpEfPinged)) != 0;
@@ -611,7 +612,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             m.wire = number;
             m.presentOnly = true;
             m.hidden = (getI(es, 8) & kEfHidden) != 0;
-            const int place = turretPlaceOfWire(snap.entities, number);
+            const int place = mapPlaceOfWire(snap.entities, number);
             for (const auto& e : w.entities())
                 if (e->mapIndex > 0 && e->mapIndex == place) {
                     m.mapNumber = e->number;
@@ -629,11 +630,12 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
         } else if (type == kEtGeneral) {
             game::World::RemoteModel m;
             m.wire = number;
-            // A map entity is known by its number (kFirstMapEntity + position in the map's entity list - 1).
+            // A map entity is known by its number (kFirstMapEntity + position in the map's entity list - 1), or by the place its
+            // state names when it is late in the list.
             m.mapNumber = -1;
-            if (number >= kFirstMapEntity)
+            if (const int place = mapPlaceOfWire(snap.entities, number); place > 0)
                 for (const auto& e : w.entities())
-                    if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == number) {
+                    if (e->mapIndex == place) {
                         m.mapNumber = e->number;
                         break;
                     }
@@ -656,8 +658,9 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const int slot = worldSlot(b.wire, self);
             if (const game::Entity* e = slot == 0 ? w.player() : w.mpClientEntity(slot)) entity = e->number;
         } else if (b.wire >= kFirstMapEntity) {
+            const int place = mapPlaceOfWire(snap.entities, b.wire);
             for (const auto& e : w.entities())
-                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == b.wire && !e->obj->removed) entity = e->number;
+                if (place > 0 && e->mapIndex == place && !e->obj->removed) entity = e->number;
         }
         if (entity < 0) entity = w.mpRemoteEntityOfWire(b.wire);
         if (entity < 0 || seenEvents_.count(b.key)) {

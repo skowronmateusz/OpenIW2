@@ -1046,6 +1046,13 @@ if(IW2_TEST_MAIN)
   set_tests_properties(mpturretidle_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 1800)
 endif()
 
+add_executable(test_mpwirerange tests/test_mpwirerange.cpp)
+target_link_libraries(test_mpwirerange PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpwirerange_e2e COMMAND test_mpwirerange)
+  set_tests_properties(mpwirerange_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 900)
+endif()
+
 add_executable(test_mpbotturretview tests/test_mpbotturretview.cpp)
 target_link_libraries(test_mpbotturretview PRIVATE iw2_netgame)
 if(IW2_TEST_MAIN)
