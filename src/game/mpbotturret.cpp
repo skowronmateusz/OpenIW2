@@ -110,6 +110,11 @@ const std::vector<BotTurret>& World::mpBotTurrets() {
 bool World::mpBotTurretDetour(MpBot& b, Entity& self, const Vec3& eye, bool engage, bool unarmed, BotObjective& obj) {
     const int64_t now = timeMs_;
     BotDetour& d = b.detour;
+    // The list is gathered again after a map restart; a detour that names a turret of the old list is dropped.
+    mpBotBuildTurrets();
+    if (d.kind == BotDetour::Turret && (d.turret < 0 || size_t(d.turret) >= bots_->turrets.size() ||
+                                        bots_->turrets[size_t(d.turret)].entity != d.entity))
+        d = {};
     if (b.turretIgnoreUntilMs.size() != bots_->turrets.size()) b.turretIgnoreUntilMs.assign(bots_->turrets.size(), 0);
     if (d.kind == BotDetour::Turret) {
         const BotTurret& t = bots_->turrets[size_t(d.turret)];
