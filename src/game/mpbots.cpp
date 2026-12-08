@@ -355,6 +355,7 @@ void World::mpBotsFrame() {
         }
     }
     for (size_t bi = 0; bi < bots_->bots.size(); ++bi) mpBotFrame(bots_->bots[bi]);
+    mpBotChatterFrame();
     bots_->maxPlansInAFrame = std::max(bots_->maxPlansInAFrame, bots_->plansThisFrame);
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
     bots_->lastFrameUs = us;
@@ -1157,7 +1158,10 @@ void World::mpBotFrame(MpBot& b) {
     b.weaponStatePrev = b.weapon.stateNumber();
     for (const auto& ev : b.weapon.takeEvents()) {
         if (ev.kind == PlayerWeapon::Event::ReloadBegin) {
-            if (!ev.weapon.empty()) cl.animInput.reloaded = true, ++b.stats.reloads;
+            if (!ev.weapon.empty()) {
+                cl.animInput.reloaded = true, ++b.stats.reloads;
+                mpBotChatterReload(b);
+            }
         } else if (ev.kind == PlayerWeapon::Event::StateEvent) {
             mpPushClientEvent(b.client, ev.code, ev.weapon); // reload, rechamber, raise, put away (docs/spec/net.md section 13)
         } else if (ev.kind == PlayerWeapon::Event::MeleeSwing) {

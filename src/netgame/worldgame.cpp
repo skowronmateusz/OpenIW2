@@ -1359,6 +1359,10 @@ WorldGame::Event WorldGame::bulletHitEvent(const game::MpState::BulletHit& h, in
 // "Script sound events"): eType 10 + 0xb3 / 0xb4 at the entity's origin, the sound's index (configstring 590 + index) in eventParm.
 // The alias is registered as a sound configstring here, so its first use reaches the clients with its name.
 void WorldGame::pushEntitySound(const game::MpState::EntitySound& s) {
+    // An optional sound (the bots' chatter, docs/spec/mp-bots.md "Battle chatter") does not take one of the last free sound names.
+    if (s.optional && int(sounds_.names().size()) + kOptionalSoundMargin >= kSoundConfigstringCount &&
+        std::find(sounds_.names().begin(), sounds_.names().end(), s.alias) == sounds_.names().end())
+        return;
     const int index = sounds_.index(s.alias);
     if (index < 0) return;
     Event ev;

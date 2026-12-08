@@ -203,6 +203,7 @@ int botClassIndex(const std::string& c) {
 void World::mpBotOnDamage(Entity& target, Entity* attacker, const std::string& mod, bool died) {
     if (!bots_) return;
     const int tc = mpClientOf(target), ac = attacker ? mpClientOf(*attacker) : -1;
+    if (died) mpBotChatterDeath(target, attacker);
     for (MpBot& b : bots_->bots) {
         if (b.client == ac && ac != tc) {
             const bool grenade = mod.rfind("MOD_GRENADE", 0) == 0;
@@ -316,7 +317,10 @@ void World::mpBotThrowPending(MpBot& b, Entity& self, const Vec3& eye, int cooke
     const MpBot::PendingThrow t = std::exchange(b.throwPending, {});
     clientThrowGrenade(self, t.weapon, eye, Vec3{b.pitch, b.yaw, 0}, Vec3{b.ps.velocity[0], b.ps.velocity[1], b.ps.velocity[2]}, cookedFuseMs);
     if (t.smoke) ++b.stats.smokes;
-    else ++b.stats.grenades;
+    else {
+        ++b.stats.grenades;
+        mpBotChatterRequest(b, BotLine::FragOut, 0, 400);
+    }
 }
 
 } // namespace iw2::game

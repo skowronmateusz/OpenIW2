@@ -11,6 +11,7 @@ Implementation: `src/game/navgen.{h,cpp}` (graph), `src/game/mpbots.{h,cpp}` (co
 `src/game/mpbotsense.cpp` (perception), `src/game/mpbotaim.cpp` (aim and shots), `src/game/mpbotcombat.cpp` (the pure
 decisions, grenades, the damage reaction), `src/game/mpbotitems.cpp` (weapons from the ground, cover),
 `src/game/mpbotturret.cpp` (mounted machine guns), `src/game/mpbotgoals.cpp` (objectives, goal API, weapon classes),
+`src/game/mpbotchatter.cpp` (battle chatter),
 tests in `tests/test_mpbots.cpp`, `tests/test_mpbotcombat.cpp` and `tests/test_mpgametypes.cpp`.
 
 **Design goal.** A bot plays like a person at a keyboard and a mouse. It acts only through what a client's command
@@ -1012,6 +1013,141 @@ The server commands behind them are `iw2_bots`, `iw2_botskill` and `iw2_weapons`
 docs/spec/mp-vote.md "OpenIW2 additions". Code: `MpVote::votingClients` (src/game/mpvote.cpp), `World::mpStepBotCount`,
 `World::mpApplyBotSkill`, `World::mpApplyWeaponList` (src/game/mpvoteworld.cpp). Tests: `mpvote`, `mpvote_world`,
 `mpvote_e2e`.
+
+## Battle chatter
+
+**An OpenIW2 extension.** In the original multiplayer nobody speaks unless a player picks a quick message
+(`maps/mp/gametypes/_quickmessages.gsc`, docs/spec/mp-chat.md "Quick messages"); there is no automatic shout in the MP
+scripts or in the MP game module. The single player squads do call out what happens, and that system is script only
+(`animscripts/battlechatter.gsc`, `animscripts/battlechatter_ai.gsc`), built on `playSound` with a notify
+(docs/spec/sound.md "Battle chatter notify"). The bots reuse its voice lines and its limits; everything else below (which
+events make a bot speak, the caps, the cvar) is our design. Code: `src/game/mpbotchatter.cpp`, the declarations in
+`src/game/mpbots.h`; tests `mpbotchatter` (the decision table, the data, the mixer, lines in a running game),
+`mpbotchatter_budget`, `mpbotchatter_pure`, `mpbotchatter_soak_tdm_e2e`, `mpbotchatter_soak_sd_e2e` and
+`mpbotchatter_net_e2e`.
+
+**What the single player system does (evidence).**
+
+- A speaker's lines are named `<nation>_<voice>_<action>_<type>_<modifier>`: the nation tag is US, UK, RU or GE by the
+  actor's voice (battlechatter.gsc:93-96), the voice is a number 0..3 handed out so that the living speakers of a nation
+  are spread evenly over the voices (battlechatter_ai.gsc:97-131), and the Russians use three of the four
+  (battlechatter.gsc:98-107).
+- An action is a threat (an enemy called out), an inform (what the speaker does or what comes at him), a reaction, a
+  response or an order. After a line of an action its speaker waits 12 s (threat), 6 s (inform) or 1 s (reaction) before
+  the next of that action, and the whole squad waits 8 s (threat), 8 s (inform) or 1 s (reaction); a casualty reaction
+  and a reload report come at most once in 20 s (battlechatter.gsc:179-194).
+- Events wait in a queue with a priority (own grenade 0.9, incoming grenade 0.8, kill confirm 0.6, infantry threat 0.5,
+  casualty 0.5, reload and suppressed 0.2) and a life of 1..3 s after which they are dropped unsaid
+  (battlechatter.gsc:196-230).
+- A speaker says one line at a time, and the lock on its action is released when it has finished or died
+  (battlechatter.gsc:1278-1312).
+- The events the bots take over: a live grenade within 512 units of the player when an actor gets the engine's
+  "grenade danger" notify (battlechatter_ai.gsc:790-812; the notify: docs/spec/ai.md), the speaker's own grenade throw,
+  a reload ("cover me" when the player or another speaker is within 384 units, else the plain report,
+  battlechatter_ai.gsc:977-995), a kill confirmed 1.5 s after the kill (battlechatter_ai.gsc:725-766) and a reaction to a
+  squad mate's death after 1.5 s (battlechatter_ai.gsc:670-723).
+- A threat line may be followed by a compass direction, taken from the yaw of the line from the speaker to the threat
+  relative to the map's north (`getnorthyaw`): eight sectors of 45 degrees, north around yaw 0 and west a quarter turn
+  counter-clockwise (battlechatter.gsc:1796-1830).
+
+**The data in multiplayer.** The lines are rows of `soundaliases/iw_battlechatter2.csv` (channel `voice`, streamed,
+audible from 120 to 2800 units). A multiplayer client loads every alias file and takes the rows whose `loadspec` is
+empty or allows `all_mp` (docs/spec/sound.md); nearly all chatter rows have an empty one, the rest name single player
+levels and are not loaded. A client that does not know an alias plays nothing. Checked against the shipped packs
+(test `mpbotchatter`, with the game data): for the lines below, three voices of every nation have every multiplayer row
+backed by a sound file. The fourth voice has rows without a file (the Russian voice 2 throughout, the British voice 2
+and the American voice 1 for several lines) and is not used; the German voices have no hole and the bots use the first
+three, which keeps the number of sound names down. Holes that remain inside the voices used: no Russian voice has a
+casualty reaction, the British voice 1 has no sniper call (it says the plain one), the Russian voice 1 has no
+south-west (it says no direction then).
+TODO(spec): the coverage is verified for the localisation at hand only; another language's packs may have other holes.
+The test fails on such a pack rather than letting a bot play a line without a file.
+
+**Voices.** A bot's nation is its team's (`game["allies"]` / `game["axis"]`; the team from `pers["team"]`, which also
+holds in dm where the session team is none). Its voice is the one of the nation's three that the fewest bots of that
+nation have, the lowest number on a tie; it keeps it across a round restart.
+
+**Lines.**
+
+| Line | Alias suffix | bot_chatter | When |
+|---|---|---|---|
+| grenade incoming | `inform_incoming_grenade` | 1 | an enemy's frag grenade the bot hears land ("Hearing") within 350 units, after its reaction time (0.5 s at most); one bot per team and grenade; not when the grenade goes off within 300 ms of that |
+| frag out | `inform_attacking_grenade` | 1 | the bot's own frag grenade leaves its hand (not a smoke grenade) |
+| reloading | `inform_reloading_generic` | 1 | the bot starts a reload and an enemy was in sight during the last 5 s |
+| cover me | `inform_reloading_coverme` | 1 | the same in a team game with a living team mate within 384 units |
+| enemy down | `inform_killconfirm_infantry` | 1 | 1.5 s after the bot killed an enemy, if it is still alive in the same life |
+| man down | `reaction_casualty_generic` | 1 | team games: 1.5 s after a team mate (a bot or a player) died, by the nearest living bot of the team within 600 units |
+| enemy spotted | `threat_infantry_generic` | 2 | the bot notices an enemy by sight ("Perception") while it has no enemy in sight |
+| sniper | `threat_infantry_sniper` | 2 | the same when the enemy holds a weapon of the sniper class |
+| suppressed | `inform_suppressed_generic` | 2 | a near miss ("Hearing") while the bot has no enemy in sight |
+
+In mode 2 a spotted line is followed by the compass direction from the bot to the enemy (`direction_relative_<north |
+northwest | ... >`, the sectors of the single player script, `World::northYaw`). A line is two separate sound events
+then. The variant of a line is picked by each client on its own, so the server does not know how long the first part
+lasts; the direction starts at the longest variant's length plus 100 ms. That keeps the two from overlapping at the
+price of a pause of up to about a second between them.
+TODO(spec): the single player script waits for the first sound's end notify; a server that picked the variant itself
+could do the same, but the event carries only the alias.
+
+`bot_chatter` (cvar, read every frame): 0 no chatter, 1 the bots' reports about themselves (the default), 2 also the
+enemy calls. Lines are positional sounds at the speaker; there is no chat text, no head icon and no compass ping.
+
+**Limits.** A line is asked for with a delay and a life; when the delay is over it is said if every rule allows it, tried
+again each frame until its life is over, and dropped then. The delays and lives: the grenade warning as above and
+0.6 s, frag out none and 0.4 s, the reload lines 0.2 s and 0.6 s, enemy down and man down 1.5 s and 1.5 s, the spotted
+lines 0.3 s and 1 s, suppressed 0.4 s and 1 s. A bot has one line waiting; a new one replaces it only with a
+higher priority (grenade incoming 9, frag out 8, enemy down 6, the spotted lines and man down 5, the rest 2: the single
+player values, with the two grenade lines swapped so that a warning wins over a report). The decision is the pure
+function `botChatterDecide`; `botChatterCommit` records the line. "Team" below is the bot's team, in dm all bots together.
+The length of a line is an upper bound per nation and line (`botChatterLineMs`: the longest variant of the voices used,
+rounded up; a spotted line with a direction counts both parts and the gap).
+
+- Not at all: `bot_chatter` 0 or below the line's mode; the game is over or between rounds (`level.mapended` or
+  `level.roundended` set by the gametype, e.g. sd.gsc:1015-1017, tdm.gsc:832-834); the speaker is not alive with session
+  state playing, or has respawned since the line was asked for; the voice has no such line; the server does not know the
+  alias (`soundexists`, a server without the sound packs).
+- One bot: no line before its last one has ended (the upper bound) plus 250 ms, none within 6 s of the start of its last
+  one, the same line (reloading and cover me are one, the two spotted lines are one) not within 20 s. That last wait
+  takes the place of the single player script's 12 s between a speaker's threat lines.
+- One team: a report (every line but spotted and man down) not within 8 s of the team's last report, except the grenade
+  warning; a spotted line not within 8 s of the team's last; reloading / cover me, man down and suppressed not within
+  20 s of the team's last of that kind (which makes the script's 1 s between reactions moot).
+- At most 2 lines of a team run at once, and none while a line of the team runs within 1500 units of the new speaker.
+- No line starts within 600 units of a place where a line (any team) started less than 2 s ago.
+- At most 6 lines of a team start in any 30 s.
+- The direction part is said only if the bot is still alive in the same life, the game still runs and the mode is still 2.
+
+The per-speaker and per-team waits are the single player values; the caps on concurrent lines, the area and the rate are
+ours: a multiplayer team is far larger than a squad, and the clients mix the lines from the shared pool of 10 streamed
+sounds (docs/spec/sound.md), so at most 4 of them are chatter.
+
+**Sound events.** A line is sent the way the script method `playSound` sends one (docs/spec/net.md section 13 "Script
+sound events"): `MpState::entitySounds` gets the alias and the speaker's origin (whole units), the network server makes
+event 0xb3 of it for every client, and the listen server's own player hears it through the same local play the builtin
+makes, with the bot's entity as the slot owner. Each client therefore plays it once. `playSoundAsMaster` (event 0xb4)
+is not used. Chatter sounds are marked optional: the sound names share 255 configstrings (base 590) with everything the
+scripts play, an alias joins them when it is first played, and `WorldGame::pushEntitySound` does not add an optional
+alias once fewer than 32 names would stay free (the line is then not sent; an alias already known is). A nation's bots
+can emit 51 aliases at most (3 voices x 17 lines and directions), 102 for the two nations of a map; the maps precache
+at most 10 sound names, the quick messages are 23 per nation (test `mpbotchatter_budget`: for every map and gametype the
+precached names, both nations' quick messages, the whole chatter set and 48 spare names fit with 32 to spare; at most
+205 of the 255). When the margin is used up all the same, the listen server's own player still hears the line that the
+network clients do not get.
+A round restart builds the game state anew, so nothing accumulates over the rounds.
+
+**No effect on the game.** The chatter draws no random numbers, moves nobody and is heard by no bot: a game with
+`bot_chatter` 0 and the same game with 2 run alike, frame for frame (test `mpbotchatter_pure`).
+
+**Restart and leaving.** The lines and directions waiting and the teams' memory are dropped at a `map_restart`
+(the round restart of sd included); a kicked bot's go with it.
+
+**Killcam.** Script sound events are not part of the killcam archive: a client that watches a killcam gets the live
+events, so it hears a line said now at the place it is said (test `mpbotchatter_net_e2e` pins this).
+TODO(spec): whether the original sends live script sound events to a client in a killcam, and whether the listen
+server's player should hear them there, is not analysed.
+
+Not done: location and landmark calls (the multiplayer maps carry no such trigger data), orders and responses, a
+`bot_chatter_voices` limit.
 
 ## Not done yet (TODO)
 

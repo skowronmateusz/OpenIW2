@@ -68,6 +68,8 @@ public:
     // One of the variants with this name (random), nullptr if unknown.
     const SoundAlias* pick(const std::string& name, std::mt19937& rng) const;
     bool exists(const std::string& name) const;
+    // Every variant with this name (tests, tools), nullptr if unknown.
+    const std::vector<SoundAlias>* variants(const std::string& name) const;
     size_t size() const { return aliases_.size(); }
 
 private:

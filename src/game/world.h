@@ -47,6 +47,8 @@ namespace iw2::game {
 struct BotSystem; // src/game/mpbots.h
 struct MpBot;
 enum class BotCue : int;
+enum class BotLine : int;
+struct BotChatterState;
 struct MpBotStats;
 struct BotStall;
 struct BotObjective;
@@ -698,6 +700,12 @@ public:
     Vec3 mpBotAimPoint(MpBot& b, Entity& enemy); // the point of the seen enemy's body the bot aims at (src/game/mpbotaim.cpp)
     int mpBotFindCover(const Vec3& from, const Vec3& threatEye, int selfEntity); // a graph node near `from` the threat does not see (-1 none)
     void mpBotSetSkill(int client, int skill);
+    // Battle chatter (docs/spec/mp-bots.md "Battle chatter"): the cvar bot_chatter (0..2), what was said (nullptr without
+    // bots), and for tests a line asked for at once as an event of the game would.
+    int mpBotChatterMode() const;
+    const BotChatterState* mpBotChatter() const;
+    void mpBotSay(int client, BotLine line, int sector = -1);
+    void mpBotChatterSetAuto(bool enabled); // test: false = the game's events ask for no lines (mpBotSay still does)
     // The bot controller's cost of the last frame and the most A* plans run in one frame (docs/spec/mp-bots.md "Cost limits").
     struct MpBotCost { double lastUs = 0, maxUs = 0, meanUs = 0; int maxPlans = 0; int64_t frames = 0; };
     MpBotCost mpBotCost() const;
@@ -2439,6 +2447,16 @@ private:
     bool mpBotGrenade(MpBot& b, Entity& self, const Vec3& eye, bool smoke, const Vec3& target);
     std::string mpBotGrenadeWeapon(Entity& self, bool smoke);
     void mpBotThrowPending(MpBot& b, Entity& self, const Vec3& eye, int cookedFuseMs);
+    // Battle chatter (docs/spec/mp-bots.md "Battle chatter", src/game/mpbotchatter.cpp)
+    void mpBotChatterFrame();
+    void mpBotChatterRequest(MpBot& b, BotLine line, int delayMs, int lifeMs, int sector = -1, bool fromGame = true);
+    int mpBotChatterTeam(const MpBot& b) const;
+    void mpBotChatterGrenade(MpBot& b, const Entity& grenade, int reactMs);
+    void mpBotChatterReload(MpBot& b);
+    void mpBotChatterSpotted(MpBot& b, const Entity& enemy, const Vec3& at);
+    void mpBotChatterDeath(Entity& victim, Entity* attacker);
+    void mpBotChatterReset();
+    void mpBotChatterEmit(const Entity& speaker, const std::string& alias);
     void registerMpBuiltins();
     std::vector<std::string> mpDuplicateBuiltins_;
     void registerMpGametypeBuiltins(); // src/game/mpgametypes.cpp

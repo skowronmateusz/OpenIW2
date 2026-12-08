@@ -169,6 +169,7 @@ void World::mpBotGrenadeNoise(Entity& grenade, const Vec3& at, bool exploded) {
                 b.dangerEnt = grenade.number;
                 b.dangerFromMs = timeMs_ + react + int(nextRand() % 150);
                 b.dangerUntilMs = g.explodeMs + 100;
+                if (b.client != tc && d <= 350.0f) mpBotChatterGrenade(b, grenade, react);
             }
             if (!known || b.client == tc || b.enemyVisible) continue; // in a fight it does not turn to the thrower
             if (b.alert.valid && b.alert.entity == thrower->number && timeMs_ < b.alert.atMs) continue; // one throw, one cue
@@ -209,6 +210,7 @@ void World::mpBotBulletPassed(Entity& shooter, const Vec3& start, const Vec3& en
         if (b.alert.valid && b.alert.entity == shooter.number && timeMs_ < b.alert.atMs) continue;
         const float err = cueAngle(uint32_t(nextRand()), 12.0f + float(3 - b.skill) * 4.3f), sc = cueScale(uint32_t(nextRand()), 0.3f);
         const Vec3 believed = botHeardPosition(b.ps.origin, v3(shooter.obj->get("origin")), err, sc);
+        if (!b.enemyVisible) mpBotChatterRequest(b, BotLine::Suppressed, 400, 1000);
         mpBotAlert(b, shooter.number, believed, 120 + int(float(botSkill(b.skill).reactionMs) * b.trait.reaction * 0.5f), BotCue::NearMiss);
     }
 }
@@ -349,6 +351,7 @@ Entity* World::mpBotSense(MpBot& b, Entity& self, const Vec3& eye, const std::st
             if (b.notice[c] < 1.0f) continue;
             b.notice[c] = 1.0f;
             ++b.stats.acquired;
+            if (!b.enemyVisible) mpBotChatterSpotted(b, *t, to);
             if (ecc > 1.0f) ++b.stats.acquiredOutsideView; // cannot happen: the measure of the old model
         }
         b.noticeSeenMs[c] = now;

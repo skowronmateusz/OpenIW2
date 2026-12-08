@@ -133,7 +133,7 @@ add_library(iw2_game
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/actorslide.cpp
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/friendlychain.cpp src/game/friendlychainworld.cpp src/game/grenadehint.cpp
   src/game/actorpath.cpp src/game/actorfollow.cpp src/game/badplace.cpp src/game/spawnchecks.cpp src/game/softlock.cpp src/game/firemonitor.cpp src/game/inventorydiff.cpp src/game/grenades.cpp src/game/actorgrenade.cpp src/game/actorevents.cpp
-  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/killcamfx.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpvote.cpp src/game/mpvoteworld.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
+  src/game/mpgame.cpp src/game/mpkillcam.cpp src/game/killcamfx.cpp src/game/maprotation.cpp src/game/mphud.cpp src/game/mpchat.cpp src/game/mpvote.cpp src/game/mpvoteworld.cpp src/game/mpscoreboard.cpp src/game/mpspectate.cpp src/game/mpgametypes.cpp src/game/mpbots.cpp src/game/mpbotcombat.cpp src/game/mpbotchatter.cpp src/game/mpbotgoals.cpp src/game/mpbotitems.cpp src/game/mpbotturret.cpp src/game/mpbotsense.cpp src/game/mpbotaim.cpp src/game/mpplayers.cpp src/game/bytedirs.cpp src/game/playershadowbody.cpp src/game/playerlean.cpp src/game/playeranimscript.cpp src/game/navgen.cpp src/game/watersim.cpp src/game/clientinput.cpp src/game/profilekeys.cpp src/game/playeractions.cpp src/game/playeruse.cpp
   src/game/mpremote.cpp src/game/prone.cpp src/game/proneworld.cpp src/game/savestate.cpp src/game/actorfacing.cpp src/game/actorpredict.cpp src/game/rebake.cpp)
 target_include_directories(iw2_game PUBLIC src)
 target_link_libraries(iw2_game PUBLIC iw2_fs iw2_script iw2_assets iw2_ui ZLIB::ZLIB)
@@ -1362,6 +1362,30 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   endforeach()
 else()
   add_test(NAME mpbotcombat COMMAND test_mpbotcombat)
+endif()
+
+# Battle chatter of the bots (docs/spec/mp-bots.md "Battle chatter"): the decision table; with the game data the aliases and
+# their sound files, the mixer, lines in a running game, the sound name budget of every map and gametype, and the limits
+# over ten game minutes of 31 bots (tdm, sd).
+add_executable(test_mpbotchatter tests/test_mpbotchatter.cpp)
+target_link_libraries(test_mpbotchatter PRIVATE iw2_netgame iw2_audio)
+add_test(NAME mpbotchatter COMMAND test_mpbotchatter)
+add_executable(test_mpbotchatter_net tests/test_mpbotchatter_net.cpp)
+target_link_libraries(test_mpbotchatter_net PRIVATE iw2_netgame)
+if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
+  set(_chatenv "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache")
+  set_tests_properties(mpbotchatter PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 600)
+  add_test(NAME mpbotchatter_budget COMMAND test_mpbotchatter budget)
+  set_tests_properties(mpbotchatter_budget PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 900)
+  add_test(NAME mpbotchatter_pure COMMAND test_mpbotchatter pure)
+  set_tests_properties(mpbotchatter_pure PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 900)
+  add_test(NAME mpbotchatter_soak_tdm_e2e COMMAND test_mpbotchatter soak tdm)
+  set_tests_properties(mpbotchatter_soak_tdm_e2e PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 1800)
+  add_test(NAME mpbotchatter_soak_sd_e2e COMMAND test_mpbotchatter soak sd)
+  set_tests_properties(mpbotchatter_soak_sd_e2e PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 1800)
+  # A line over the network: every client plays it once, the listen host once; the sound name margin; a client in a killcam.
+  add_test(NAME mpbotchatter_net_e2e COMMAND test_mpbotchatter_net)
+  set_tests_properties(mpbotchatter_net_e2e PROPERTIES ENVIRONMENT "${_chatenv}" TIMEOUT 600)
 endif()
 
 add_executable(test_mpdrop tests/test_mpdrop.cpp)

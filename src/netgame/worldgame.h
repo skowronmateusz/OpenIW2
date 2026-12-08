@@ -42,6 +42,7 @@ constexpr int kStringConfigstrings = 1311;    // localized strings: base 1310, 2
 constexpr int kMaterialConfigstrings = 1567;
 constexpr int kSoundConfigstrings = 591;      // sounds: base 590, 255 names
 constexpr int kSoundConfigstringCount = 255;
+constexpr int kOptionalSoundMargin = 32;      // sound names an optional script sound (MpState::EntitySound::optional) leaves free
 constexpr int kHintConfigstrings = 1278;      // hint strings: base 1278, index 0 used (observed), 32 names
 constexpr int kHintConfigstringCount = 32;
 constexpr int kDvarNameConfigstrings = 142;   // server-info / synced dvar names, their values at +96

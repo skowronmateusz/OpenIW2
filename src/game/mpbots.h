@@ -210,6 +210,81 @@ inline int botCueUrgency(BotCue c) {
     }
 }
 
+// Battle chatter (docs/spec/mp-bots.md "Battle chatter"): the bots call out what they do and see with the voice lines of the
+// single player squads. An OpenIW2 extension.
+enum class BotLine : int { GrenadeIncoming, FragOut, Reloading, CoverMe, EnemyDown, ManDown, Spotted, SpottedSniper, Suppressed, Count };
+enum class BotNation : int { None = -1, American, British, Russian, German, Count };
+BotNation botNationOf(const std::string& name);  // american, british, russian, german (game["allies"] / game["axis"])
+const char* botLineName(BotLine line);            // for tests and the debug text
+int botLineMode(BotLine line);                    // the lowest bot_chatter value that allows the line (1 or 2)
+int botLinePriority(BotLine line);                // a pending line gives way to one of a higher priority
+// The voices a nation's bots speak with (three of the four the data has: the ones with a full set of lines).
+const std::vector<int>& botChatterVoices(BotNation nation);
+// The sound alias of a line ("" when that voice has no such line), and of the compass direction that may follow a
+// Spotted line (sector 0 north, 1 north-west, 2 west .. 7 north-east; "" when the voice lacks it).
+std::string botChatterAlias(BotNation nation, int voice, BotLine line);
+std::string botChatterDirectionAlias(BotNation nation, int voice, int sector);
+// Every alias the bots of a nation can emit (the sound configstring budget).
+std::vector<std::string> botChatterAliases(BotNation nation);
+// An upper bound of how long a line of that nation lasts, whatever variant a client picks (ms; 0: no such line), and the
+// same for its compass directions.
+int botChatterLineMs(BotNation nation, BotLine line);
+int botChatterDirectionMs(BotNation nation);
+// The compass sector (0 north, counter-clockwise in steps of 45 degrees) of the direction `yawDeg` on a map whose north
+// lies at `northYawDeg`.
+int botCompassSector(float yawDeg, float northYawDeg);
+
+// The limits (ms, units).
+constexpr int kChatterSelfGapMs = 6000;        // a bot's next line starts no sooner after its last one ended
+constexpr int kChatterTeamInformMs = 8000;     // between two report lines of a team
+constexpr int kChatterTeamThreatMs = 8000;     // between two Spotted lines of a team
+constexpr int kChatterTeamLineMs = 20000;      // between two Reloading / CoverMe, two ManDown and two Suppressed lines of a team
+constexpr int kChatterSameLineMs = 20000;      // a bot does not repeat a line sooner (Reloading / CoverMe are one line, the two Spotted lines one)
+constexpr int kChatterTeamVoices = 2;          // lines of one team running at once
+constexpr float kChatterTeamNear = 1500.0f;    // ... and none of them within this distance of the new speaker
+constexpr float kChatterAreaDist = 600.0f;     // no line starts within this distance of a line (any team) that started
+constexpr int kChatterAreaMs = 2000;           // ... less than this long ago
+constexpr int kChatterRateWindowMs = 30000;    // at most kChatterRateLines lines of a team start within this window
+constexpr int kChatterRateLines = 6;
+constexpr int kChatterPartGapMs = 100;         // between a Spotted line's end (upper bound) and its direction
+
+// One line spoken (BotChatterState::recent, the log).
+struct BotChatterSpeech {
+    int client = -1;
+    int team = 0;                 // 0 none (dm: every bot), 1 axis, 2 allies
+    BotLine line = BotLine::Count;
+    script::Vec3 pos{};
+    int64_t startMs = 0, endMs = 0; // endMs: the upper bound of its end (with the direction, when one follows)
+    std::string alias;
+    int sector = -1;              // the compass direction that follows (-1 none)
+};
+// What a bot remembers of its own lines.
+struct BotChatterSelf {
+    int64_t startMs = -1000000;      // its last line began
+    int64_t busyUntilMs = -1000000;  // ... and is over (upper bound)
+    int64_t lineMs[int(BotLine::Count)] = {-1000000, -1000000, -1000000, -1000000, -1000000, -1000000, -1000000, -1000000, -1000000};
+};
+// What the bots together remember.
+struct BotChatterState {
+    std::vector<BotChatterSpeech> recent; // the lines of the last kChatterRateWindowMs (and those still running)
+    std::vector<BotChatterSpeech> log;    // every line and direction, for tests and measurement (at most 8192)
+    int64_t lines = 0, refusedNoRoom = 0;
+};
+struct BotChatterIn {
+    int mode = 1;                 // bot_chatter
+    bool gameOn = true;           // the game runs: no intermission, no round that has ended
+    bool speakerPlaying = true;   // the speaker is alive in the game (session state playing)
+    int client = -1, team = 0;
+    script::Vec3 pos{};
+    int64_t now = 0;
+    BotLine line = BotLine::Count;
+    int lengthMs = 0;             // upper bound of the line's length (with the direction)
+};
+enum class BotChatterVerdict { Speak, Off, GameOver, NotPlaying, NoLine, SelfBusy, SelfCooldown, TeamCooldown, TeamBusy, AreaBusy, RateCap };
+BotChatterVerdict botChatterDecide(const BotChatterIn& in, const BotChatterSelf& self, const BotChatterState& st);
+// Records a line that botChatterDecide allowed.
+void botChatterCommit(const BotChatterIn& in, BotChatterSelf& self, BotChatterState& st, const std::string& alias = {}, int sector = -1);
+
 // Per-bot counters for tests and the debug overlay.
 struct MpBotStats {
     // shots: hand weapon shots (a shotgun blast is one); hits: those of them that hit an enemy (any pellet, any pass).
@@ -478,6 +553,25 @@ struct MpBot {
     bool wasDefenceless = false;
     std::string lastSlots;
     int lastRounds = 0;
+    // Battle chatter (docs/spec/mp-bots.md "Battle chatter")
+    struct Chatter {
+        BotNation nation = BotNation::None;
+        int voice = -1;
+        BotChatterSelf self;
+        struct Pending {          // the line the bot is about to say
+            bool valid = false;
+            BotLine line = BotLine::Count;
+            int64_t dueMs = 0, expireMs = 0;
+            int spawnCount = 0;   // of the life it belongs to
+            int sector = -1;      // Spotted: the compass direction to add
+        } pending;
+        struct Direction {        // the second part of a Spotted line under way
+            bool valid = false;
+            std::string alias;
+            int64_t dueMs = 0;
+            int spawnCount = 0;
+        } direction;
+    } chatter;
     std::vector<int> badStarts; // start nodes the bot got stuck on the way to here (cleared after 64 units) // the last time the bot was on the graph or fighting
 };
 
@@ -573,6 +667,10 @@ struct BotSystem {
     std::vector<BotStall> stalls; // finished spells, at most 65536
     int64_t walkMs = 0;           // time all bots together wanted to walk (not fighting, not on a traversal)
     double lastFrameUs = 0, maxFrameUs = 0, sumFrameUs = 0;
+    BotChatterState chatter;      // docs/spec/mp-bots.md "Battle chatter"
+    bool chatterAuto = true;      // the game's events ask for lines (tests turn it off: World::mpBotChatterSetAuto)
+    struct ChatterGrenade { int entity = -1, team = 0; int64_t untilMs = 0; };
+    std::vector<ChatterGrenade> chatterGrenades; // grenades a team has a call pending or made for
 };
 
 // Whether a team mate presses into the bot (docs/spec/mp-bots.md "Giving way"): it stands within 44 units (flat, heights

@@ -1,0 +1,374 @@
+// End to end, headless (docs/spec/mp-bots.md "Battle chatter", docs/spec/net.md section 13 "Script sound events"): a bot's line
+// on a server with network clients. The line is a script sound event (a temporary event entity, event 0xb3) in every client's
+// snapshots: each client's front end plays the alias once at the speaker's place, and the server's own World plays it once (the
+// listen host's ears). An enemy call with a direction is two events, the second after the first one's bound. With bot_chatter 0
+// nothing is sent. A client that watches a killcam gets the live event (pinned: script sounds are not part of the archive). The
+// alias takes a sound configstring when it is first said, but not one of the last 32. Listen and dedicated server. Needs IW2_MAIN.
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "fs/vfs.h"
+#include "game/mpbots.h"
+#include "game/world.h"
+#include "net/gameclient.h"
+#include "net/server.h"
+#include "netgame/netmove.h"
+#include "netgame/remoteview.h"
+#include "netgame/worldgame.h"
+
+namespace {
+
+int failures = 0;
+#define CHECK(cond)                                                                 \
+    do {                                                                            \
+        if (!(cond)) {                                                              \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #cond "\n"; \
+            ++failures;                                                             \
+        }                                                                           \
+    } while (0)
+
+using namespace iw2;
+using game::BotLine;
+using game::Entity;
+using game::World;
+using script::Value;
+
+constexpr const char* kMap = "mp_toujane";
+
+game::Vec3 origin(const Entity* e) { return e ? e->obj->get("origin").asVector() : game::Vec3{0, 0, 0}; }
+
+struct Heard {
+    int64_t ms = 0;
+    std::string alias;
+    bool positional = false;
+    game::Vec3 at{};
+};
+
+// A bot's voice line (<nation>_<voice>_...): the worlds play other sounds too (steps, a spawn).
+bool isVoice(const std::string& alias) { return alias.size() > 5 && alias[2] == '_' && alias[4] == '_' && alias[3] >= '0' && alias[3] <= '3'; }
+
+struct Client {
+    std::unique_ptr<net::GameClient> net;
+    std::unique_ptr<World> view;
+    netgame::RemoteView rv;
+    std::vector<Heard> heard;
+    int self = -1;
+};
+
+struct Game {
+    World host;
+    netgame::WorldGame game;
+    net::Server server;
+    std::vector<std::unique_ptr<Client>> clients;
+    std::vector<Heard> hostHeard;
+    std::vector<int> bots;
+    int64_t now = 1000;
+    fs::Vfs& vfs;
+
+    // `fillers`: sound names the level has precached before the game starts (the configstring budget).
+    Game(fs::Vfs& v, bool listen, int fillers = 0) : host(v, kMap, true), game(nullptr, "", "", 7, 12), server(game, 5), vfs(v) {
+        host.vm().setLoopGuardIterations(200000u);
+        host.cvars["mapname"] = kMap;
+        if (!listen) host.mpSetDedicated();
+        host.mpStart("tdm");
+        (void)host.mpNav();
+        if (listen) {
+            const int local = host.mpConnect("host");
+            host.mpBegin(local);
+            host.frame();
+            host.mpAutoJoin(local, {}, "axis");
+        }
+        host.playSound = [this](const std::string& alias, const game::Vec3* at, float*, int) {
+            if (isVoice(alias)) hostHeard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
+            return 0;
+        };
+        for (int i = 0; i < fillers; ++i) host.noteSound("chatter_test_filler_" + std::to_string(i));
+        game.setWorld(&host, kMap, "tdm", 7);
+        game.worldOwnedByHost = true;
+        server.serverId = 7;
+        game.sendCommand = [this](int slot, const std::string& text) { server.sendServerCommand(slot, text); };
+        server.info().mapname = kMap;
+        server.info().gametype = "tdm";
+    }
+    int connect(const std::string& name) {
+        auto c = std::make_unique<Client>();
+        c->net = std::make_unique<net::GameClient>();
+        c->net->name = name;
+        net::NetAddress a;
+        net::NetAddress::parse("127.0.0.1:" + std::to_string(server.port()), a, 28960);
+        c->net->connect(a, now);
+        clients.push_back(std::move(c));
+        Client& cl = *clients.back();
+        for (int i = 0; i < 200 && cl.net->state() != net::ClientState::Active; ++i) frame();
+        if (cl.net->state() != net::ClientState::Active) return -1;
+        cl.self = cl.net->clientNum;
+        cl.view = std::make_unique<World>(vfs, kMap, true);
+        cl.view->mpStartRemote();
+        Client* p = &cl;
+        cl.view->playSound = [this, p](const std::string& alias, const game::Vec3* at, float*, int) {
+            if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}});
+            return 0;
+        };
+        return cl.self;
+    }
+    void frame() {
+        for (auto& c : clients) {
+            c->net->poll(now, 1);
+            if (c->net->state() >= net::ClientState::Primed) {
+                const net::UserCmd v = netgame::makeUserCmd(int(now), 0, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+                const net::ClientSnapshot* ls = c->net->latest();
+                c->net->sendCommand(ls ? netgame::viewCommand(v, ls->ps) : v, now);
+            }
+            (void)c->net->takeServerCommands();
+        }
+        server.poll(now, 0);
+        host.frame();
+        server.poll(now, 0);
+        for (auto& c : clients)
+            if (c->view && c->net->latest() && c->net->latest()->valid)
+                c->rv.apply(*c->view, *c->net->latest(), c->net->configstrings, c->self, c->view->timeMs());
+        now += 50;
+    }
+    void run(int frames) {
+        for (int i = 0; i < frames; ++i) frame();
+    }
+    bool botPlaying(int c) {
+        Entity* e = host.mpClientEntity(c);
+        return e && e->obj->get("sessionstate").toString() == "playing";
+    }
+    // Two bots that do not fight (nothing is said on its own), both in the game.
+    bool addBots() {
+        for (int i = 0; i < 2; ++i) {
+            const int c = host.mpAddBot();
+            if (c < 0) return false;
+            bots.push_back(c);
+            host.mpBotSetCombat(c, false);
+            frame();
+        }
+        for (int i = 0; i < 400 && !(botPlaying(bots[0]) && botPlaying(bots[1])); ++i) frame();
+        return botPlaying(bots[0]) && botPlaying(bots[1]);
+    }
+    void clearHeard() {
+        for (auto& c : clients) c->heard.clear();
+        hostHeard.clear();
+    }
+    int soundNames(const std::string* find = nullptr, bool* found = nullptr) {
+        int n = 0;
+        for (const auto& [i, s] : game.configstrings())
+            if (i >= netgame::kSoundConfigstrings && i < netgame::kSoundConfigstrings + netgame::kSoundConfigstringCount && !s.empty()) {
+                ++n;
+                if (find && found && s == *find) *found = true;
+            }
+        return n;
+    }
+};
+
+bool inGamestate(const Client& c, const std::string& alias) {
+    for (int i = 0; i < netgame::kSoundConfigstringCount; ++i) {
+        const auto it = c.net->configstrings.find(netgame::kSoundConfigstrings + i);
+        if (it != c.net->configstrings.end() && it->second == alias) return true;
+    }
+    return false;
+}
+
+std::string aliasOf(World& w, int bot, BotLine line) {
+    const game::MpBot* b = w.mpBot(bot);
+    return b ? game::botChatterAlias(b->chatter.nation, b->chatter.voice, line) : std::string();
+}
+
+void startKillcam(Entity& victim, Entity& killer, float seconds) {
+    victim.obj->set("sessionstate", Value("spectator"));
+    victim.obj->set("spectatorclient", Value(int32_t(killer.number)));
+    victim.obj->set("archivetime", Value(seconds));
+}
+void endKillcam(Entity& victim) {
+    victim.obj->set("spectatorclient", Value(int32_t(-1)));
+    victim.obj->set("archivetime", Value(0.0f));
+}
+
+void run(fs::Vfs& vfs, bool listen) {
+    const char* label = listen ? "listen" : "dedicated";
+    std::cout << "-- " << label << "\n";
+    Game g(vfs, listen);
+    if (!g.server.open(0)) {
+        std::cerr << "cannot open a UDP port\n";
+        ++failures;
+        return;
+    }
+    const int a = g.connect("alpha"), d = g.connect("delta");
+    CHECK(a >= 0 && d >= 0);
+    if (a < 0 || d < 0) return;
+    g.host.mpAutoJoin(a, {}, "axis");
+    g.host.mpAutoJoin(d, {}, "allies");
+    CHECK(g.addBots());
+    if (g.bots.size() != 2) return;
+    g.run(60);
+    const int b0 = g.bots[0], b1 = g.bots[1];
+
+    // A line: every client plays it once at the speaker's (whole unit) place, the server's own World once.
+    g.clearHeard();
+    const game::Vec3 at = origin(g.host.mpClientEntity(b0));
+    g.host.mpBotSay(b0, BotLine::FragOut);
+    g.run(12);
+    const std::string alias = aliasOf(g.host, b0, BotLine::FragOut);
+    CHECK(!alias.empty());
+    for (size_t i = 0; i < g.clients.size(); ++i) {
+        const auto& h = g.clients[i]->heard;
+        std::cout << label << ": client " << i << " heard " << h.size() << (h.empty() ? "" : " " + h[0].alias) << "\n";
+        CHECK(h.size() == 1);
+        if (h.size() != 1) continue;
+        CHECK(h[0].alias == alias);
+        CHECK(h[0].positional);
+        CHECK(std::fabs(h[0].at[0] - std::trunc(at[0])) < 24.0f && std::fabs(h[0].at[1] - std::trunc(at[1])) < 24.0f && std::fabs(h[0].at[2] - std::trunc(at[2])) < 24.0f);
+        CHECK(h[0].at[0] == std::trunc(h[0].at[0]));
+        CHECK(inGamestate(*g.clients[i], alias)); // the name came with the event
+    }
+    CHECK(g.hostHeard.size() == 1);
+    if (g.hostHeard.size() == 1) CHECK(g.hostHeard[0].alias == alias && g.hostHeard[0].positional);
+    // Nothing more follows (the event lives for several snapshots; it is played once).
+    g.run(60);
+    for (const auto& c : g.clients) CHECK(c->heard.size() == 1);
+    CHECK(g.hostHeard.size() == 1);
+
+    // An enemy call with its direction (bot_chatter 2): two sounds, the direction after the first part's bound, once each.
+    g.host.mpBotChatterSetAuto(false); // only the lines the test asks for (with bot_chatter 2 the bots call out each other)
+    g.host.cvars["bot_chatter"] = "2";
+    g.run(200);
+    g.clearHeard();
+    g.host.mpBotSay(b1, BotLine::Spotted, 2);
+    g.run(80);
+    const game::MpBot* bot1 = g.host.mpBot(b1);
+    CHECK(bot1 != nullptr);
+    if (!bot1) return;
+    const std::string first = game::botChatterAlias(bot1->chatter.nation, bot1->chatter.voice, BotLine::Spotted);
+    const std::string second = game::botChatterDirectionAlias(bot1->chatter.nation, bot1->chatter.voice, 2);
+    const int firstMs = game::botChatterLineMs(bot1->chatter.nation, BotLine::Spotted);
+    CHECK(!first.empty() && !second.empty());
+    auto twoParts = [&](const std::vector<Heard>& h, const char* who) {
+        std::cout << label << ": " << who << " heard " << h.size() << " part(s)\n";
+        CHECK(h.size() == 2);
+        if (h.size() != 2) return;
+        CHECK(h[0].alias == first && h[1].alias == second);
+        CHECK(h[1].ms - h[0].ms >= firstMs && h[1].ms - h[0].ms <= firstMs + game::kChatterPartGapMs + 150);
+    };
+    for (const auto& c : g.clients) twoParts(c->heard, "a client");
+    twoParts(g.hostHeard, "the host");
+
+    // bot_chatter 0: nothing is sent, nothing is played.
+    g.host.cvars["bot_chatter"] = "0";
+    g.run(200);
+    g.clearHeard();
+    g.host.mpBotSay(b0, BotLine::FragOut);
+    g.host.mpBotSay(b1, BotLine::EnemyDown);
+    g.run(40);
+    for (const auto& c : g.clients) CHECK(c->heard.empty());
+    CHECK(g.hostHeard.empty());
+    g.host.cvars["bot_chatter"] = "1";
+
+    // A client in a killcam: the line said now reaches it as it reaches everybody (script sound events are not archived), once.
+    Entity* alpha = g.host.mpClientEntity(a);
+    Entity* killer = g.host.mpClientEntity(b1);
+    CHECK(alpha && killer);
+    if (!alpha || !killer) return;
+    {
+        script::Thread t;
+        std::vector<Value> args{Value(true)};
+        script::CallContext c{g.host.vm(), t, Value(), std::span<Value>(args)};
+        g.host.vm().builtin("setarchive")(c); // the frame archive the killcam replays from
+    }
+    g.run(80);
+    g.clearHeard();
+    startKillcam(*alpha, *killer, 2.0f);
+    g.run(10);
+    CHECK(g.clients[0]->view->mpKillcamShownMs(1000000) > 0); // its front end shows the replay (the time shown, -1 outside one)
+    CHECK(g.clients[1]->view->mpKillcamShownMs(1000000) == -1);
+    g.clearHeard();
+    g.host.mpBotSay(b0, BotLine::EnemyDown);
+    g.run(30);
+    const std::string down = aliasOf(g.host, b0, BotLine::EnemyDown);
+    for (size_t i = 0; i < g.clients.size(); ++i) {
+        std::cout << label << ": client " << i << (i == 0 ? " (in the killcam)" : "") << " heard " << g.clients[i]->heard.size() << "\n";
+        CHECK(g.clients[i]->heard.size() == 1);
+        if (g.clients[i]->heard.size() == 1) CHECK(g.clients[i]->heard[0].alias == down);
+    }
+    endKillcam(*alpha);
+    g.run(40);
+    for (const auto& c : g.clients) CHECK(c->heard.size() == 1); // and it is not played again after the killcam
+}
+
+// The sound names: a line's alias is added when first said while 32 names stay free after it, and not beyond that; an alias
+// already known is still sent.
+void budget(fs::Vfs& vfs) {
+    std::cout << "-- sound names\n";
+    int own = 0;
+    {
+        Game probe(vfs, false);
+        if (!probe.server.open(0)) return;
+        CHECK(probe.connect("alpha") >= 0);
+        CHECK(probe.addBots());
+        probe.run(60);
+        own = probe.soundNames();
+    }
+    const int limit = netgame::kSoundConfigstringCount - netgame::kOptionalSoundMargin; // 223 names at most with a new chatter alias
+    Game g(vfs, false, limit - 1 - own);
+    if (!g.server.open(0)) {
+        ++failures;
+        return;
+    }
+    const int a = g.connect("alpha");
+    CHECK(a >= 0);
+    if (a < 0) return;
+    g.host.mpAutoJoin(a, {}, "axis");
+    CHECK(g.addBots());
+    if (g.bots.size() != 2) return;
+    g.run(60);
+    std::cout << "sound names: " << own << " of the level, " << g.soundNames() << " with the fillers\n";
+    CHECK(g.soundNames() == limit - 1);
+    // The last name the margin allows.
+    g.clearHeard();
+    g.host.mpBotSay(g.bots[0], BotLine::FragOut);
+    g.run(12);
+    const std::string first = aliasOf(g.host, g.bots[0], BotLine::FragOut);
+    bool known = false;
+    CHECK(g.soundNames(&first, &known) == limit && known);
+    CHECK(g.clients[0]->heard.size() == 1);
+    // The next new alias is not sent: no name, no event, no overflow. The server's own World still plays it.
+    g.run(200); // past the team's wait, should the two bots be of one team
+    g.clearHeard();
+    g.host.mpBotSay(g.bots[1], BotLine::EnemyDown);
+    g.run(12);
+    const std::string refused = aliasOf(g.host, g.bots[1], BotLine::EnemyDown);
+    known = false;
+    CHECK(g.soundNames(&refused, &known) == limit && !known);
+    CHECK(g.clients[0]->heard.empty());
+    CHECK(g.hostHeard.size() == 1);
+    // The alias that has its name is sent as before.
+    g.run(500);
+    g.clearHeard();
+    g.host.mpBotSay(g.bots[0], BotLine::FragOut);
+    g.run(12);
+    CHECK(g.clients[0]->heard.size() == 1);
+    if (g.clients[0]->heard.size() == 1) CHECK(g.clients[0]->heard[0].alias == first);
+    CHECK(g.soundNames() == limit);
+}
+
+} // namespace
+
+int main() {
+    const char* main = std::getenv("IW2_MAIN");
+    if (!main) {
+        std::cout << "IW2_MAIN not set, skipped\n";
+        return 0;
+    }
+    fs::Vfs vfs;
+    vfs.mountDirectory(main);
+    run(vfs, true);
+    run(vfs, false);
+    budget(vfs);
+    return failures ? 1 : 0;
+}

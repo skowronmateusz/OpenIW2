@@ -287,6 +287,9 @@ and test_savestate, whose scripts print with `println` and set developer_script 
     class, a nation without a weapon). Pistols are always given by `_weapons.gsc`.
   - cvar `bot_weaponclass` (a class, `any` or empty): the class the bots pick from the allowed weapons (else any
     allowed weapon); per bot `botSetWeaponClass`.
+  - cvar `bot_chatter` (0, 1 or 2, default 1, read every frame): the bots' battle chatter (docs/spec/mp-bots.md "Battle
+    chatter"). 0 none; 1 the bots report what they do and what comes at them (grenade incoming, frag out, reloading /
+    cover me, enemy down, man down); 2 also enemy calls with a compass direction and "suppressed".
   - iw2game `--mp-classes rifle,smg` sets `iw2_weaponclasses` (unchecked; iw2server `--weapons` validates).
 
 ## Menu debug helpers (iw2view --menu)

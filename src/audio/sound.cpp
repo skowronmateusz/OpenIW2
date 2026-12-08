@@ -233,6 +233,11 @@ void SoundAliases::load(const fs::Vfs& vfs, const std::string& level, bool menuO
     }
 }
 
+const std::vector<SoundAlias>* SoundAliases::variants(const std::string& name) const {
+    const auto it = aliases_.find(lower(name));
+    return it == aliases_.end() || it->second.empty() ? nullptr : &it->second;
+}
+
 bool SoundAliases::exists(const std::string& name) const {
     auto it = aliases_.find(lower(name));
     return it != aliases_.end() && !it->second.empty();

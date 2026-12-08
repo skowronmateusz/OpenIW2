@@ -465,6 +465,7 @@ void World::mpFastRestart() {
         bots_->turretsBuilt = false;
         bots_->items.clear();
         bots_->itemsMs = -100000;
+        mpBotChatterReset(); // docs/spec/mp-bots.md "Battle chatter": nothing said or waiting carries over
         for (MpBot& b : bots_->bots) {
             // What belongs to the bot rather than to the level goes on: its skill, traits, role, weapon class, a goal at
             // a place (an entity goal names an entity of the old level) and its counters (docs/spec/mp-bots.md
@@ -479,6 +480,8 @@ void World::mpFastRestart() {
             keep.combat = b.combat;
             if (b.goal.active && b.goal.entity < 0) keep.goal = b.goal;
             keep.stats = b.stats;
+            keep.chatter.nation = b.chatter.nation; // its voice stays
+            keep.chatter.voice = b.chatter.voice;
             b = std::move(keep);
             b.joinStep = 2; // the gametype puts a client that already has a team back in the game itself
         }

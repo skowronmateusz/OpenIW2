@@ -2450,7 +2450,9 @@ OpenIW2: the script builtins record the call in `MpState::entitySounds` (alias, 
 registered as a sound configstring first, so the first use of an alias reaches the clients with its name), and the client's
 `RemoteView` plays each once, positionally and without a slot owner (`World::mpRemoteEntitySound`). A sound whose
 configstring has not arrived yet is retried while the event is in the snapshots. The listen host plays the call itself,
-as the local client of the same process.
+as the local client of the same process. A recorded sound may be marked optional (the bots' battle chatter,
+docs/spec/mp-bots.md "Battle chatter"): the server does not register a new name for it once fewer than 32 sound
+configstrings would stay free, and sends no event then.
 
 **Movement events.** The server's player state to entity state copy (0x80e00d2..0x80e01b7, called with the player
 state and the entity state) walks the player state's event ring from the last sequence it copied (ps +0xc8) to the

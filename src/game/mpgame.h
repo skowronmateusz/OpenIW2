@@ -187,6 +187,7 @@ struct MpState {
         std::string alias;
         std::array<float, 3> at{};
         bool master = false;
+        bool optional = false; // not sent when its name would use up the last free sound configstrings (the bots' chatter, docs/spec/mp-bots.md)
     };
     std::vector<EntitySound> entitySounds;
     // The script effects (playfx, playfxontag, the rockets' trails) since the network server last took them (World::mpTakeScriptFx);
