@@ -4,7 +4,7 @@ How the multiplayer menus lead from the main menu to a running map: the menu set
 "start new server" screen, its commands, and openiw2's extension for bots and weapon classes. Evidence: the shipped
 menus under `ui_mp/` and `ui/` (cited as `file:line`, not reproduced), the data files `mp/CoD2maps.arena` and
 `maps/mp/gametypes/*`, and VAs in the patch 1.3 MP executable (marked "MP") or the patch 1.3 SP executable ("SP").
-Implementation: `src/ui/mpserver.{h,cpp}`, `src/ui/frontend.cpp`, `src/ui/menurun.cpp`, iw2view (`apps/iw2view/main_frontend.inc`, `main_commands.inc`).
+Implementation: `src/ui/mpserver.{h,cpp}`, `src/ui/frontend.cpp`, `src/ui/menurun.cpp`, iw2view (`apps/iw2view/client_frontend.cpp`, `client_commands.cpp`).
 Test: `tests/test_mpui.cpp` (ctest `mpui`, and `mpui_world` with the game files).
 
 ## From the single-player menu (openiw2 extension)

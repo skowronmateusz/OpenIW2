@@ -198,7 +198,7 @@ focus is left alone, so its script does not run again.
 
 ## LISTBOX (type 6) and EDITFIELD / VALIDFILEFIELD (types 4, 16)
 
-Implemented in `src/ui/frontend.cpp` (`MenuStack`), drawn in `apps/iw2view/main_hud.inc`. Exe addresses: paint 0x4ce280, keys 0x4c9c60, hover
+Implemented in `src/ui/frontend.cpp` (`MenuStack`), drawn in `apps/iw2view/client_hud.cpp`. Exe addresses: paint 0x4ce280, keys 0x4c9c60, hover
 0x4c9880, mouse 0x4cb100, selection 0x4cf5b0 (`Menu_SetFeederSelection`), feeder text 0x4c5f60, feeder select 0x4c6050.
 
 - Menu item keys: `elementwidth`, `elementheight`, `elementtype`, `feeder`, `doubleclick`, `columns n pos width maxChars ...` (the 3 * n numbers are read as tokens, across line breaks: `ui_mp/joinserver.menu` puts each of its 11 server-list columns on its own line), `maxchars`, `maxpaintchars`.
@@ -392,7 +392,7 @@ TODO(spec): the original's own placement of this field is not traced; the rule i
 ## Mantle hint and clock needle (HUD ownerdraws)
 - The mantle hint ownerdraw (0x4a9f90) draws only when cg_drawMantleHint (bool, default 1, registered at 0x4a1282) and
   cg_drawpaused are on, the +scores overlay is not held (0xf791fc), cl_paused is 0, and the predicted player state has the mantle
-  hint bit 8 set. Layout and key text are in `apps/iw2view/main_hud.inc` next to the draw.
+  hint bit 8 set. Layout and key text are in `apps/iw2view/client_hud_weapon.cpp` next to the draw.
 - The clock HUD element's needle (0x4c2c30) is drawn by the rotated-quad helper 0x4b0310 with the element's rect and the needle
   angle in degrees. The helper pivots on the rect centre and turns clockwise on screen (y down) for a positive angle. Its corner
   offsets take half the width for the sine term along x and half the height for the sine term along y, so only a square rect is

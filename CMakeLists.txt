@@ -196,7 +196,7 @@ if(SDL3_FOUND)
   # Native Metal interop for the enhanced renderer's MetalFX and ray tracing (apps/iw2view/metalnative.mm); the features are
   # compiled in only with SDL3 built with tools/sdl/sdl-3.4.20-metal-handles.patch (README "Build from source").
   enable_language(OBJCXX)
-  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/scene.cpp apps/iw2view/renderer_enhanced.cpp apps/iw2view/appstart.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm apps/iw2view/updateui.cpp)
+  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/client_session.cpp apps/iw2view/client_setup.cpp apps/iw2view/client_items.cpp apps/iw2view/client_console.cpp apps/iw2view/client_join.cpp apps/iw2view/client_frontend.cpp apps/iw2view/client_commands.cpp apps/iw2view/client_hudtext.cpp apps/iw2view/client_hud.cpp apps/iw2view/client_hud_messages.cpp apps/iw2view/client_hud_weapon.cpp apps/iw2view/client_hud_status.cpp apps/iw2view/client_shot.cpp apps/iw2view/client_loop_net.cpp apps/iw2view/client_loop_input.cpp apps/iw2view/client_loop_player.cpp apps/iw2view/client_loop_world.cpp apps/iw2view/client_loop_transitions.cpp apps/iw2view/client_loop_render.cpp apps/iw2view/scene.cpp apps/iw2view/renderer.cpp apps/iw2view/renderer_draw.cpp apps/iw2view/renderer_runtime.cpp apps/iw2view/renderer_enhanced.cpp apps/iw2view/appstart.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm apps/iw2view/updateui.cpp)
   set_source_files_properties(apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(iw2view PRIVATE "-framework Metal" "-framework MetalFX" "-framework Foundation")
   target_link_libraries(iw2view PRIVATE iw2_dedicated iw2_netgame iw2_video SDL3::SDL3)
@@ -267,7 +267,7 @@ add_test(NAME gunaim COMMAND test_gunaim)
 add_executable(test_viewimpulses tests/test_viewimpulses.cpp)
 target_link_libraries(test_viewimpulses PRIVATE iw2_game)
 add_test(NAME viewimpulses COMMAND test_viewimpulses)
-# iw2view's source is split over main.cpp, its main_*.inc parts (inside main()), scene.cpp, appstart.cpp and the headers. The source checks
+# iw2view's source is split over main.cpp, the client_*.cpp units, scene.cpp, appstart.cpp, renderer*.cpp and the headers. The source checks
 # (test_renderclock, test_profilekeys, test_clientrestart) read it as one text: all of those files joined, main.cpp first.
 file(GLOB IW2VIEW_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/apps/iw2view/*.cpp ${CMAKE_SOURCE_DIR}/apps/iw2view/*.h
      ${CMAKE_SOURCE_DIR}/apps/iw2view/*.inc)

@@ -6,7 +6,7 @@ executable carries too) and in the patch 1.3 MP executable (the client side: com
 gametype scripts cited as `file:line`. OpenIW2 additions are in the last sections and marked as such.
 
 Implementation: `src/game/mpvote.{h,cpp}` (the rules), `src/game/mpvoteworld.cpp` (the world side), `src/netgame/worldgame.cpp`
-(configstrings, the player-state bit), `src/net/svconsole.cpp`, `src/netgame/dedicated.cpp` and `apps/iw2view/main_*.inc` (the
+(configstrings, the player-state bit), `src/net/svconsole.cpp`, `src/netgame/dedicated.cpp` and `apps/iw2view/client_*.cpp` (the
 commands a passed vote runs; the client), `src/ui/mpvoteui.{h,cpp}` and `src/ui/mpserver.cpp` (menus, lists, HUD rows).
 Tests: `mpvote` (rules), `mpvote_world` (a world with network clients), `svconsole` (the commands on the console),
 `mpvotemenus` (menus, lists, HUD rows), `mpvote_e2e` (dedicated server with three network clients), `iw2viewvote_e2e`

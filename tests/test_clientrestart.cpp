@@ -164,8 +164,8 @@ void sourceShape(const char* path) {
         ++failures;
         return;
     }
-    CHECK(count(src, "auto resetLevelBoundState = [&]()") == 1);
-    CHECK(count(src, "resetLevelBoundState();") == 2);       // resetClientState and the restart block
+    CHECK(count(src, "void resetLevelBoundState(ClientState& ctx) {") == 1);
+    CHECK(count(src, "resetLevelBoundState(ctx);") == 2);    // resetClientState and the restart block
     CHECK(count(src, "levelCaches.reset();") == 1);          // the one reset of the caches
     CHECK(count(src, "const game::World* animWorld") == 0);  // no cache keyed by a World address
     CHECK(count(src, "const game::World* squadWorld") == 0);

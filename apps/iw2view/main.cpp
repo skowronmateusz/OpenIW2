@@ -12,68 +12,73 @@
 //   view_common.h      the includes every unit shares
 //   gfx_types.h        vectors, camera, GPU uploader, batch / material types, Scene
 //   scene.h/.cpp       loading a level into a Scene, its models, the lighting re-bake
-//   renderer.h         draw items and the Renderer (pipelines, passes); renderer_enhanced.cpp: the enhanced mode passes
+//   renderer.h         draw items and the Renderer's declaration; renderer.cpp (setup, targets, captures), renderer_draw.cpp
+//                      (the frame), renderer_runtime.cpp (dynamic resolution, GPU errors, ray tracing scene), renderer_enhanced.cpp
 //   appstart.h/.cpp    the app start (game folder), key names, the dedicated console, the session log header
-//   main.cpp           main(): the arguments, the window, the cinematics, the reset lambdas and the frame loop
-//   main_*.inc         the rest of main(), textually included in order. main() is one function whose pieces are lambdas
-//                      over its locals (the world, the menu environment, the player state), so these parts cannot be
-//                      units of their own; each one is a contiguous part of main() (see its first lines).
-
-#include <chrono>
+//   main.cpp           main(): the arguments, the order of the setup steps, the window and the frame loop
+//   client_state.h     what main() keeps (LaunchOptions, ClientState by area, one FrameState per frame) and the functions over it;
+//                      client_types.h: their types. A function binds the state it uses to local references at its top.
+//   client_*.cpp       setup, draw items, console, join, front end, commands, HUD, the --shot run, the window's movies and
+//                      resets (client_session.cpp) and the phases of the frame loop (client_loop_*.cpp)
 
 #include "view_common.h"
 #include "gfx_types.h"
 #include "scene.h"
 #include "renderer.h"
 #include "appstart.h"
+#include "client_state.h"
 
 using namespace iw2;
 using namespace iw2view;
 
 int main(int argc, char** argv) {
+    LaunchOptions opt;
     std::setvbuf(stdout, nullptr, _IOLBF, 0); // line-buffered, so a log written to a file is current while playing
     startClientLog(argc, argv);
-    std::vector<std::string> args;
-    std::string shot;
-    std::optional<Vec3> pos;
-    std::optional<float> yaw, pitch;
-    uint32_t width = 1600, height = 900;
-    float walkSeconds = 0;
-    float simSeconds = 0;
-    float fireSeconds = 0;
-    bool atExitMarks = false;
-    float forcedBlur = 0; // --blur N: force the composed blur radius (debug)
-    int shootMarks = 0; // --shoot N: with --shot, the player fires N bullets along the view (fanned 1° apart) before the shot
-    bool audioOn = true;
+    [[maybe_unused]] auto& args = opt.args;
+    [[maybe_unused]] auto& shot = opt.shot;
+    [[maybe_unused]] auto& pos = opt.pos;
+    [[maybe_unused]] auto& yaw = opt.yaw;
+    [[maybe_unused]] auto& pitch = opt.pitch;
+    [[maybe_unused]] auto& width = opt.width = 1600;
+    [[maybe_unused]] auto& height = opt.height = 900;
+    [[maybe_unused]] auto& walkSeconds = opt.walkSeconds = 0;
+    [[maybe_unused]] auto& simSeconds = opt.simSeconds = 0;
+    [[maybe_unused]] auto& fireSeconds = opt.fireSeconds = 0;
+    [[maybe_unused]] auto& atExitMarks = opt.atExitMarks = false;
+    [[maybe_unused]] auto& forcedBlur = opt.forcedBlur = 0; // --blur N: force the composed blur radius (debug)
+    [[maybe_unused]] auto& shootMarks = opt.shootMarks = 0; // --shoot N: with --shot, the player fires N bullets along the view (fanned 1° apart) before the shot
+    [[maybe_unused]] auto& audioOn = opt.audioOn = true;
     bool skipIntro = false; // --no-intro: no start-up movies in the front end
-    bool menuMode = false; // --menu: start in the front end (main menu) without a level
-    float shotViewHeight = 60;
-    float shotLean = 0;
-    bool shotAds = false;
-    bool pendingF10 = false; // F10: god -> demigod -> off through the cheat commands
-    bool pendingGod = false, pendingDemigod = false, pendingNotarget = false; // --god / --demigod / --notarget, F10 = god: the cheat commands (0x4e9f90 / 0x4ea030 / 0x4ea0d0; need sv_cheats)
-    bool pendingNoclip = false, pendingUfo = false; // --noclip / --ufo: the cheat commands run once when the level is up (need sv_cheats)
-    bool shotUse = false; // --shot: press F (+activate) after the simulated seconds
-    std::string language; // empty: detected from the localized_<language>_*.iwd packs in the game directory (see below)
-    bool scripts = true;
+    [[maybe_unused]] auto& menuMode = opt.menuMode = false; // --menu: start in the front end (main menu) without a level
+    [[maybe_unused]] auto& shotViewHeight = opt.shotViewHeight = 60;
+    [[maybe_unused]] auto& shotLean = opt.shotLean = 0;
+    [[maybe_unused]] auto& shotAds = opt.shotAds = false;
+    [[maybe_unused]] auto& pendingF10 = opt.pendingF10 = false; // F10: god -> demigod -> off through the cheat commands
+    [[maybe_unused]] auto& pendingGod = opt.pendingGod = false;
+    [[maybe_unused]] auto& pendingDemigod = opt.pendingDemigod = false;
+    [[maybe_unused]] auto& pendingNotarget = opt.pendingNotarget = false; // --god / --demigod / --notarget, F10 = god: the cheat commands (0x4e9f90 / 0x4ea030 / 0x4ea0d0; need sv_cheats)
+    [[maybe_unused]] auto& pendingNoclip = opt.pendingNoclip = false;
+    [[maybe_unused]] auto& pendingUfo = opt.pendingUfo = false; // --noclip / --ufo: the cheat commands run once when the level is up (need sv_cheats)
+    [[maybe_unused]] auto& shotUse = opt.shotUse = false; // --shot: press F (+activate) after the simulated seconds
+    [[maybe_unused]] auto& language = opt.language; // empty: detected from the localized_<language>_*.iwd packs in the game directory (see below)
+    [[maybe_unused]] auto& scripts = opt.scripts = true;
     std::string connectAddr; // +connect host[:port]: join a network game (docs/spec/net.md section 10)
-    bool spawnAll = false;
+    [[maybe_unused]] auto& spawnAll = opt.spawnAll = false;
     std::string homeFlag; // --home <dir>: the folder for profiles, saves and screenshots (src/ui/userhome.h)
-    std::vector<std::pair<std::string, std::string>> extraCvars; // --cvar name=value (e.g. start=ride)
-    const auto cheatsOn = [&extraCvars]() {
-        bool on = false;
-        for (const auto& [k, v] : extraCvars) if (k == "sv_cheats") on = std::atoi(v.c_str()) != 0;
-        return on;
-    };
-    std::optional<std::array<float, 2>> rideDrive; // --ride F,R: with --shot, drive the player's vehicle (forward, right in -1..1) after --ride-after
-    float rideAfter = 0;
-    uint32_t rideButtons = 0; // --ride-fire sets the attack button
-    int followVehicle = -2; // -2 off, -1 list only, N the Nth entity with vehicle state
-    float followDist = 400.0f, followYaw = 180.0f, followPitch = 12.0f;
-    std::optional<std::array<float, 2>> forceTurret, forceJolt;
-    Renderer renderer;
+    [[maybe_unused]] auto& extraCvars = opt.extraCvars; // --cvar name=value (e.g. start=ride)
+    [[maybe_unused]] auto& rideDrive = opt.rideDrive; // --ride F,R: with --shot, drive the player's vehicle (forward, right in -1..1) after --ride-after
+    [[maybe_unused]] auto& rideAfter = opt.rideAfter = 0;
+    [[maybe_unused]] auto& rideButtons = opt.rideButtons = 0; // --ride-fire sets the attack button
+    [[maybe_unused]] auto& followVehicle = opt.followVehicle = -2; // -2 off, -1 list only, N the Nth entity with vehicle state
+    [[maybe_unused]] auto& followDist = opt.followDist = 400.0f;
+    [[maybe_unused]] auto& followYaw = opt.followYaw = 180.0f;
+    [[maybe_unused]] auto& followPitch = opt.followPitch = 12.0f;
+    [[maybe_unused]] auto& forceTurret = opt.forceTurret;
+    [[maybe_unused]] auto& forceJolt = opt.forceJolt;
+    [[maybe_unused]] auto& renderer = opt.renderer;
     // No arguments (or only the -psn_ argument older macOS versions pass to apps): the app start (appStartup above).
-    std::optional<AppStart> app;
+    [[maybe_unused]] auto& app = opt.app;
     // Options only (`open OpenIW2.app --args --cvar sv_cheats=1`) also take the app start; the options are parsed below.
     const bool optionsOnly = argc >= 2 && std::string(argv[1]).rfind("--", 0) == 0;
     if (argc == 1 || (argc == 2 && std::string(argv[1]).rfind("-psn_", 0) == 0) || optionsOnly) {
@@ -149,8 +154,8 @@ int main(int argc, char** argv) {
     // The user home (src/ui/userhome.h): --home, IW2_HOME, a temporary one for a shot or a bench, else the normal folder. A test
     // or bench run thus never reads or changes the player's profile, saves or screenshots.
     std::optional<ui::TemporaryHome> tempHome;
-    std::filesystem::path homeDir;
-    bool homeChosen = false; // --home, IW2_HOME or a temporary home: saves go there too
+    [[maybe_unused]] auto& homeDir = opt.homeDir;
+    [[maybe_unused]] auto& homeChosen = opt.homeChosen = false; // --home, IW2_HOME or a temporary home: saves go there too
     {
         ui::HomeChoice hc = ui::chooseHome(homeFlag, std::getenv("IW2_HOME"), !shot.empty(), app ? app->pref : commandLineBase(args[0]));
         try {
@@ -166,21 +171,22 @@ int main(int argc, char** argv) {
     }
 
     // Network client (docs/spec/net.md section 10): the handshake runs before the level loads; the gamestate names the map.
-    std::unique_ptr<net::GameClient> netClient;
-    netgame::RemoteView remoteView;
+    [[maybe_unused]] auto& netClient = opt.netClient;
+    [[maybe_unused]] auto& remoteView = opt.remoteView;
     // IW2_NET_TRACE / IW2_FRAME_TRACE (docs/debug-flags.md): the frame's start (real microseconds) and the client time its
     // snapshot pair was taken at; the swapchain wait and the whole length of the previous frame.
-    uint64_t netTraceFrameUs = 0, netTracePrevWaitUs = 0, netTracePrevFrameUs = 0;
-    int64_t netTraceClock = 0;
-    double netDrawnTime = 0; // the drawn time of the network client's frame (GameClient::drawTime)
+    [[maybe_unused]] auto& netTraceFrameUs = opt.netTraceFrameUs = 0;
+    [[maybe_unused]] auto& netTracePrevWaitUs = opt.netTracePrevWaitUs = 0;
+    [[maybe_unused]] auto& netTracePrevFrameUs = opt.netTracePrevFrameUs = 0;
+    [[maybe_unused]] auto& netTraceClock = opt.netTraceClock = 0;
+    [[maybe_unused]] auto& netDrawnTime = opt.netDrawnTime = 0; // the drawn time of the network client's frame (GameClient::drawTime)
     // Network killcam: the followed client's view between the drawn snapshots (RemoteView::killcamView), for the view
     // model and the HUD as in the local killcam.
-    game::World::MpKillcamView netKillcam;
-    net::LanBrowser lanBrowser;
-    auto netNowMs = [] { return int64_t(SDL_GetTicksNS() / 1000000ull); };
+    [[maybe_unused]] auto& netKillcam = opt.netKillcam;
+    [[maybe_unused]] auto& lanBrowser = opt.lanBrowser;
     // A refused or lost connection (docs/spec/net.md section 14): back to the MP main menu with error_popmenu.
-    std::optional<netgame::ErrorDialog> netError;
-    int netConnection = 0; // counts the connections: per-connection state is keyed by it, not by the client's address
+    [[maybe_unused]] auto& netError = opt.netError;
+    [[maybe_unused]] auto& netConnection = opt.netConnection = 0; // counts the connections: per-connection state is keyed by it, not by the client's address
     if (!connectAddr.empty()) {
         net::NetAddress to;
         const bool resolved = net::resolveBlocking(connectAddr, to, net::kDefaultPort, net::Resolver::kTimeoutMs); // docs/spec/mp-ui.md "Addresses and name lookup"
@@ -220,25 +226,37 @@ int main(int argc, char** argv) {
     }
 
     try {
-        fs::Vfs vfs;
+        ClientState ctx{opt};
+        [[maybe_unused]] auto& vfs = ctx.session.vfs;
         vfs.mountDirectory(args[0]);
-#include "main_setup.inc" // session setup: language, audio, profile and key bindings, enhanced settings, makeWorld, the effect system
-#include "main_items.inc" // the frame's draw items: world models, the view weapon, the shadow body and the killcam
-#include "main_console.inc" // console and cvar glue: menu environment cvars, execText, the server console, the profile file
-#include "main_join.inc" // server join and connect pumping (pendingJoin, pumpJoin, pumpConnect) and the server browser
-#include "main_frontend.inc" // front end: UI scripts, feeders, owner draw, the front-end transitions
-#include "main_commands.inc" // server command handling: chat, menu and console commands
-#include "main_hudtext.inc" // HUD helpers: HUD menu items, text drawing, the multiplayer scoreboard, screenshots
-#include "main_hud.inc" // buildHud: the whole HUD and menu overlay of a frame
-#include "main_shot.inc" // the --shot path: the scripted screenshot run, which ends the process
-        SDL_Window* window = SDL_CreateWindow(app ? "OpenIW2" : ("iw2view - " + (menuMode ? std::string("menu") : args[1])).c_str(), int(width), int(height),
+        setupSession(ctx);
+        setupItems(ctx);
+        setupConsole(ctx);
+        setupJoin(ctx);
+        setupFrontEnd(ctx);
+        setupCommands(ctx);
+        setupHudText(ctx);
+        setupHud(ctx);
+        if (const std::optional<int> done = runShot(ctx)) return *done;
+        auto& mixer = *ctx.setup.mixer;
+        auto& audioStream = ctx.setup.audioStream;
+        auto& dev = ctx.setup.dev;
+        auto& dedicatedStart = ctx.setup.dedicatedStart;
+        auto& world = ctx.setup.world;
+        auto& listenServer = ctx.setup.listenServer;
+        auto& clientSnd = ctx.setup.clientSnd;
+        auto& renderFrameNo = ctx.setup.renderFrameNo;
+        auto& menuLoopHandle = ctx.console.menuLoopHandle;
+        auto& frontStack = *ctx.frontend.frontStack;
+        auto& cam = ctx.hud.cam;
+        [[maybe_unused]] auto& window = ctx.window.window = SDL_CreateWindow(app ? "OpenIW2" : ("iw2view - " + (menuMode ? std::string("menu") : args[1])).c_str(), int(width), int(height),
                                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!window) sdlFail("SDL_CreateWindow");
         logDisplay(window, language);
         if (!SDL_ClaimWindowForGPUDevice(dev, window)) sdlFail("SDL_ClaimWindowForGPUDevice");
-        renderer.enh = enhancedSettings();
+        renderer.enh = enhancedSettings(ctx);
         // Enhanced mode with r_enhEdr: an extended linear swapchain where the system offers one (docs/render-enhanced.md "EDR output").
-        SDL_GPUSwapchainComposition composition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+        [[maybe_unused]] auto& composition = ctx.window.composition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
         if (renderer.enh.enabled && renderer.enh.edr &&
             SDL_WindowSupportsGPUSwapchainComposition(dev, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR) &&
             SDL_SetGPUSwapchainParameters(dev, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR, SDL_GPU_PRESENTMODE_VSYNC)) {
@@ -248,54 +266,46 @@ int main(int argc, char** argv) {
         if (renderer.enh.enabled)
             std::cout << "enhanced rendering: preset " << renderer.enh.preset << ", sun shadows " << renderer.enh.sunShadows << ", MetalFX "
                       << (renderer.enh.metalFx ? "on" : "off") << ", output " << (renderer.edrOut ? "EDR" : "SDR") << "\n";
-        renderer.init(dev, SDL_GetGPUSwapchainTextureFormat(dev, window), aaSamples());
+        renderer.init(dev, SDL_GetGPUSwapchainTextureFormat(dev, window), aaSamples(ctx));
         if (renderer.enh.enabled) std::cout << "scene samples: " << renderer.sceneSamples << "\n";
         SDL_SetWindowRelativeMouseMode(window, true);
 
         if (menuMode) frontStack.open("main"); // UI_SetActiveMenu(MAIN) opens "main" (0x4c6520)
-        uint64_t last = SDL_GetTicksNS();
-        bool running = true;
-        bool walk = true;
-        uint32_t prevButtons = 0;
-        int64_t lastWeaponCycleMs = 0; // 0xf796e4, zeroed by CG_Init on every map load
-        std::string cgOffhand; // 0xf79700: the offhand as of the last frame, which a pickup event still sees
-        float gameClock = 0;
+        [[maybe_unused]] auto& last = ctx.window.last = SDL_GetTicksNS();
+        [[maybe_unused]] auto& running = ctx.window.running = true;
+        [[maybe_unused]] auto& walk = ctx.window.walk = true;
+        [[maybe_unused]] auto& prevButtons = ctx.window.prevButtons = 0;
+        [[maybe_unused]] auto& lastWeaponCycleMs = ctx.window.lastWeaponCycleMs = 0; // 0xf796e4, zeroed by CG_Init on every map load
+        [[maybe_unused]] auto& cgOffhand = ctx.window.cgOffhand; // 0xf79700: the offhand as of the last frame, which a pickup event still sees
+        [[maybe_unused]] auto& gameClock = ctx.window.gameClock = 0;
         // The camera of a player placed by a link or a vehicle is drawn interpolated like the entities (they lag one server frame): the
         // player origin before the last server frame and whether the camera follows the link this frame. TODO(spec): [no original rule found yet] the original's rule.
-        script::Vec3 prevPlayerO{0, 0, 0};
+        [[maybe_unused]] auto& prevPlayerO = ctx.window.prevPlayerO = script::Vec3{0, 0, 0};
         // The view turn a player link made in the last server frame, shown over the server interval (linkview.h).
-        game::LinkViewSmoother linkView;
-        bool camLinkLerp = false;
-        float camLinkHeight = 60.0f;
-        game::PlayerState ps;
-        log::PlayerWatch playerWatch; // event lines of the own player (docs/logging.md), afresh for each level
+        [[maybe_unused]] auto& linkView = ctx.window.linkView;
+        [[maybe_unused]] auto& camLinkLerp = ctx.window.camLinkLerp = false;
+        [[maybe_unused]] auto& camLinkHeight = ctx.window.camLinkHeight = 60.0f;
+        [[maybe_unused]] auto& ps = ctx.window.ps;
+        [[maybe_unused]] auto& playerWatch = ctx.window.playerWatch; // event lines of the own player (docs/logging.md), afresh for each level
         ps.origin = {cam.pos.x, cam.pos.y, cam.pos.z - 60.0f + 8.0f};
         game::markSpawned(ps);
-        bool wasDead = false;
-        std::array<float, 2> bobAngles{0, 0};
-        float deadYaw = 0, deadPitch = 0;
-        game::MoveRecorder moveRecorder;
-        bool fellOut = false;
-        std::array<game::Vec3, 3> prevBody{};
-        bool havePrevBody = false;
+        [[maybe_unused]] auto& wasDead = ctx.window.wasDead = false;
+        [[maybe_unused]] auto& bobAngles = ctx.window.bobAngles = std::array<float, 2>{0, 0};
+        [[maybe_unused]] auto& deadYaw = ctx.window.deadYaw = 0;
+        [[maybe_unused]] auto& deadPitch = ctx.window.deadPitch = 0;
+        [[maybe_unused]] auto& moveRecorder = ctx.window.moveRecorder;
+        [[maybe_unused]] auto& fellOut = ctx.window.fellOut = false;
+        [[maybe_unused]] auto& prevBody = ctx.window.prevBody;
+        [[maybe_unused]] auto& havePrevBody = ctx.window.havePrevBody = false;
         // The driven vehicle's body axes at the previous server frame (set with prevPlayerO): the client draws the vehicle and
         // the player from the two last snapshots by the frame fraction (CG_InterpolatePlayerState 0x4b9940, entity lerp
         // 0x4a4c10), so the driver's view origin and body turn are interpolated too instead of stepping at 20 Hz.
-        std::array<game::Vec3, 3> tickBodyPrev{};
-        bool haveTickBodyPrev = false;
-        const game::MoveParams mp;
-        game::MantleAnims mantleAnims;
+        [[maybe_unused]] auto& tickBodyPrev = ctx.window.tickBodyPrev;
+        [[maybe_unused]] auto& haveTickBodyPrev = ctx.window.haveTickBodyPrev = false;
+        [[maybe_unused]] const auto& mp = ctx.window.mp;
+        [[maybe_unused]] auto& mantleAnims = ctx.window.mantleAnims;
         for (int i = 1; i < 11; ++i) mantleAnims.anims[size_t(i)] = viewAnim(vfs, game::mantleAnimName(i));
         netgame::setMantleAnims(mantleAnims.loaded() ? &mantleAnims : nullptr); // the network prediction climbs like the server
-        // Window pixels to the 640x480 virtual screen (4:3 area centred horizontally, as the HUD).
-        auto toVirtual = [&](float wx, float wy) {
-            int pw = 0, ph = 0, ww = 0, wh = 0;
-            SDL_GetWindowSizeInPixels(window, &pw, &ph);
-            SDL_GetWindowSize(window, &ww, &wh);
-            const float sc = float(ph) / 480.0f;
-            const float left = (float(pw) - 640.0f * sc) * 0.5f;
-            return std::array<float, 2>{(wx * float(pw) / float(std::max(ww, 1)) - left) / sc, wy * float(ph) / float(std::max(wh, 1)) / sc};
-        };
         // Cinematic playback (docs/spec/video.md), modelled on CL_PlayCinematic_f (0x49e690) and the per-frame run (0x49dcc0): modal; the
         // movie fills the 640x480 area (letterbox: y 105, height 270, 0x49e722); the clock is wall time with frozen hitches (a frame delta
         // over 100 ms moves the start time, 0x49dd91), the shown frame is elapsed * fps / 1000 and late frames are decoded and dropped;
@@ -303,142 +313,16 @@ int main(int argc, char** argv) {
         // byte 0x59a0d0, `unskippablecinematic` clears it). `loop` restarts it at the end (the command's flag '2', 0x49ded8).
         // Returns false when the window was closed.
         // The client's stop-all (0x444730 with flags 0, docs/spec/sound.md "Stopping sounds"); defined once the voice handles exist.
-        std::function<void()> stopAllSounds;
-        auto playCinematic = [&](const std::string& rawName, bool skippable, bool letterbox, bool loop) {
-            std::string name = rawName;
-            for (char& ch : name) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-            const auto data = vfs.read("video/" + name + ".roq");
-            if (!data) { std::cerr << "cinematic: no video/" << name << ".roq\n"; return true; }
-            std::unique_ptr<video::RoqDecoder> dec;
-            try { dec = std::make_unique<video::RoqDecoder>(*data); } catch (const std::exception& e) { std::cerr << "cinematic " << name << ": " << e.what() << "\n"; return true; }
-            // CL_PlayCinematic_f (0x49e690): once the movie opened, every playing sound ends (0x49e752) and the master fade returns to
-            // full (0x49e75d..0x49e775) - a level's music does not resume behind or after the movie.
-            stopAllSounds();
-            mixer.fade(1.0f, 1);
-            std::cout << "cinematic " << name << (skippable ? "" : " (unskippable)") << (letterbox ? " letterbox" : "") << (loop ? " loop" : "") << "\n";
-            const bool stats = std::getenv("IW2_CINEMATIC_STATS") != nullptr;
-            Scene movieScene = emptyScene(dev);
-            SDL_GPUTexture* tex = nullptr;
-            int tw = 0, th = 0;
-            SDL_AudioStream* snd = nullptr;
-            if (audioOn) {
-                const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, video::RoqDecoder::kAudioRate};
-                snd = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-                if (snd) SDL_ResumeAudioStreamDevice(snd);
-            }
-            // The mixer's own stream must not talk over the movie.
-            if (audioStream) SDL_PauseAudioStreamDevice(audioStream);
-            const uint64_t t0 = SDL_GetTicksNS();
-            uint64_t lastNs = t0, startShiftNs = 0;
-            bool more = true, skipped = false;
-            int64_t shown = -1, dropped = 0, audioPut = 0;
-            double syncSum = 0, syncMax = 0, syncMin = 1e9;
-            int64_t syncN = 0;
-            while (more && !skipped && running) {
-                SDL_Event e;
-                while (SDL_PollEvent(&e)) {
-                    if (e.type == SDL_EVENT_QUIT) running = false;
-                    else if (skippable && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)) skipped = true;
-                }
-                const uint64_t nowNs = SDL_GetTicksNS();
-                if (const char* lim = std::getenv("IW2_EXIT_AFTER"))
-                    if (nowNs > uint64_t(std::atof(lim) * 1e9)) { running = false; break; } // debug: leave after N seconds, movie included
-                if (nowNs - lastNs > 100000000ull) startShiftNs += nowNs - lastNs; // a hitch over 100 ms freezes the movie clock (0x49dd91)
-                lastNs = nowNs;
-                const double elapsed = double(nowNs - t0 - startShiftNs) * 1e-9;
-                const int64_t due = int64_t(elapsed * dec->fps()) + 1; // frames that should have been shown
-                bool fresh = false;
-                while (more && dec->frameIndex() < due) {
-                    const bool hadFrame = dec->frameIndex() > 0;
-                    more = dec->nextFrame();
-                    if (!more) break;
-                    fresh = true;
-                    if (hadFrame && dec->frameIndex() < due) ++dropped;
-                    auto pcm = dec->takeAudio();
-                    if (snd && !pcm.empty()) {
-                        if (dec->audioChannels() == 1) {
-                            std::vector<int16_t> st(pcm.size() * 2);
-                            for (size_t i = 0; i < pcm.size(); ++i) st[i * 2] = st[i * 2 + 1] = pcm[i];
-                            pcm = std::move(st);
-                        }
-                        SDL_PutAudioStreamData(snd, pcm.data(), int(pcm.size() * sizeof(int16_t)));
-                        audioPut += int64_t(pcm.size() / 2);
-                    }
-                }
-                if (!more && loop && !skipped) { // restart (0x49d490)
-                    dec = std::make_unique<video::RoqDecoder>(*data);
-                    more = true;
-                    continue;
-                }
-                if (dec->width() == 0) break;
-                if (!tex || tw != dec->width() || th != dec->height()) {
-                    if (tex) SDL_ReleaseGPUTexture(dev, tex);
-                    tw = dec->width(), th = dec->height();
-                    tex = createTexture(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, uint32_t(tw), uint32_t(th), 1);
-                    movieScene.textures.resize(1);
-                    movieScene.textures.push_back(tex);
-                    fresh = true;
-                }
-                if (fresh) {
-                    Uploader up(dev, false);
-                    up.texture(tex, 0, 0, uint32_t(tw), uint32_t(th), dec->rgba().data(), uint32_t(dec->rgba().size()));
-                    shown = dec->frameIndex();
-                }
-                if (stats && snd && audioPut > 0) {
-                    // Sync measurement: the picture time (shown frame / fps) against the audio actually played by the device stream
-                    // (samples put minus samples still queued), both in seconds since the start.
-                    const double played = double(audioPut - SDL_GetAudioStreamQueued(snd) / 4) / video::RoqDecoder::kAudioRate;
-                    const double picture = double(std::max<int64_t>(shown, 0)) / dec->fps();
-                    if (elapsed > 1.0) { // the first second includes the device start-up
-                        const double d = picture - played; // > 0: the picture is ahead of the sound
-                        syncSum += d, syncMax = std::max(syncMax, d), syncMin = std::min(syncMin, d), ++syncN;
-                    }
-                }
-                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
-                SDL_GPUTexture* swap = nullptr;
-                uint32_t w = 0, h = 0;
-                if (SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &swap, &w, &h) && swap) {
-                    const float sc = float(h) / 480.0f, left = (float(w) - 640.0f * sc) * 0.5f;
-                    const float y0 = letterbox ? 105.0f : 0.0f, y1 = letterbox ? 105.0f + 270.0f : 480.0f;
-                    Quad2D q{left, y0 * sc, left + 640.0f * sc, y1 * sc};
-                    q.texture = 1;
-                    renderer.fog = {};
-                    std::vector<Quad2D> quads;
-                    if (letterbox) { // black bars outside the picture
-                        Quad2D bar{0, 0, float(w), float(h)};
-                        bar.rgba[0] = bar.rgba[1] = bar.rgba[2] = 0;
-                        quads.push_back(bar);
-                    }
-                    quads.push_back(q);
-                    renderer.gamma = gammaFrom(uiCvars), renderer.zFeather = zFeatherFrom(uiCvars), lodDvarsFrom(uiCvars, renderer.lodScaleDvar, renderer.lodBiasDvar);
-                    renderer.draw(cmd, swap, w, h, movieScene, cam, {}, quads, 0.0f);
-                }
-                SDL_SubmitGPUCommandBuffer(cmd);
-            }
-            if (stats) {
-                const double wall = double(SDL_GetTicksNS() - t0) * 1e-9;
-                std::cout << "cinematic stats: " << name << " " << tw << "x" << th << " " << dec->fps() << " fps; wall " << wall << " s, last frame "
-                          << shown << " (" << double(shown) / dec->fps() << " s), dropped " << dropped << ", audio " << double(audioPut) / video::RoqDecoder::kAudioRate
-                          << " s queued"
-                          << (syncN ? "; picture minus audio played (after 1 s) mean " + std::to_string(syncSum / double(syncN) * 1000.0) + " ms, min " + std::to_string(syncMin * 1000.0) + ", max " + std::to_string(syncMax * 1000.0) + " ms over " + std::to_string(syncN) + " draws" : std::string())
-                          << (skipped ? "; skipped" : "") << "\n";
-            }
-            if (snd) SDL_DestroyAudioStream(snd);
-            stopAllSounds(); // the stop routine of a cinematic (0x49e800 -> 0x49e816) ends all sounds again
-            if (audioStream) SDL_ResumeAudioStreamDevice(audioStream);
-            SDL_WaitForGPUIdle(dev);
-            releaseScene(dev, movieScene);
-            return running;
-        };
-        game::ShockEndSound shockEnd; // shellshock_end / shellshock_end_abort (0x4b1f90, 0x4b1e90)
+        [[maybe_unused]] auto& stopAllSounds = ctx.window.stopAllSounds;
+        [[maybe_unused]] auto& shockEnd = ctx.window.shockEnd; // shellshock_end / shellshock_end_abort (0x4b1f90, 0x4b1e90)
         // Hold-breath sounds (0x4b6840) and the hold_breath channel volumes (cgame registration 0x4a3140 loads
         // shock/hold_breath.shock into record 16, 0xf5741c; its volumes drive sound volume slot 2 via 0x4b6700).
-        game::BreathSounds breathSnd;
-        game::ShockRecord holdBreathRec;
+        [[maybe_unused]] auto& breathSnd = ctx.window.breathSnd;
+        [[maybe_unused]] auto& holdBreathRec = ctx.window.holdBreathRec;
         // Sound volume slot 1 (setchannelvol, docs/spec/campaign.md "Victory screen"): the channel volumes of shock/victoryscreen.shock,
         // reached linearly over `ms` (slot fade 0x4431f0: a per-channel step of (target - current output) / max(ms, 1), advanced by the elapsed ms and clamped at the target; the start is the current output of the highest slot, which is full volume here).
-        audio::ChannelVolumeSlots volSlots; // slot 1 doubles as the victory-screen volume (cleared on level load, 0x444730)
-        struct { game::ShockRecord rec; uint64_t startNs = 0; int ms = 1; } victoryVol;
+        [[maybe_unused]] auto& volSlots = ctx.window.volSlots; // slot 1 doubles as the victory-screen volume (cleared on level load, 0x444730)
+        [[maybe_unused]] auto& victoryVol = ctx.window.victoryVol;
         // 0x444730 with flags 0: every voice, the music and both ambient slots included, ends at once; reverb layers 1 and 2 and the
         // volume slots 1..4 are cleared. The handles the client code holds for those voices go with them.
         stopAllSounds = [&] {
@@ -449,150 +333,48 @@ int main(int argc, char** argv) {
         };
         if (const auto hb = vfs.read("shock/hold_breath.shock")) holdBreathRec = game::parseShockFile(std::string(hb->begin(), hb->end()));
         else std::cerr << "Couldn't find shock file [hold_breath.shock]\n"; // 0x57e240 (the exe then raises an error)
-        float frameDt = 0.016f; // last frame time, for the shell shock mouse speed limit
-        float mouseAccX = 0, mouseAccY = 0, mousePrevX = 0, mousePrevY = 0; // CL_MouseMove slots (0x621538 / 0x621540)
-        uint64_t fpsSince = SDL_GetTicksNS();
-        int fpsFrames = 0;
-        // The scripted `cinematic <name> 0` (flags 0): skippable, no letterbox, no loop.
-        auto playScripted = [&](const std::string& n) { return playCinematic(n, true, false, false); };
+        [[maybe_unused]] auto& frameDt = ctx.window.frameDt = 0.016f; // last frame time, for the shell shock mouse speed limit
+        [[maybe_unused]] auto& mouseAccX = ctx.window.mouseAccX = 0;
+        [[maybe_unused]] auto& mouseAccY = ctx.window.mouseAccY = 0;
+        [[maybe_unused]] auto& mousePrevX = ctx.window.mousePrevX = 0;
+        [[maybe_unused]] auto& mousePrevY = ctx.window.mousePrevY = 0; // CL_MouseMove slots (0x621538 / 0x621540)
+        [[maybe_unused]] auto& fpsSince = ctx.window.fpsSince = SDL_GetTicksNS();
+        [[maybe_unused]] auto& fpsFrames = ctx.window.fpsFrames = 0;
         if (const char* mv = std::getenv("IW2_PLAY_CINEMATIC")) { // debug: play video/<name>.roq (e.g. "iw_logo" or "legal!" for unskippable) first
             std::string n = mv;
             const bool unskippable = !n.empty() && n.back() == '!';
             if (unskippable) n.pop_back();
-            playCinematic(n, !unskippable, std::getenv("IW2_CINEMATIC_LETTERBOX") != nullptr, std::getenv("IW2_CINEMATIC_LOOP") != nullptr);
+            playCinematic(ctx, n, !unskippable, std::getenv("IW2_CINEMATIC_LETTERBOX") != nullptr, std::getenv("IW2_CINEMATIC_LOOP") != nullptr);
         }
         // Start-up movie chain of the front end (Com_Init 0x42dee0, 0x42e7d5): `unskippablecinematic legal`, then, while com_introPlayed is
         // 0, `cinematic atvi; set nextmap "cinematic IW_logo; set nextmap cinematic cod_intro"`. A movie that is missing or ends runs
         // nextmap; a skip stops the current movie only. The dvar pointer has three references in the exe (registration, its store, this read) and its name occurs once, so
         // nothing in the exe sets com_introPlayed; only developer .cfg files of the game files mention it, none is auto-executed.
         if (menuMode && running && !std::getenv("IW2_SKIP_INTRO") && !skipIntro) {
-            playCinematic("legal", false, false, false);
+            playCinematic(ctx, "legal", false, false, false);
             for (const char* m : {"atvi", "IW_logo", "cod_intro"})
-                if (running && !playCinematic(m, true, false, false)) break;
+                if (running && !playCinematic(ctx, m, true, false, false)) break;
         }
         // IW2_PROF=N: print per-frame CPU timings (ms) every N frames and quit after the second report.
-        const int profEvery = std::getenv("IW2_PROF") ? std::atoi(std::getenv("IW2_PROF")) : 0;
-        double profWater = 0, profDraw = 0, profFrame = 0, profWait = 0;
-        int profFrames = 0, profReports = 0;
-        uint64_t profT0 = SDL_GetTicksNS();
-        int binocDamageEvent = 0; // ps+0x104 != 0 for the frame that took damage (0x4e711a)
+        [[maybe_unused]] const auto& profEvery = ctx.window.profEvery = std::getenv("IW2_PROF") ? std::atoi(std::getenv("IW2_PROF")) : 0;
+        [[maybe_unused]] auto& profWater = ctx.window.profWater = 0;
+        [[maybe_unused]] auto& profDraw = ctx.window.profDraw = 0;
+        [[maybe_unused]] auto& profFrame = ctx.window.profFrame = 0;
+        [[maybe_unused]] auto& profWait = ctx.window.profWait = 0;
+        [[maybe_unused]] auto& profFrames = ctx.window.profFrames = 0;
+        [[maybe_unused]] auto& profReports = ctx.window.profReports = 0;
+        [[maybe_unused]] auto& profT0 = ctx.window.profT0 = SDL_GetTicksNS();
+        [[maybe_unused]] auto& binocDamageEvent = ctx.window.binocDamageEvent = 0; // ps+0x104 != 0 for the frame that took damage (0x4e711a)
         // The client's state that belongs to one level or one connection, and its one reset. A disconnect (the player's own, a server
         // drop or an error), a connect to another server and a level load all end the level the state was built in: cgame is shut down,
         // the client state cleared and every sound stopped (CL_Disconnect 0x40cd10 and the map load both call the cgame shutdown 0x4b2490
         // and the sound stop-all 0x44f940 with no keep flags; docs/spec/net.md section 14). Times in here are the old level's
         // clock, which restarts with the next one: nothing may survive but what is kept across levels on purpose (the menu cvars, the
         // profile, the loaded assets). The World itself is freed by the caller. Returns the number of voices it stopped.
-        game::FogConfigTracker netFog; // configstring 12 of the server: a joined game never runs the level script that sets the fog
-        netgame::AmbientConfigTracker netAmbient; // configstring 3 of the server (docs/spec/sound.md "Ambient on a network client")
-        // The client state that is bound to one level instance: its entities (by number), its animation data (the player's shadow
-        // body and the interpolation caches hold animation states that point into it) and what is drawn or kept of them (effects with
-        // their bolts, the view weapon, the killcam, the predicted weapon). It is the one reset of a level that ends or restarts: a
-        // level change and a disconnect (resetClientState), the host's in-place fast restart and a network client's server command
-        // B / n (the restart block of the frame loop) all run it, so nothing the old level's data was read from survives. The
-        // World may have been rebuilt in the same object (World::instanceId() differs), so no cache here may be keyed by its address.
-        auto resetLevelBoundState = [&]() {
-            shadowBody.dropLevel();
-            levelCaches.reset(); // the interpolation caches and the shadow body
-            endWorldFx();
-            havePrevBody = false;
-            haveTickBodyPrev = false;
-            pweapon = game::PlayerWeapon{};
-            weaponSelect.clear();
-            weaponWritten.clear();
-            prevSelect.clear();
-            viewImp.reset();
-            *viewFlash = ViewFlash{};
-            killcamRig = KillcamRig{};
-            hudKillcam.reset();
-            damageIcons = {};
-            lastDamageEvent = 0;
-            lastLandSeq = 0;
-            lastEventSeq = 0;
-            netPredictedWeapon.clear();
-            netPredictedTurret.clear();
-            netWeaponSnapshot = -1;
-        };
-        auto resetClientState = [&](const char* why) {
-            const int voices = mixer.active();
-            // Sound: the stop-all (every voice: music, ambient, loops, the menu loop; the handles to them; the volume slots), then
-            // the rest of the per-level mixer state: the reverb, the pause flags (0x40cc80) and the channel scales.
-            stopAllSounds();
-            shockEnd = {};
-            mixer.reverb = audio::EnvReverb{};
-            mixer.resetPausable();
-            for (float& v : mixer.channelScale) v = 1;
-            mixer.fade(1.0f, 0);
-            victoryVol = {};
-            breathSnd.reset();
-            // Screen and HUD: the old level's fades, blur, messages and hint hold.
-            screenFade.clear();
-            screenBlur.clear();
-            cursorHint.reset();
-            hudFade = HudFade{};
-            compassSpring = {};
-            pointerSpring = {};
-            subtitles.clear();
-            screenMessages.clear();
-            mpCenterText.clear();
-            mpCenterStartMs = -1;
-            mpCrossClient = -1;
-            mpCrossMs = -1;
-            chatBuffer = {};
-            chatField = {};
-            // Debug: IW2_CHATFIELD="<text>" keeps the message field open with that text after every level load in live play (also +connect).
-            if (const char* cf = std::getenv("IW2_CHATFIELD")) chatField = {true, false, cf};
-            if (std::string(why) == "disconnect") chatHistory.clear(); // a level load keeps the history, a new session starts empty
-            mpSb = {};
-            mpIntermissionView = false;
-            invalidCmd = {};
-            mantleHint = false;
-            hudAimSpread = 255.0f;
-            hudViewHeight = 60.0f;
-            binocDamageEvent = 0;
-            deadScreenMs = 0;
-            slowStartNs = slowEndNs = 0;
-            slowFrom = slowTo = slowmo = 1;
-            // The first-person view: weapon, motion, springs, impulses, effects. CG_Init (0x4a5c10) zeroes 0xf5bd00..0xf7eb4c on every
-            // map load: the last weapon cycle time 0xf796e4 among them (kept from the previous map, whose clock ran far ahead, it blocked
-            // weapnext / weapprev until the new map's clock caught up), the selected offhand 0xf79700, the HUD fade touches and the
-            // invalid-command hint (a touch time from the previous map would be "in the future" of the new map's clock).
-            lastWeaponCycleMs = 0;
-            cgOffhand.clear();
-            drawnGunAim = {};
-            gunAimDelay.reset();
-            netWeaponSelection.clear();
-            hostWeaponStatePrev = 0;
-            vmMotion = game::ViewWeaponMotion{};
-            recoil.reset();
-            viewShake.reset();
-            aimBlend.reset();
-            aimBlendWeapon.clear();
-            gunBobAngles = {0, 0, 0};
-            rawGunBob = rawGunBobPrev = {0, 0, 0};
-            breathWeapon = false;
-            input.clearAds(); // the toggled aim ends with the level (0x40e821)
-            input.setStance(0);
-            menuEnv.setCvar("cl_paused", "0");
-            menuEnv.setCvar("cl_bypassMouseInput", "0");
-            // The network client's view of the server it left.
-            netAmbient.reset(); // a level's track starts again from the configstring of the next level
-            netFog.reset();
-            netPredictor.reset();
-            netPredictorFor = {nullptr, -1};
-            netClockOffset.reset();
-            netKillcam = {};
-            remoteView = netgame::RemoteView{};
-            // Effects, the interpolation caches, the view weapon and the shadow body of the old level.
-            resetLevelBoundState();
-            gameClock = 0;
-            lerpFrac = 0.0f;
-            wasDead = false;
-            bobAngles = {0, 0};
-            camLinkLerp = false;
-            std::cout << "[reset] client state (" << why << "): " << voices << " voice(s) stopped\n";
-            return voices;
-        };
+        [[maybe_unused]] auto& netFog = ctx.window.netFog; // configstring 12 of the server: a joined game never runs the level script that sets the fog
+        [[maybe_unused]] auto& netAmbient = ctx.window.netAmbient; // configstring 3 of the server (docs/spec/sound.md "Ambient on a network client")
         while (running) {
+            FrameState fr;
             ++renderFrameNo;
             if (dedicatedStart) break; // StartServer with the dedicated choice: the client ends here
             if (profEvery > 0 && ++profFrames > profEvery) {
@@ -602,14 +384,14 @@ int main(int argc, char** argv) {
                 profFrames = 1; profWater = profDraw = profFrame = profWait = 0; profT0 = SDL_GetTicksNS();
                 if (++profReports >= 2) running = false;
             }
-            const uint64_t profFrameStart = SDL_GetTicksNS();
+            [[maybe_unused]] const auto& profFrameStart = fr.profFrameStart = SDL_GetTicksNS();
             netTraceFrameUs = profFrameStart / 1000; // IW2_NET_TRACE: the frame's start, in a local game as well
-#include "main_loop_net.inc" // frame loop: the listen server and the network client pump
-#include "main_loop_input.inc" // frame loop: text input and the SDL event pump (keys, mouse, window)
-#include "main_loop_player.inc" // frame loop: frame timing, the player command, prediction, turret and cheats
-#include "main_loop_world.inc" // frame loop: the world step, scripts, sounds, HUD events
-#include "main_loop_transitions.inc" // frame loop: disconnect, load, level change and the debug hooks
-#include "main_loop_render.inc" // frame loop: view effects, the render submit and the present
+            loopNet(ctx, fr);
+            loopInput(ctx, fr);
+            loopPlayer(ctx, fr);
+            loopWorld(ctx, fr);
+            loopTransitions(ctx, fr);
+            loopRender(ctx, fr);
         }
         if (netClient) netClient->disconnect();
         if (audioStream) SDL_DestroyAudioStream(audioStream);
