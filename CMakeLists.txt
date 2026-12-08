@@ -1047,6 +1047,13 @@ if(IW2_TEST_MAIN)
   add_test(NAME mpkillcam_live_e2e COMMAND test_mpkillcam_live)
   set_tests_properties(mpkillcam_live_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
+# A spectator's controls (tests/test_mpspectate_follow.cpp): look, fly and the follow cycle, for the local client and a network one.
+add_executable(test_mpspectate_follow tests/test_mpspectate_follow.cpp)
+target_link_libraries(test_mpspectate_follow PRIVATE iw2_netgame)
+if(IW2_TEST_MAIN)
+  add_test(NAME mpspectate_follow_e2e COMMAND test_mpspectate_follow)
+  set_tests_properties(mpspectate_follow_e2e PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
+endif()
 # A map turret in the killcam (tests/test_mpkillcam_turret.cpp): the shown frame's shots, loop and idle state, for the local client and a network one.
 add_executable(test_mpkillcam_turret tests/test_mpkillcam_turret.cpp)
 target_link_libraries(test_mpkillcam_turret PRIVATE iw2_netgame)

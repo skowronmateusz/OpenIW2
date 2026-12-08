@@ -763,9 +763,17 @@
             // white (the colour table entry 0x59d038 is 1 1 1 1), while the scoreboard is not shown and the killcam is not showing
             // (flag 0x151ad94, the one that also keeps the kill feed from growing, docs/spec/mp-hud.md). Each text call passes horizontal
             // code 7 (the window centre) and vertical code 1 (TOP); the row starts at -0.5 * its truncated width (docs/spec/screen-placement.md).
-            if (world && world->multiplayer() && !netClient && !mpSb.shown && !killcamRig.active) {
-                const int fol = world->mpFollowing(world->mpLocalClient());
-                game::Entity* te = fol >= 0 ? world->mpClientEntity(fol) : nullptr;
+            if (world && world->multiplayer() && !mpSb.shown && !killcamRig.active) {
+                // The host reads its own follow state; a network client the player state it was sent (the follow bit, the target's number).
+                std::string followName;
+                if (!netClient) {
+                    const int fol = world->mpFollowing(world->mpLocalClient());
+                    if (game::Entity* fe = fol >= 0 ? world->mpClientEntity(fol) : nullptr) followName = fe->obj->get("name").toString();
+                } else if (const net::ClientSnapshot* fs = netClient->latest(); fs && netgame::RemoteView::following(*fs)) {
+                    int ft = 0;
+                    netgame::RemoteView::clientInfo(*fs, netgame::readPs(fs->ps).clientNum, followName, ft);
+                }
+                const bool te = !followName.empty();
                 const float s3 = 1.0f / 3.0f, fs = s3 * place.sy;
                 if (te) if (const assets::Font* f = font(fs <= 0.25f ? "smallFont" : fs >= 0.55f ? "extraBigFont" : fs < 0.4f ? "normalFont" : "bigFont")) {
                     const std::string* lab = loc.find("CGAME_FOLLOWING");
@@ -781,7 +789,7 @@
                         hudText(out, t, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, white, 0.0f, 1.0f, 3);
                     };
                     line(lab ? *lab : std::string("CGAME_FOLLOWING"), 40.0f);
-                    line(te->obj->get("name").toString(), 65.0f);
+                    line(followName, 65.0f);
                 }
             }
             // MP chat lines (0x4c7760) and the message field (0x406d2d), docs/spec/mp-chat.md. Positions are the vec2 dvars

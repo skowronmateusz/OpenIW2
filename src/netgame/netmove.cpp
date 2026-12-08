@@ -91,6 +91,7 @@ void runUsercmd(const game::CollisionWorld& world, game::PlayerState& ps, const 
     }
     if (ps.pmType == 4) {
         mp.mpSpectator = true;
+        mp.spectateSpeed = ps.spectateSpeed;
         mp.traceMask = 0x800811u;
         const uint32_t b = static_cast<uint32_t>(cmd.buttons);
         in.leanLeft = (b & game::Button::LeanLeft) != 0; // down (0x40) / up (0x80) of the spectator move
@@ -142,6 +143,7 @@ PsFields readPs(const std::vector<uint8_t>& ps) {
     if (ps.size() < static_cast<size_t>(net::kPlayerStateSize)) return f;
     f.commandTime = getI(ps, 0);
     f.pmType = getI(ps, 4);
+    f.speed = getI(ps, 80);
     f.pmFlags = getI(ps, 12);
     f.clientNum = getI(ps, 204);
     f.spawnCount = getI(ps, 320) & 0xff;
@@ -167,6 +169,7 @@ void writePs(std::vector<uint8_t>& ps, const PsFields& f) {
     if (ps.size() < static_cast<size_t>(net::kPlayerStateSize)) ps.resize(static_cast<size_t>(net::kPlayerStateSize), 0);
     putI(ps, 0, f.commandTime);
     putI(ps, 4, f.pmType);
+    putI(ps, 80, f.speed);
     putI(ps, 204, f.clientNum);
     putI(ps, 320, f.spawnCount & 0xff);
     putI(ps, 8, f.bobCycle & 0xff);
@@ -192,6 +195,7 @@ game::PlayerState predictPlayer(const game::CollisionWorld& world, const PsField
     const bool spawned = carry && carry->pmType != 0 && server.pmType == 0;
     game::PlayerState ps = carry && !spawned ? *carry : game::PlayerState{};
     ps.pmType = server.pmType;
+    ps.spectateSpeed = server.pmType == 4 ? float(server.speed) : 400.0f;
     ps.origin = {server.origin[0], server.origin[1], server.origin[2]};
     ps.velocity = {server.velocity[0], server.velocity[1], server.velocity[2]};
     ps.bobCycle = server.bobCycle;

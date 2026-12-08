@@ -64,6 +64,39 @@ For a spectator:
   valid ends the following (stop following above).
 Clients following a client stop when it dies (0x810175a) or disconnects (0x80f94ce).
 
+## Controls of a spectator
+
+What the client sends and what each side does with it (implemented from the spectator think and the end of frame above;
+tests: `tests/test_mpspectate_follow.cpp`).
+- **Look.** A spectator turns its view with the mouse like a player: the command's angles are the view, and the server keeps
+  them (`delta_angles` of the last spawn added, docs/spec/net.md section 10 "View angles"). Only the intermission (movement
+  type 5) ignores the input. A client must not treat a spectator as dead: its health is 0 in the player state it is sent
+  (observed on the port's server), and the dead camera (a third-person orbit behind the body of the death, view angles held)
+  belongs to the dead movement types 6 / 7 only. iw2view decides it from the server's movement type and the follow bit
+  (`netgame::netViewDead`); before, a network spectator's mouse did nothing.
+- **Fly.** Movement type 4 as below: the move keys fly along the view, the lean keys (0x40 / 0x80 buttons) go down / up. The
+  speed is the player state's `speed` (+80 on the wire): 400 with free look allowed by `allowSpectateTeam`, else 0, which the
+  server sends and the client's prediction reads. TODO(spec): `player_spectateSpeedScale` is the dvar default 2 on the server
+  and in a network client's prediction.
+- **Follow.** An attack press (button 1) steps to the next target, an aim press (button 0x1000) to the previous one, the
+  button 4 changing state stops the following (free look allowed). The press is read from the buttons of the commands the server ran
+  in the frame, against those of the frame before.
+  TODO(spec): the original's own keys for the aim button on the spectator.
+- **While following** the spectator does not move itself (the think above moves it only while pm_flags 0x400000 is clear);
+  its commands still carry the buttons. Stopping puts it at the target's eye as above and turns its view to the target's
+  angles, pitch 15 lower: for a network client by a change of its `delta_angles`, as `setPlayerAngles` does.
+
+### Following over the network
+
+The end of frame copies the target's player state over the spectator's (0x80f6916, above). A network spectator is shown that
+copy: its snapshot's player state is the followed client's, with the movement type 0, pm_flags 0x400000 (the follow bit), the
+target's client number, health, weapon, view and view state, exactly the state a killcam sends (docs/spec/mp-hud.md "The
+recorded view state") but of the frame being sent, with no archive time. The entities and events of the snapshot stay the live
+world's. The client then draws the target's view, the "following" lines (`CGAME_FOLLOWING` and the name, below) and no view
+weapon of its own, and runs no prediction of its own player. Evidence: the same player-state copy as the killcam, which the
+client already draws; the cycling itself is the server's, so the client only has to show the state it is sent. Before this, a
+network spectator's follow cycle ran on the server but its snapshots stayed its own, so nothing seemed to change.
+
 ## Spectator movement (MP pmove, movement type 4)
 
 The movement dispatch (0x51aac1, jump table 0x51af54) sends type 4 to 0x515e60:

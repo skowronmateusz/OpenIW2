@@ -67,6 +67,7 @@ void runUsercmd(const game::CollisionWorld& world, game::PlayerState& ps, const 
 struct PsFields {
     int commandTime = 0;  // serverTime of the last command the server ran
     int pmType = 0;
+    int speed = 190;      // ps+80: g_speed; for a spectator 400 with free look allowed, else 0 (docs/spec/mp-spectate.md)
     int bobCycle = 0;     // ps+8, 0..255 (the walk cycle of the gun and view bob)
     int clientNum = 0;
     int spawnCount = 0;   // ps+320 (stats[5]), 8 bits: the server's ClientSpawn counts it
@@ -111,6 +112,10 @@ game::PlayerState predictPlayer(const game::CollisionWorld& world, const PsField
 // move's view-angle routine returns at once for pm_type 5 (MP 0x519340 at 0x51934e, the dedicated server's 0x80e6eb8
 // at 0x80e6eca; docs/spec/net.md section 10 "View angles").
 inline bool viewInputIgnored(int pmType) { return pmType == 5; }
+// Whether a network client's own player is dead for the view (the dead camera, no look): its health is 0 and the server's
+// player state is not a spectator's or an intermission's (pm_type 4 / 5) and does not show another client (pm_flags 0x400000).
+// A spectator's health is 0 whatever it did before (docs/spec/mp-spectate.md "Controls of a spectator").
+inline bool netViewDead(int health, int pmType, int pmFlags) { return health <= 0 && pmType != 4 && pmType != 5 && (pmFlags & 0x400000) == 0; }
 // What a shot of a command takes from before the command's move (docs/spec/net.md section 13 "Shot direction and
 // spread"): the view the previous command left (the gun's pitch and yaw, 0x80f63c0 / 0x80f63cf) and the aim spread
 // scale. The eye's lean direction is the command's own view yaw. The server (WorldGame::clientThink) and the client's

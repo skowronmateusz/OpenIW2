@@ -332,80 +332,7 @@ void World::mpKillcamEndFrame() {
     }
     std::sort(f.entities.begin(), f.entities.end(), [](const ArchivedEntity& x, const ArchivedEntity& y) { return x.number < y.number; });
     f.clients.resize(mp_->clients.size());
-    for (size_t i = 0; i < mp_->clients.size(); ++i) {
-        const MpClient& cl = mp_->clients[i];
-        ArchivedClient& ac = f.clients[i];
-        if (cl.state != MpClientState::Active || !cl.ent) continue;
-        ac.active = true;
-        ac.entity = cl.ent->number;
-        const Value o = cl.ent->obj->get("origin"), a = cl.ent->obj->get("angles");
-        const Vec3 org = o.isVector() ? o.asVector() : Vec3{0, 0, 0};
-        float pitch = 0, yaw = a.isVector() ? a.asVector()[1] : 0.0f, viewHeight = 60.0f;
-        const MpBot* bot = nullptr;
-        if (bots_)
-            for (const MpBot& b : bots_->bots)
-                if (b.client == int(i)) bot = &b;
-        if (cl.ent == player_) {
-            pitch = playerCmd_.viewAngles[0];
-            yaw = playerCmd_.viewAngles[1];
-            viewHeight = playerCmd_.viewHeight;
-        } else if (bot) {
-            pitch = bot->pitch;
-            yaw = bot->yaw;
-            if (bot->psValid) viewHeight = bot->ps.viewHeight;
-        } else { // a network client: its newest command's angles and its movement's view height (mpSetView)
-            pitch = cl.viewAngles[0];
-            yaw = cl.viewAngles[1];
-            viewHeight = cl.viewHeight;
-            ac.kickInView = true;
-        }
-        // The archived place is the one the snapshots of this frame carry (docs/spec/net.md section 10 "Player
-        // positions in a snapshot"): the antilag tests a shot where the shooter's snapshots had the player.
-        ac.origin = mpSnapshotOrigin(int(i));
-        ac.eye = {org[0], org[1], org[2] + viewHeight};
-        ac.viewAngles = {pitch, yaw, 0};
-        ac.weapon = cl.ent->obj->get("$weapon").toString();
-        if (const Value vm = cl.ent->obj->get("$viewmodel"); vm.isString()) ac.hands = vm.asString();
-        // The rest of the player state the client's HUD reads (0x80f6916 copies the whole player state).
-        ac.team = mpTeamOf(cl.ent);
-        ac.fireCount = cl.fireCount;
-        ac.lastShot = cl.lastShot;
-        const Value hv = cl.ent->obj->get("health"), mv = cl.ent->obj->get("maxhealth");
-        ac.health = hv.isNumber() ? hv.asInt() : 0;
-        ac.maxHealth = mv.isNumber() ? mv.asInt() : 100;
-        // The weapon side the original's whole player state carries (weapon state and time, aim fraction, bob cycle,
-        // velocity, view heights): the recorded view state of the client's mover, and its event ring.
-        // A client that is not playing (dead, spectating) has nothing in hand (its mover does not record it any more).
-        ac.view = cl.ent->obj->get("sessionstate").toString() == "playing" ? cl.view : MpViewState{};
-        ac.legsWire = mpLegsAnimWire(int(i));
-        if (ac.view.weapon == "none") ac.view.weapon.clear();
-        if (ac.view.viewWeapon.empty() || !(ac.view.weaponState >= 12 && ac.view.weaponState <= 16)) ac.view.viewWeapon = ac.view.weapon;
-        // The weapon in hand is the weapon state machine's (the player state's weapon changes when a raise completes,
-        // not when a script or the bot selects the next one); a client without a record keeps the entity's.
-        if (!ac.view.weapon.empty()) ac.weapon = ac.view.weapon;
-        ac.ring = cl.events;
-        ac.pinged = mpPingFlag(cl.pingEndMs, timeMs_);
-        if (const Entity* t = mpClientTurretUse(int(i), ac.turretBits, ac.viewLocked)) ac.turretEntity = t->number; // 0x80f6916 copies eFlags too
-        ac.shockIndex = cl.shockIndex;
-        ac.shockStartMs = cl.shockStartMs;
-        ac.shockDurationMs = cl.shockDurationMs;
-        ac.damageEvent = cl.damageEvent;
-        ac.damageYaw = cl.damageYaw;
-        ac.damagePitch = cl.damagePitch;
-        ac.damageCount = cl.damageCount;
-        ac.spawnCount = cl.spawnCount;
-        if (!ac.weapon.empty() && ac.weapon != "none") {
-            Inventory& inv = inventory(*cl.ent);
-            std::string k = ac.weapon;
-            for (char& ch : k) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-            if (inv.owned.count(k)) {
-                const auto ci = inv.clip.find(weaponField(k, "clipName"));
-                const auto si = inv.ammo.find(weaponField(k, "ammoName"));
-                ac.clip = ci == inv.clip.end() ? 0 : ci->second;
-                ac.stock = si == inv.ammo.end() ? 0 : si->second;
-            }
-        }
-    }
+    for (size_t i = 0; i < mp_->clients.size(); ++i) mpFillArchivedClient(i, f.clients[i]);
     // Debug: IW2_KILLCAM_TRACE=1 logs every archived client state (docs/debug-flags.md); the killcam view logs its own
     // lines, so what the killcam shows can be compared with what the client did at that server time.
     static const bool trace = std::getenv("IW2_KILLCAM_TRACE") != nullptr;
@@ -426,6 +353,83 @@ void World::mpKillcamEndFrame() {
     ++ar.count;
     while (ar.frames.size() > size_t(MpArchive::kFrames)) ar.frames.pop_front();
     mpKillcamReplayEvents();
+}
+
+// One client's record of a frame: the view and the rest of the player state the followed client's copy carries. Filled for the
+// frame archive and, live, for a network spectator that follows the client (docs/spec/mp-spectate.md "Following over the network").
+void World::mpFillArchivedClient(size_t i, ArchivedClient& ac) {
+    const MpClient& cl = mp_->clients[i];
+    if (cl.state != MpClientState::Active || !cl.ent) return;
+    ac.active = true;
+    ac.entity = cl.ent->number;
+    const Value o = cl.ent->obj->get("origin"), a = cl.ent->obj->get("angles");
+    const Vec3 org = o.isVector() ? o.asVector() : Vec3{0, 0, 0};
+    float pitch = 0, yaw = a.isVector() ? a.asVector()[1] : 0.0f, viewHeight = 60.0f;
+    const MpBot* bot = nullptr;
+    if (bots_)
+        for (const MpBot& b : bots_->bots)
+            if (b.client == int(i)) bot = &b;
+    if (cl.ent == player_) {
+        pitch = playerCmd_.viewAngles[0];
+        yaw = playerCmd_.viewAngles[1];
+        viewHeight = playerCmd_.viewHeight;
+    } else if (bot) {
+        pitch = bot->pitch;
+        yaw = bot->yaw;
+        if (bot->psValid) viewHeight = bot->ps.viewHeight;
+    } else { // a network client: its newest command's angles and its movement's view height (mpSetView)
+        pitch = cl.viewAngles[0];
+        yaw = cl.viewAngles[1];
+        viewHeight = cl.viewHeight;
+        ac.kickInView = true;
+    }
+    // The archived place is the one the snapshots of this frame carry (docs/spec/net.md section 10 "Player
+    // positions in a snapshot"): the antilag tests a shot where the shooter's snapshots had the player.
+    ac.origin = mpSnapshotOrigin(int(i));
+    ac.eye = {org[0], org[1], org[2] + viewHeight};
+    ac.viewAngles = {pitch, yaw, 0};
+    ac.weapon = cl.ent->obj->get("$weapon").toString();
+    if (const Value vm = cl.ent->obj->get("$viewmodel"); vm.isString()) ac.hands = vm.asString();
+    // The rest of the player state the client's HUD reads (0x80f6916 copies the whole player state).
+    ac.team = mpTeamOf(cl.ent);
+    ac.fireCount = cl.fireCount;
+    ac.lastShot = cl.lastShot;
+    const Value hv = cl.ent->obj->get("health"), mv = cl.ent->obj->get("maxhealth");
+    ac.health = hv.isNumber() ? hv.asInt() : 0;
+    ac.maxHealth = mv.isNumber() ? mv.asInt() : 100;
+    // The weapon side the original's whole player state carries (weapon state and time, aim fraction, bob cycle,
+    // velocity, view heights): the recorded view state of the client's mover, and its event ring.
+    // A client that is not playing (dead, spectating) has nothing in hand (its mover does not record it any more).
+    ac.view = cl.ent->obj->get("sessionstate").toString() == "playing" ? cl.view : MpViewState{};
+    ac.legsWire = mpLegsAnimWire(int(i));
+    if (ac.view.weapon == "none") ac.view.weapon.clear();
+    if (ac.view.viewWeapon.empty() || !(ac.view.weaponState >= 12 && ac.view.weaponState <= 16)) ac.view.viewWeapon = ac.view.weapon;
+    // The weapon in hand is the weapon state machine's (the player state's weapon changes when a raise completes,
+    // not when a script or the bot selects the next one); a client without a record keeps the entity's.
+    if (!ac.view.weapon.empty()) ac.weapon = ac.view.weapon;
+    ac.ring = cl.events;
+    ac.pinged = mpPingFlag(cl.pingEndMs, timeMs_);
+    if (const Entity* t = mpClientTurretUse(int(i), ac.turretBits, ac.viewLocked)) ac.turretEntity = t->number; // 0x80f6916 copies eFlags too
+    ac.shockIndex = cl.shockIndex;
+    ac.shockStartMs = cl.shockStartMs;
+    ac.shockDurationMs = cl.shockDurationMs;
+    ac.damageEvent = cl.damageEvent;
+    ac.damageYaw = cl.damageYaw;
+    ac.damagePitch = cl.damagePitch;
+    ac.damageCount = cl.damageCount;
+    ac.spawnCount = cl.spawnCount;
+    if (!ac.weapon.empty() && ac.weapon != "none") {
+        Inventory& inv = inventory(*cl.ent);
+        std::string k = ac.weapon;
+        for (char& ch : k) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        if (inv.owned.count(k)) {
+            const auto ci = inv.clip.find(weaponField(k, "clipName"));
+            const auto si = inv.ammo.find(weaponField(k, "ammoName"));
+            ac.clip = ci == inv.clip.end() ? 0 : ci->second;
+            ac.stock = si == inv.ammo.end() ? 0 : si->second;
+        }
+    }
+
 }
 
 // The local client in the killcam (a spectator following a client with a positive archivetime): the frame it is shown.

@@ -109,6 +109,7 @@ inline bool leanInputAllowed(int pmType, bool controlsFrozen, bool onGround, boo
 }
 
 struct PlayerState {
+    float spectateSpeed = 400.0f; // ps+0x50 as a spectator (pm_type 4): 400 with free look allowed, else 0 (0x80f4eb2); the move scales it
     int pmType = 0;              // ps+4: 0 normal, 1 linked, 2 noclip, 3 ufo, >= 4 spectator / dead (the port also has PlayerInput::dead)
     Vec origin{};
     Vec velocity{};

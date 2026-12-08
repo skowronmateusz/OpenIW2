@@ -791,7 +791,12 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
         uint32_t turretBits = 0;
         int turretLock = 0;
         if (w_->mpClientTurretUse(it->second, turretBits, turretLock)) game::holdTurretStance(m.ps, turretBits, m.viewYaw);
+    } else if (m.ps.pmType == 4 && w_->mpFollowing(it->second) >= 0) {
+        // A spectator that follows a client does not move itself: the followed player state replaces its own (0x80f4eb2,
+        // docs/spec/mp-spectate.md "Spectator think"); the buttons still reach the think above.
+        m.ps.velocity = {0, 0, 0};
     } else {
+        m.ps.spectateSpeed = w_->mpSpectateAllowed(it->second, 4) ? 400.0f : 0.0f; // free look allowed or not (0x80f4eb2)
         for (const game::KnockbackHit& hit : w_->mpTakeKnockbacks(it->second)) game::applyKnockback(m.ps, hit, w_->cvarFloat("g_knockback", 1000.0f));
         setMantleAnims(w_->mpMantleAnimsShared());
         runUsercmd(w_->collision(), m.ps, cmd, prevTime, &wm, e->number, frozen);
@@ -1625,7 +1630,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     }
     putI(v.ps, 244, m.ps.viewHeightTarget);       // targetViewHeight (integer-coded on the wire)
     putF(v.ps, 248, m.ps.viewHeight);             // currentViewHeight
-    putI(v.ps, 80, 190);                          // speed (g_speed)
+    putI(v.ps, 80, m.ps.pmType == 4 ? int(m.ps.spectateSpeed) : 190); // speed (g_speed); a spectator's 400 or 0 (docs/spec/mp-spectate.md)
     putI(v.ps, 72, 800);                          // gravity (g_gravity)
     putF(v.ps, 1388, -15.0f);
     putF(v.ps, 1392, -15.0f);
@@ -1670,6 +1675,22 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     if (kc.frame) writeKillcamPlayerState(v.ps, kc);
     // The followed state keeps the spectator's own voted bit (docs/spec/mp-hud.md "What the killcam client draws").
     if (kc.frame && self >= 0 && w_->mpVoted(self)) putI(v.ps, 160, getI(v.ps.data(), 160) | game::kVotedFlag);
+    // A spectator that follows a player by the fire buttons (docs/spec/mp-spectate.md "Following over the network"): the
+    // followed client's player state as it is now replaces the spectator's (0x80f6916), the same copy as the killcam's but
+    // of the live frame. The world stays live: its entities and events are the ordinary snapshot's.
+    if (!kc.frame && self >= 0 && selfEnt) {
+        const Value forced = selfEnt->obj->get("spectatorclient");
+        const int target = !forced.isNumber() || forced.asInt() < 0 ? w_->mpFollowing(self) : -1;
+        game::ArchivedClient rec;
+        if (target >= 0 && w_->mpFollowRecord(target, rec)) {
+            game::ArchivedFrame now;
+            now.timeMs = serverTime();
+            now.clients.resize(size_t(target) + 1);
+            now.clients[size_t(target)] = std::move(rec);
+            writeKillcamPlayerState(v.ps, {&now, target, -1});
+            if (w_->mpVoted(self)) putI(v.ps, 160, getI(v.ps.data(), 160) | game::kVotedFlag);
+        }
+    }
 
     // Every connected MP client (network players, the listen server's own player, bots): client state; the others
     // also as player entities.

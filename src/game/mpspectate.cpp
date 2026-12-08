@@ -46,6 +46,13 @@ int World::mpFollowing(int client) const {
     return mp_->clients[size_t(client)].following ? mp_->clients[size_t(client)].followClient : -1;
 }
 
+bool World::mpFollowRecord(int client, ArchivedClient& out) {
+    if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return false;
+    out = {};
+    mpFillArchivedClient(size_t(client), out);
+    return out.active;
+}
+
 bool World::mpSpectateAllowed(int client, int bit) const {
     if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return false;
     return ((mp_->clients[size_t(client)].spectateMask >> bit) & 1) == 0;
@@ -117,6 +124,9 @@ void World::mpStopFollow(int client) {
     if (cl.ent == player_) {
         playerTeleport_ = o;
         playerViewAngles_ = a;
+    } else { // a network client's view turns by a delta_angles change (SetClientViewAngle, as the script's setPlayerAngles)
+        cl.setViewAngles = {a[0], a[1], a[2]};
+        ++cl.viewAngleSets;
     }
 }
 

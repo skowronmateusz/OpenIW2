@@ -110,11 +110,19 @@
             const int mpSession = world && world->multiplayer() && !netClient ? world->mpSessionState(world->mpLocalClient()) : 0;
             const int mpFollow = mpSession == 2 ? world->mpFollowing(world->mpLocalClient()) : -1;
             netControlsFrozen = false;
+            // A network client is dead for the view by its health and the server's movement type (netgame::netViewDead): a spectator's
+            // health is 0 whatever it did before, and must not make the camera orbit the body of the death or stop the mouse look.
+            int netPmFlags = 0, netPmType = -1;
             if (netClient)
-                if (const net::ClientSnapshot* fs = netClient->latest()) netControlsFrozen = (netgame::readPs(fs->ps).pmFlags & 0x8000) != 0;
+                if (const net::ClientSnapshot* fs = netClient->latest()) {
+                    const netgame::PsFields nf = netgame::readPs(fs->ps);
+                    netControlsFrozen = (nf.pmFlags & 0x8000) != 0;
+                    netPmFlags = nf.pmFlags, netPmType = nf.pmType;
+                }
             mpIntermissionView = netClient ? ps.pmType == 5 : mpSession == 3; // network client: the server's pm_type (prediction keeps it)
             const bool playerDead = world && world->player() && world->player()->obj->get("health").isNumber() &&
-                                    world->player()->obj->get("health").asInt() <= 0 && mpSession != 2 && mpSession != 3;
+                                    world->player()->obj->get("health").asInt() <= 0 && mpSession != 2 && mpSession != 3 &&
+                                    (!netClient || netgame::netViewDead(world->player()->obj->get("health").asInt(), netPmType, netPmFlags));
             // MP: a dead client's command asks for standing (docs/spec/mp.md "Client spawn"): the spawn clears the player
             // state's stance, and a client stance still prone or crouched from the death would bring it back with the first
             // command after the spawn. TODO(spec): where the MP cgame resets its client stance.

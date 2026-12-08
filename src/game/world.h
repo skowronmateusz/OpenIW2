@@ -622,6 +622,8 @@ public:
     // view angles.
     int mpSessionState(int client) const;
     int mpFollowing(int client) const;
+    // The live record of client `client` (its player state as a follower gets it, 0x80f6916); false when it is not an active client.
+    bool mpFollowRecord(int client, ArchivedClient& out);
     bool mpFollowCycle(int client, int dir);
     void mpStopFollow(int client);
     bool mpSpectateAllowed(int client, int bit) const;
@@ -2363,6 +2365,7 @@ private:
     void mpKillcamReplayEvents();
     void mpKillcamTurretLoops(const ArchivedFrame* f);
 public:
+    void mpFillArchivedClient(size_t i, ArchivedClient& ac); // the record of client i for the archive or a live follow (src/game/mpkillcam.cpp)
     int64_t mpKillcamFrame() const; // the archived frame the local client's killcam shows, -1 when not in a killcam
     bool mpLocalInKillcam() const;
     bool mpKillcamSwapped() const { return killcamSwapped_; } // the archived frame is swapped in (mpKillcamApply)
