@@ -2035,6 +2035,9 @@ net::SnapshotView WorldGame::snapshot(int slot) {
         // Turrets: eType 9 with the turret weapon (observed with the 1.3 server).
         if (const Value wi = e->obj->get("weaponinfo"); wi.isString() && !wi.asString().empty()) {
             putI(es, 4, kEtTurret);
+            // A turret late in a long map list has a free number, not 71 + its place: the place goes in constantLight, which a
+            // turret does not use (docs/spec/net.md section 11, "Turrets late in the map list").
+            if (e->mapIndex > 0 && wn != kFirstMapEntity + e->mapIndex - 1) putI(es, 128, e->mapIndex);
             putI(es, 200, weaponNumber(wi.asString()));
             // The turret's aim (pitch, yaw relative to its angles) goes in angles2 (the turret think, 0x810b729..
             // 0x810b79d and 0x810c562..0x810c5d6).

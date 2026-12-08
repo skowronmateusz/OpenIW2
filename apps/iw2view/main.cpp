@@ -19,6 +19,8 @@
 //                      over its locals (the world, the menu environment, the player state), so these parts cannot be
 //                      units of their own; each one is a contiguous part of main() (see its first lines).
 
+#include <chrono>
+
 #include "view_common.h"
 #include "gfx_types.h"
 #include "scene.h"

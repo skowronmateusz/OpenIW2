@@ -17,6 +17,7 @@ using script::Value;
 
 namespace {
 
+constexpr float kTurretPoseBlendS = 0.1f; // the blend of the turret pose: two 50 ms world frames (the first is stepped at once, the drawn frames between world frames run the rest)
 constexpr int kAnimToggleBit = 0x200;  // legsAnim / torsoAnim: started again (MP 0x4f98af, docs/spec/mp-players.md)
 constexpr int kAnimEventJumpBack = 4, kAnimEventLand = 5; // the EVENTS numbers of the movement's legs events
 
@@ -337,10 +338,18 @@ void World::mpTurretPose(Entity& e, Entity& t, int top) {
         a.blendTime = blendTime;
         an.set(n, a);
     };
-    auto rateSet = [&](int n, float goal) { // the blend time reaches the goal in one frame (0x4dc22e..0x4dc265)
-        const float d = std::fabs(an.nodeStates()[size_t(n)].weight - goal) * 20.0f;
-        setNode(n, goal < 0.001f ? 0.0f : goal, d > 0.0f ? 1.0f / d : 0.0f);
-    };
+    // The weights the nodes under the turret node had before the probe zeroed them.
+    std::vector<std::pair<int, float>> before;
+    {
+        std::vector<int> stack(nodes[size_t(top)].children.begin(), nodes[size_t(top)].children.end());
+        while (!stack.empty()) {
+            const int n = stack.back();
+            stack.pop_back();
+            before.emplace_back(n, an.nodeStates()[size_t(n)].weight);
+            for (const int c : nodes[size_t(n)].children) stack.push_back(c);
+        }
+    }
+    auto rateSet = [&](int n, float goal) { setNode(n, goal < 0.001f ? 0.0f : goal, 0.0f); };
     auto exeChild = [&](int n, int j) { // the exe's child order is the reverse of the file's (docs/spec/animtree.md)
         const auto& c = nodes[size_t(n)].children;
         return c[c.size() - 1 - size_t(j)];
@@ -381,6 +390,15 @@ void World::mpTurretPose(Entity& e, Entity& t, int top) {
         if (prevFrac != 0.0f) rateSet(exeChild(prevChild, prevK + 1), prevFrac);
     } else {
         rateSet(child, 1.0f); // 0x4dc502..0x4dc55f
+    }
+    // The goals are set; the weights start from where they were and reach the goals in one world frame (docs/spec/mp-players.md
+    // "On a turret"). Left at the probe's zero they started again from nothing every frame, and the mix of the sibling
+    // animations the body was drawn with swung with the frame (see the spec).
+    for (const auto& [n, w] : before) {
+        AnimNodeState& s = an.nodeStates()[size_t(n)];
+        const float goal = s.goalWeight;
+        s.weight = w == 0.0f && goal != 0.0f ? goal * 0.001f : w;
+        s.blendLeft = s.weight != goal ? kTurretPoseBlendS : 0.0f;
     }
 }
 

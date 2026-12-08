@@ -192,4 +192,22 @@ inline AnimState clientAnimState(const AnimState& beforeServerFrame, float lerpF
     return s;
 }
 
+// The same for a body whose animation the server frame changed in its weights (a gunner on a turret: the pose function sets the
+// mix of the turret animations at every server frame, and a change of the turret animation switches the whole mix at once):
+// the weights go from the state before the server frame to the state after it by `lerpFrac`, so that the drawn body is where the
+// next frame starts from (the weights that clientAnimState moves towards the goals of the frame before are not the weights the
+// server frame ended with, and the body stepped by the difference when the next frame started). A node that starts in the frame
+// (no weight before) plays from its start to the time it has after the frame.
+inline AnimState clientAnimStateBetween(const AnimState& beforeServerFrame, const AnimState& afterServerFrame, float lerpFrac) {
+    AnimState s = clientAnimState(beforeServerFrame, lerpFrac);
+    auto& ns = s.nodeStates();
+    const auto& b = beforeServerFrame.nodeStates();
+    const auto& a = afterServerFrame.nodeStates();
+    for (size_t k = 0; k < ns.size() && k < b.size() && k < a.size(); ++k) {
+        ns[k].weight = b[k].weight + (a[k].weight - b[k].weight) * lerpFrac;
+        if (b[k].weight == 0.0f && a[k].weight > 0.0f) ns[k].time = a[k].time * lerpFrac;
+    }
+    return s;
+}
+
 } // namespace iw2::game

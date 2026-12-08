@@ -38,6 +38,23 @@ const std::string* cfg(const std::map<int, std::string>& cs, int index) {
     auto it = cs.find(index);
     return it == cs.end() ? nullptr : &it->second;
 }
+// The map turret an entity number stands for. The server numbers a map entity 71 + its place in the map's entity list while that
+// stays in the map range; a turret placed late in a long list (mp_brecourt, mp_burgundy, mp_trainstation) takes a free number
+// instead and says its place in the constantLight of its entity state (docs/spec/net.md section 11, "Turrets late in the map
+// list"). The place of the turret a wire number stands for, 0 when it is none.
+int turretPlaceOfWire(const std::map<int, std::vector<uint8_t>>& entities, int wire) {
+    if (wire < kFirstMapEntity || wire >= 1022) return 0;
+    if (const auto st = entities.find(wire); st != entities.end() && (getI(st->second, 4) & 0xff) == kEtTurret)
+        if (const int place = getI(st->second, 128); place > 0) return place;
+    return wire - kFirstMapEntity + 1;
+}
+template <class W> auto* turretByWire(W& w, const std::map<int, std::vector<uint8_t>>& entities, int wire) {
+    using E = std::conditional_t<std::is_const_v<W>, const game::Entity, game::Entity>;
+    const int place = turretPlaceOfWire(entities, wire);
+    for (const auto& e : w.entities())
+        if (place > 0 && e->mapIndex == place && e->turret) return static_cast<E*>(e.get());
+    return static_cast<E*>(nullptr);
+}
 // The body model (+8) and attached models (+12..+32) of a client state as model names (docs/spec/net.md section 11).
 void clientModels(const std::vector<uint8_t>& st, const std::map<int, std::string>& cs, std::string& model,
                   std::vector<std::string>& attachments) {
@@ -106,7 +123,7 @@ std::vector<game::World::RemotePlayer> RemoteView::players(const net::ClientSnap
         rp.legsAnim = getI(es, 204) & 1023; // the server's climb / mantle / jump animation (docs/spec/mp-players.md)
         // On a map turret: eFlags 0x300 and the turret's number in otherEntityNum (lnxded 0x80dfe76..0x80dfe91).
         if (const int other = getI(es, 116) & 1023; (flags & 0x300) && other >= kFirstMapEntity && other < 1022)
-            rp.turretMapIndex = other - kFirstMapEntity + 1;
+            rp.turretMapIndex = turretPlaceOfWire(b.entities, other);
         rp.firing = (flags & kEfFiring) != 0;
         rp.aiming = (flags & kEfAiming) != 0;
         rp.pinged = (flags & int(game::kMpEfPinged)) != 0;
@@ -301,12 +318,8 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
         v.turretBits = uint32_t(ef) & 0x300u;
         v.viewLocked = getI(b.ps, 1424);
         const int lockEnt = getI(b.ps, 1428);
-        if (world && lockEnt >= kFirstMapEntity && lockEnt < 1022)
-            for (const auto& e : world->entities())
-                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == lockEnt && e->turret) {
-                    v.turretEntity = e->number;
-                    break;
-                }
+        if (world)
+            if (const game::Entity* t = turretByWire(*world, b.entities, lockEnt)) v.turretEntity = t->number;
     }
     v.ring.sequence = getI(b.ps, 164) & 0xff;
     for (int i = 0; i < 4; ++i) {
@@ -363,21 +376,11 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
     {
         const int ef = getI(ps, 160), lockEnt = getI(ps, 1428);
         game::Entity* turret = nullptr;
-        if ((ef & 0x300) && lockEnt >= kFirstMapEntity && lockEnt < 1022 && !following(snap))
-            for (const auto& e : w.entities())
-                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == lockEnt && e->turret) {
-                    turret = e.get();
-                    break;
-                }
+        if ((ef & 0x300) && !following(snap)) turret = turretByWire(w, snap.entities, lockEnt);
         w.mpSetRemoteTurret(turret, turret ? uint32_t(ef) : 0u, getI(ps, 1424));
         // The followed client's turret (a follow view or a killcam: the player state is his): its shots flash as the own.
         game::Entity* shown = nullptr;
-        if ((ef & 0x300) && lockEnt >= kFirstMapEntity && lockEnt < 1022 && following(snap))
-            for (const auto& e : w.entities())
-                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == lockEnt && e->turret) {
-                    shown = e.get();
-                    break;
-                }
+        if ((ef & 0x300) && following(snap)) shown = turretByWire(w, snap.entities, lockEnt);
         w.mpSetRemoteFollowTurret(shown);
     }
 
@@ -572,10 +575,7 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             // A turret's bullet (its source entity is the turret). The shown turret's shots are traced here (the own gun's
             // predicted shots, and every gun's while following: turretEvents), so their events are not played again; the own
             // gun's hit on a player is the same exception, without a second tracer.
-            const game::Entity* gun = nullptr;
-            if (shooter >= kFirstMapEntity && shooter < 1022)
-                for (const auto& e : w.entities())
-                    if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == shooter && e->turret) gun = e.get();
+            const game::Entity* gun = turretByWire(w, snap.entities, shooter);
             const bool ownGun = gun && !following(snap) && w.playerTurretEntity() == gun;
             if (gun && (following(snap) || (ownGun && !clientHit))) continue;
             w.mpRemoteBulletHit(ev, {getF(es, 24), getF(es, 28), getF(es, 32)}, game::byteToDir(normalByte), game::byteToDir(reflectByte),
@@ -611,8 +611,9 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             m.wire = number;
             m.presentOnly = true;
             m.hidden = (getI(es, 8) & kEfHidden) != 0;
+            const int place = turretPlaceOfWire(snap.entities, number);
             for (const auto& e : w.entities())
-                if (e->mapIndex > 0 && kFirstMapEntity + e->mapIndex - 1 == number) {
+                if (e->mapIndex > 0 && e->mapIndex == place) {
                     m.mapNumber = e->number;
                     // Its aim relative to its angles: angles2 pitch and yaw (the server's turret think). The own gun
                     // keeps the aim of the client's view (World::mpAimRemoteTurret; MP 0x4cc40f..0x4cc443).
@@ -814,10 +815,8 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
     std::set<int> present;
     for (const auto& [number, es] : s.entities) {
         if ((getI(es, 4) & 0xff) != kEtTurret || number < kFirstMapEntity) continue;
-        game::Entity* e = nullptr;
-        for (const auto& p : w.entities())
-            if (p->mapIndex > 0 && kFirstMapEntity + p->mapIndex - 1 == number) e = p.get();
-        if (!e || !e->turret) continue;
+        game::Entity* e = turretByWire(w, s.entities, number);
+        if (!e) continue;
         present.insert(number);
         const bool predicted = own && own->turret() == e->number && w.playerTurretEntity() == e;
         // Its shots and stop sounds: each new event of the ring (first sight: none replayed).

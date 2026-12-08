@@ -1924,6 +1924,13 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   spectator's own bit.
 - The remote view finds the map entity of a wire number by the same rule, so both sides spawn the map in the same
   order.
+- Turrets late in the map list (openiw2): the rule above has 936 numbers (72..1007) and a map's entity list is longer on some maps
+  (a turret at position 1695 on mp_burgundy). Such a turret gets a free number like a later entity, and its entity state
+  (eType 9) carries its position in the map's entity list in `constantLight`, which a turret does not use (0 when the number
+  follows the rule). The remote view takes the turret of a wire number from that field when the entity state is in the
+  snapshot (the otherEntityNum of a gunner, the view lock entity of the own player state, the source of a turret's bullet and
+  the aim and fire events of the turret itself). Without it the turret was neither aimed nor mounted on the network client
+  (a gunner stood beside the gun). `TODO(spec)`: how the 1.3 server numbers such entities; the field is openiw2's own.
 - The network client draws only what the snapshots carry: the world model, the static models compiled into the map
   (misc_model) and the entities of the current snapshot. A map entity the server does not send (one the gametype
   script deleted, such as the objects of the other gametypes: the sd bombs and their targets, the ctf flags, the hq

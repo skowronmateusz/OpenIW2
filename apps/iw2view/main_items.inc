@@ -247,7 +247,9 @@
                     const game::AnimState* animNow = e->anim.get();
                     std::optional<game::AnimState> tmpAnim;
                     if (auto pa = prevAnim.find(e->number); e->anim && pa != prevAnim.end() && lerpFrac < 1.0f) {
-                        tmpAnim.emplace(game::clientAnimState(pa->second, lerpFrac)); // no notifies: they already fired in the server frame
+                        // No notifies: they already fired in the server frame. A player's weights go from the frame's start to its end (a
+                        // gunner's pose mix is set per server frame, game::clientAnimStateBetween).
+                        tmpAnim.emplace(e->isPlayer ? game::clientAnimStateBetween(pa->second, *e->anim, lerpFrac) : game::clientAnimState(pa->second, lerpFrac));
                         animNow = &*tmpAnim;
                         pose = tmpAnim->pose(body->parts);
                     } else {
@@ -308,13 +310,25 @@
                                     return game::Vec3{gm[0] * v[0] + gm[4] * v[1] + gm[8] * v[2] + gm[12], gm[1] * v[0] + gm[5] * v[1] + gm[9] * v[2] + gm[13],
                                                       gm[2] * v[0] + gm[6] * v[1] + gm[10] * v[2] + gm[14]};
                                 };
-                                if (world->entityTagPosition(gt->number, "tag_weapon", grip)) {
+                                // The gun as it is drawn (the turret's pitch and yaw lerped from the frame before, as the turret model below).
+                                float gunPitch = gt->turret ? gt->turret->pitch : 0.0f, gunYaw = gt->turret ? gt->turret->yaw : 0.0f;
+                                const float livePitch = gunPitch, liveYaw = gunYaw;
+                                if (auto pt = prevTurret.find(gt->number); gt->turret && pt != prevTurret.end()) {
+                                    gunPitch = pt->second.first + angleDelta(gunPitch, pt->second.first) * lerpFrac;
+                                    gunYaw = pt->second.second + angleDelta(gunYaw, pt->second.second) * lerpFrac;
+                                    gt->turret->pitch = gunPitch;
+                                    gt->turret->yaw = gunYaw;
+                                }
+                                const bool gripOk = world->entityTagPosition(gt->number, "tag_weapon", grip);
+                                if (gt->turret) gt->turret->pitch = livePitch, gt->turret->yaw = liveYaw;
+                                if (gripOk) {
                                     const game::Vec3 l = wrist("j_wrist_le"), r = wrist("j_wrist_ri"), h = wrist("j_head");
-                                    std::printf("gunnerdraw client %d origin %.1f %.1f %.1f yaw %.1f grip %.1f %.1f %.1f wristL %.1f wristR %.1f headZ %.1f turretYaw %.1f pitch %.1f legs %d\n", gc,
+                                    std::printf("gunnerdraw client %d origin %.3f %.3f %.3f yaw %.3f grip %.3f %.3f %.3f wristL %.3f wristR %.3f headZ %.3f turretYaw %.3f pitch %.3f legs %d us %lld dist %.1f\n", gc,
                                                 double(ov[0]), double(ov[1]), double(ov[2]), double(av[1]), double(grip[0]), double(grip[1]), double(grip[2]),
                                                 double(std::hypot(l[0] - grip[0], l[1] - grip[1], l[2] - grip[2])), double(std::hypot(r[0] - grip[0], r[1] - grip[1], r[2] - grip[2])),
-                                                double(h[2] - ov[2]), double(gt->turret ? gt->turret->yaw : 0.0f), double(gt->turret ? gt->turret->pitch : 0.0f),
-                                                world->mpTurretPoseNode(gc));
+                                                double(h[2] - ov[2]), double(gunYaw), double(gunPitch), world->mpTurretPoseNode(gc),
+                                                static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()),
+                                                double(entityLodDist));
                                 }
                             }
                     continue;

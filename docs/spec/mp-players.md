@@ -360,6 +360,34 @@ stance (see "Ladder and mantle move types"), and with the condition `mounted` th
   time, 0x4dc22e..0x4dc265), and when the probe stops at the first or after the last child that child alone gets
   weight 1 (0x4dc502..0x4dc55f); the actor's pitch bound has no counterpart. Then the drawn place (0x4dc567..0x4dc6bb,
   "The gunner's place").
+### Turret pose blend
+
+The original poses a gunner in every client frame and gives each weight a blend time that is the same for all of them over the
+frame, so the weights of the probed nodes move to their goals together and stay in proportion (0x4dc22e..0x4dc265). openiw2 poses
+once per 50 ms world frame and draws the frames between world frames from the animation state of the frame before, advanced by the
+drawn frame's part of the frame (`game::clientAnimState`), so the pose has to leave that state on the way to the goals. The probe
+sets every weight under the turret node to zero; the blend time the single-player pose step derives from the weight read after
+that (turrets.md "Gunner pose step", 1 / (|weight - goal| * 20)) is, here, a different time for every node and starts every
+weight from nothing: the mix of the sibling animations that the body was drawn with swung from the goals' proportions to their
+squares and back at every world frame, a 20 Hz shake of the body on a gun that stood still (measured 0.2 units of the head and
+wrists on the .30 cal of mp_carentan, 0.5 units while the gun turned). The pose now puts every weight back to what it was before
+the probe and gives all of them the same blend time of two world frames: the world frame's own step takes them half way and the
+drawn frames of the next world frame finish it, which is continuous with the next step while the gun turns evenly; a gun that
+stands still keeps the goals, and nothing moves. A gunner's body is then one world frame behind the gun's aim.
+
+The drawn frames of a world frame take the weights of a player's body from the state before the world frame to the state after
+it (`game::clientAnimStateBetween`), not towards the goals the frame before had left: the pose sets new goals in every world frame,
+and when the turret animation changes (a burst of fire starts or ends, the whole mix switches at once) the old goals kept the new
+animation at no weight for the whole frame and let it start at a third of its weight at the next one, a step of the body of 1 to
+2 units on the drawn head and wrists, seen in a network client on a gun that a bot fired in bursts. A node that starts in the
+frame plays from its start to the time it has after the frame.
+
+Test `tests/test_mpturretidle.cpp`: human gunners of every gun of the 15 multiplayer maps (the stance of the gun set to duck and
+prone as well: the maps' guns are all standing guns, MG42 and .30 cal; no MG34 exists in the game files), bot gunners, and a
+killcam replay (the listen host's own and a network client's), watched by a network client and on the listen host: no change of the
+turret animation but at the start and end of a burst, a drawn body that does not move on a still gun, drawn weights that step
+into a world frame as they step inside it, an even step through the world frames while the gun turns.
+
 ### The gunner's place
 
 The server runs the same probe in the turret think of a client user (MP 0x51c860 -> 0x51bdf0, every server frame after
@@ -411,7 +439,7 @@ The stance of a gunner is the turret's: the movement takes it from the eFlags tu
 so a client that lay down before it got on, or asks for prone on it, is drawn and hit standing behind a standing gun, at the gun, not
 lying on the ground below it (the body's controls of "Lean and torso controls" are off on a turret).
 openiw2: `World::mpTurretOf` (the server's turret use, or for a network client's puppet the map entity that the entity
-state's otherEntityNum names), `World::mpTurretPose` once per world frame (blend time for one 50 ms frame), the weapon
+state's otherEntityNum names), `World::mpTurretPose` once per world frame (blend time of two world frames, see "Turret pose blend"), the weapon
 model cleared while mounted.
 
 ## Events
