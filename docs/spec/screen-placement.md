@@ -98,8 +98,8 @@ centred on the window by the code 7 origin. The centre print's y is a negative o
 sits low on the screen (60 virtual units plus the row height above the bottom for one row at the default, about 16 percent of the height), not at the screen
 centre; each following row is one row height lower. A new line feed starts a row, a row has at most 75 characters.
 
-The followed-client texts are not drawn while the killcam shows (the flag at 0x151ad94, set when the killcam starts and cleared by
-the code that ends it, the same flag that keeps the kill feed and the kill centre print from growing during the killcam).
+The followed-client texts are not drawn while the killcam shows (the flag at 0x151ad94, set while the snapshot is an archived one,
+docs/spec/mp-hud.md "How the client knows it is in a killcam", the same flag that keeps the kill feed and the kill centre print from growing during the killcam).
 
 ## The text of a kill-feed line (0x405530)
 

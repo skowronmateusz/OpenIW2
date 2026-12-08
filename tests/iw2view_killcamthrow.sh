@@ -24,7 +24,7 @@ until grep -q "on UDP" "$TMP/server.log"; do
 done
 PORT=$(sed -n 's/^iw2server: .* on UDP \([0-9][0-9]*\)$/\1/p' "$TMP/server.log" | head -n 1)
 [ -n "$PORT" ] && [ "$PORT" != 0 ] || fail "no bound port"
-IW2_HOME="$TMP/home" IW2_LOG_EVENTS=1 IW2_MP_AUTOJOIN=1 IW2_OFFSCREEN=320x180 IW2_REMOTE_TRACE=1 IW2_SOUND_LOG=1 \
+IW2_HOME="$TMP/home" IW2_LOG_EVENTS=1 IW2_MP_AUTOJOIN=1 IW2_OFFSCREEN=320x180 IW2_REMOTE_TRACE=1 IW2_SOUND_LOG=1 IW2_FOLLOW_TRACE=1 \
   IW2_DEBUG_THROW=20,36,52,68,84,100 "$VIEW" "$MAIN" +connect 127.0.0.1:"$PORT" --no-audio --no-intro --size 320x180 --cvar r_enhanced=0 \
   >"$TMP/client.out" 2>&1 &
 CPID=$!
@@ -50,6 +50,13 @@ while [ $attempt -le 6 ]; do
   echo "throw $attempt: in the killcam the own body got $PREP pull-back and $USE throw event(s) and started $ANIM throw animation(s)"
   if [ -s "$TMP/killcam.txt" ] && [ "$PREP" -ge 1 ] && [ "$USE" -ge 1 ] && [ "$ANIM" -ge 1 ]; then
     kill $CPID 2>/dev/null; wait $CPID 2>/dev/null; CPID=
+    # No "following" rows in a network client's killcam (docs/spec/mp-spectate.md "Client side").
+    KC=$(grep -c '^fwtext net=1 killcam=1 ' "$TMP/client.out")
+    NONE=$(grep -c '^fwtext net=1 killcam=1 rows=0$' "$TMP/client.out")
+    echo "network killcam: $KC HUD frames, no following rows in $NONE"
+    [ "$KC" -ge 100 ] && [ "$NONE" = "$KC" ] || fail "following rows in the network killcam"
+    # This client never follows by itself: every followed frame it drew is a killcam's.
+    [ "$(grep -c '^fwtext net=1 killcam=0 \|^fwoverlay killcam=0 ' "$TMP/client.out")" = 0 ] || fail "killcam frames taken for a live follow"
     echo "iw2view killcam throw: ok"
     exit 0
   fi

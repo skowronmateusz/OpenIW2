@@ -1493,6 +1493,8 @@ void WorldGame::writeKillcamPlayerState(std::vector<uint8_t>& ps, const KillcamF
     if (vs.adsHeld) pmf |= kPmfAds;
     putI(ps, 12, pmf);
     putI(ps, kPsFollowKick, c.kickInView ? kFollowKickInView : 0);
+    // The age of the shown frame: not 0 in a killcam, 0 in a live follow, whose frame is the current one (0x809a3ea).
+    putI(ps, kPsFrameDeltaTime, int(serverTime() - kc.frame->timeMs));
     // The turret side of the copy (docs/spec/mp-hud.md "A turret user in the killcam"): a client on a map turret in that
     // frame keeps its turret bits in eFlags, its viewLockMode and the turret in viewLockEntity, so the client draws the
     // turret view (no view weapon, the turret's fov and reticle) as for its own turret use.

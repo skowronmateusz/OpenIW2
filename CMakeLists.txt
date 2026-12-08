@@ -1363,6 +1363,10 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME iw2viewlivethrow_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_livethrow.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
     ${IW2_TEST_MAIN})
   set_tests_properties(iw2viewlivethrow_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view live throw: ok" TIMEOUT 420)
+  # A network spectator's follow view keeps its "following" rows (tests/iw2view_follow.sh).
+  add_test(NAME iw2viewfollow_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_follow.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
+    ${IW2_TEST_MAIN})
+  set_tests_properties(iw2viewfollow_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view follow: ok" TIMEOUT 300)
   # The 3D output below the window size and dynamic resolution (docs/render-enhanced.md "3D output scale", "Dynamic resolution").
   add_test(NAME iw2viewdynres_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_dynres.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)
   set_tests_properties(iw2viewdynres_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view dynamic resolution: ok" TIMEOUT 300)

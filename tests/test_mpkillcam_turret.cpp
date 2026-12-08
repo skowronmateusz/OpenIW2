@@ -18,6 +18,7 @@
 #include "game/world.h"
 #include "net/gameclient.h"
 #include "net/server.h"
+#include "netgame/netcombat.h"
 #include "netgame/netmove.h"
 #include "netgame/remoteview.h"
 #include "netgame/worldgame.h"
@@ -255,6 +256,43 @@ void run(fs::Vfs& vfs) {
     CHECK(hs.flashes >= shotsB); // the live shots were seen live
     CHECK(vs.flashes >= shotsB - 1);
     CHECK(!hs.viewFx.empty() && hs.viewFx != hs.flashFx && hs.viewFlashes == 0 && vs.viewFlashes == 0); // another client's gun: worldFlashEffect
+
+    // --- A live follow starting is not a killcam (docs/spec/mp-hud.md "How the client knows it is in a killcam"): the
+    // snapshot gets the follow bit with frameDeltaTime 0. The rings are the live ones still, so the turret's old shots are not
+    // played again, and an event of the same snapshot on a player is not lost. ---
+    if (const net::ClientSnapshot* s = cv.net->latest(); s && s->valid) {
+        net::ClientSnapshot live = *s;
+        ++live.messageNum;
+        auto put = [](std::vector<uint8_t>& b, int at, int32_t v) { std::memcpy(b.data() + at, &v, 4); };
+        auto get = [](const std::vector<uint8_t>& b, int at) {
+            int32_t v = 0;
+            std::memcpy(&v, b.data() + at, 4);
+            return v;
+        };
+        put(live.ps, 12, get(live.ps, 12) | netgame::kPmfFollow);
+        int players = 0;
+        for (auto& [number, es] : live.entities)
+            if ((get(es, 4) & 0xff) == netgame::kEtPlayer && (get(es, 144) & 0xff) == gunner) {
+                const int seq = get(es, 164) & 0xff;
+                put(es, 168 + 4 * (seq & 3), netgame::kEvFireWeapon);
+                put(es, 164, (seq + 1) & 0xff);
+                ++players;
+            }
+        view.mpSetRemotePlayers(netgame::RemoteView::players(*s, *s, 1.0f, viewer, cv.net->configstrings)); // the puppets
+        view.frame();
+        netgame::RemoteView follow = rv; // it has seen the turret's live ring
+        follow.playerEvents(view, *s, cv.net->configstrings, viewer); // and the players'
+        vs.flashes = 0;
+        follow.turretEvents(view, live, cv.net->configstrings);
+        view.frame();
+        vs.drain(view);
+        CHECK(vs.flashes == 0);
+        const int voices = vs.nextHandle;
+        follow.playerEvents(view, live, cv.net->configstrings, viewer);
+        std::cout << "live follow start: " << vs.flashes << " old turret flashes, " << vs.nextHandle - voices << " voices of the gunner's shot\n";
+        CHECK(players == 1);
+        CHECK(vs.nextHandle > voices);
+    }
 
     // --- Killcam X: the window of the shots, the turret idle now. Both the host and the network client see them. ---
     {

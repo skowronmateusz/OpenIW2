@@ -91,7 +91,8 @@ tests: `tests/test_mpspectate_follow.cpp`).
 The end of frame copies the target's player state over the spectator's (0x80f6916, above). A network spectator is shown that
 copy: its snapshot's player state is the followed client's, with the movement type 0, pm_flags 0x400000 (the follow bit), the
 target's client number, health, weapon, view and view state, exactly the state a killcam sends (docs/spec/mp-hud.md "The
-recorded view state") but of the frame being sent, with no archive time. The entities and events of the snapshot stay the live
+recorded view state") but of the frame being sent, with no archive time, so its `frameDeltaTime` is 0
+(docs/spec/mp-hud.md "How the client knows it is in a killcam"). The entities and events of the snapshot stay the live
 world's. The client then draws the target's view, the "following" lines (`CGAME_FOLLOWING` and the name, below) and no view
 weapon of its own, and runs no prediction of its own player. Evidence: the same player-state copy as the killcam, which the
 client already draws; the cycling itself is the server's, so the client only has to show the state it is sent. Before this, a
@@ -123,7 +124,8 @@ So a free spectator flies at 800 units/s by default and stops quickly when the k
   0x4c1e70). TODO(spec): their server side; not implemented here (attack / 0x1000 presses cycle).
 - Following (pm_flags 0x400000), while the scoreboard is hidden: the localized `CGAME_FOLLOWING` at y 40 and the
   target's name at y 65, centred (code 7, TOP; docs/spec/screen-placement.md), scale 1/3, shadowed, white (the colour 0x59d038 is
-  1 1 1 1). Not drawn while the killcam shows either (the flag 0x151ad94). The followed client's body is not drawn: its view is the camera.
+  1 1 1 1). Not drawn while the killcam shows either (the flag 0x151ad94, which a live follow never sets:
+  docs/spec/mp-hud.md "How the client knows it is in a killcam"). The followed client's body is not drawn: its view is the camera.
 - pm_type 5: only the scoreboard (docs/spec/mp-scoreboard.md).
 - View weapon: the MP view weapon function (VAs in the patch 1.3 MP executable 0x4d6390) returns at once for pm_type 4
   and 5 (0x4d6399..0x4d63ad), so a spectator or a client in intermission sees no gun even though its player state

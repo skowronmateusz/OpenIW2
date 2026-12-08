@@ -34,7 +34,7 @@ temporary event entity (event 0xc6) that every client receives (server flag 8, b
   same lifetime, fade and scroll as the other game messages (docs/spec/ui.md). Nothing is added while the killcam is
   showing (0x151ad94). openiw2 gets the same result on the server: it sends no obituary event to a client in a killcam,
   and the listen host queues none for its own view then ("The live world and the killcam"; a 1.3 server sends the event
-  and leaves the test to the client: `TODO(spec)` how the client's flag is set).
+  and leaves the test to the client, "How the client knows it is in a killcam").
 - When the local client is the attacker of another player: a centre print of `CGAME_YOUKILLED` with the victim's
   name; when the local client is the victim of another player: `CGAME_YOUWEREKILLED` with the attacker's name. With
   both on the same (non-zero) team the text is the teammate form: the name in red after the localized
@@ -277,7 +277,8 @@ menu is commented out): one full-screen item with the `overlay_low_health` backg
   fraction 1. The reset runs wherever the respawn reset does (docs above, "Change of identity"): on a spawn and when the
   snapshot's player state has another clientNum or spawn count, so at a killcam's start and end too. A killcam's player
   state is the killer's, so the overlay's state follows the killer's health fraction there (openiw2 does not draw the
-  overlay during a killcam); the identity change at its end resets it before the own life is drawn. openiw2 reset the overlay only when pm_type came back to 0, which the killcam's player
+  overlay during a killcam, and draws it from the followed health in a network spectator's live follow, test
+  tests/iw2view_follow.sh); the identity change at its end resets it before the own life is drawn. openiw2 reset the overlay only when pm_type came back to 0, which the killcam's player
   state (pm_type 0) and the next life (0) never did, so the red went on after the respawn. Now the front end also resets
   it on every respawn reset (`World::mpRespawnResets`, `healthOverlayResetDue`). Tests: tests/test_healthoverlay.cpp,
   tests/test_mpnetcombat.cpp (each identity change counts as a reset).
@@ -390,6 +391,25 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   down by 50 ms and the lookup is repeated. The found player state is copied as the spectator's view: first person,
   the killer's position, view angles and weapon.
 
+### How the client knows it is in a killcam
+The follow bit alone does not say it: a spectator's live follow sets the same bit (docs/spec/mp-spectate.md "Following
+over the network"). The difference is the player state field at +0x7a4 (`frameDeltaTime` in the field table, 32 bits):
+- Server (VAs in the 1.3 Linux dedicated server): the frame loop's end of frame of every client (0x810a463) clears it
+  (0x80f7536). The archived player state lookup (0x809a0b6) adds `server time - archived frame time` to it when it
+  takes the state from an archived frame (0x809a3ea); the path without an archived frame (an archive time of 0) adds
+  nothing. So it is 0 in a live view and a live follow, and the age of the shown frame in a killcam.
+- Client (VAs in the patch 1.3 MP executable): 0x4df3d0 sets the killcam flag (0x151ad94) when the snapshot's field is
+  not 0 and clears it when it is 0 again (0x4df3fd, 0x4df467). The flag is what hides the "following" lines, the kill
+  feed's new lines and the kill centre print.
+
+openiw2: the server writes the age of the archived frame into that field of a killcam's player state and 0 into every
+other one; a network client takes `World::MpKillcamView::replay` from it, and the host's killcam view sets `replay`
+itself. The view of a live follow is built like a killcam's (view weapon, ammo, health, camera) with `replay` false.
+The event rings of players and turrets start afresh only when a killcam starts or ends, which swaps them for archived
+ones; a live follow keeps them, so its start plays no old shot and loses no event.
+Tests: tests/test_mpspectate_follow.cpp, tests/test_mpkillcam_record.cpp, tests/test_mpkillcam_turret.cpp,
+tests/iw2view_follow.sh.
+
 ### What the killcam client draws
 - The copy (0x80f6916, after the lookup above) takes the followed client's whole archived player state (0x26a8 bytes)
   over the spectator's; of the entity flags (ps+0xa0) the spectator's own bit 0x100000 is kept (0x80f6ba0..0x80f6c56),
@@ -402,23 +422,24 @@ killer's own player state (a grenade or artillery kill shows the thrower's view)
   elements (the default for `archived`), and the victim's own non-archived ones (the killcam bars, title and timer).
 - The client draws the copied player state as its own: the ammo counter, weapon name, firemode icon, health bar,
   compass and view weapon are the killer's.
-- The times of the archived player state are not moved: the killcam snapshot (0x809a408) adds `server time - archived
-  frame time` only to four time fields of every archived entity state (0x809a903..0x809a990, each only when not 0), not
-  to the player state, whose HUD elements are those of the shown frame. VAs in the patch 1.3 MP executable: the client
-  fades an element (0x4dd760..0x4dd7c5) by the client time (0x1513c30) minus the element's fade start (+0x28) against
-  its fade time (+0x2c), the colour at +0x20 once that is reached, else a blend from the colour at +0x24; the client time
-  is the live one. So an element shows its state of the shown frame, and a change made in that frame or before (seconds
-  ago by the live clock) is over unless it lasts longer than that.
+- The killcam snapshot (0x809a408) adds `server time - archived frame time` to four time fields of every archived entity
+  state (0x809a903..0x809a990, each only when not 0). The archived player state lookup (0x809a0b6) does the same for
+  times of the player state, again only when not 0: the fields at +0x0, +0x10, +0x44, +0x70, +0xfc and +0x5dc,
+  `frameDeltaTime` (above), and in each of the 31 HUD element slots from +0x1728 the fade start (+0x28, then limited to
+  the server time) and the times at +0x48, +0x60 and +0x68 (0x809a1f9..0x809a3d5). So a replayed element's fade runs by
+  the live clock as it ran at the shown time. VAs in the patch 1.3 MP executable: the client fades an element
+  (0x4dd760..0x4dd7c5) by the client time (0x1513c30) minus the element's fade start against its fade time (+0x2c), the
+  colour at +0x20 once that is reached, else a blend from the colour at +0x24.
 - The killer's hit marker (`_damagefeedback.gsc:14-21`, an archived client element; `:29-31` sets alpha 1 and fades it
-  to 0 over 1 s) is therefore never seen in the killcam: in any shown frame it is either at rest (alpha 0) or fading
-  from a hit made then, whose second is over by the live clock when the frame is drawn. Its sound is a
-  `playLocalSound` to the killer (`:32`), a server command that the archive does not replay.
+  to 0 over 1 s) therefore fades in the original's killcam after each replayed hit. Its sound is a `playLocalSound` to
+  the killer (`:32`), a server command that the archive does not replay. openiw2 differs: it shows no marker in the
+  killcam (below).
 - openiw2 does not archive HUD elements: it sends (and on the listen host draws) the followed client's live elements,
   which equal the archived ones unless changed after the shown frame. A fade, scale or move begun after the shown frame
   is shown as over (`mpKillcamHudStart`: its start moved to the live time minus its duration), the value it leads to;
   earlier starts and timers are kept. A hit the killer makes while the killcam runs thus shows no marker (before, that
-  live marker was drawn). TODO(spec): the elements as they were at the archived time (a change after the shown frame
-  shows its end value instead of the one before it). Tests: tests/test_mpkillcam.cpp (the killer's marker drawn as over,
+  live marker was drawn). TODO(spec): the elements as they were at the archived time, with their times moved as above (a
+  change after the shown frame shows its end value instead of the one before it). Tests: tests/test_mpkillcam.cpp (the killer's marker drawn as over,
   the victim's own killcam elements live), tests/test_mplisten.cpp (the sent times).
 - The snapshot entities come from the archived frame, so their events (the killer's fire event, the impact and tracer
   events of its bullets) reach the client again: it hears the shots and sees the view weapon fire, the muzzle flash

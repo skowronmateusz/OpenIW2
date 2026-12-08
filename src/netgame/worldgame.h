@@ -124,6 +124,9 @@ constexpr int kPmfAds = 0x40; // aiming down the sights (the followed state's ai
 // free for it: the 1.3 follow routine sets its own there (0x80f6c82..0x80f6d19).
 constexpr int kPsFollowKick = 156;
 constexpr int kFollowKickInView = 1;
+// The player state's frameDeltaTime: the age of the shown frame in a killcam, 0 in every live state, a live follow included
+// (docs/spec/mp-hud.md "How the client knows it is in a killcam").
+constexpr int kPsFrameDeltaTime = 1956;
 
 // A growing name table in one configstring range; new names are announced to the clients.
 class ConfigstringRange {

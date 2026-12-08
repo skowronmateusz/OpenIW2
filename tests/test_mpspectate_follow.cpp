@@ -228,6 +228,13 @@ void run(fs::Vfs& vfs) {
                 }
                 CHECK(followedBodies == 0);
                 CHECK(others >= 2);
+                // A live follow is not a killcam (docs/spec/mp-hud.md "How the client knows it is in a killcam"): the sent
+                // frameDeltaTime is 0, and the followed view is not a replay.
+                int32_t delta = -1;
+                if (snap->ps.size() >= size_t(netgame::kPsFrameDeltaTime) + 4) std::memcpy(&delta, snap->ps.data() + netgame::kPsFrameDeltaTime, 4);
+                CHECK(delta == 0 && netgame::RemoteView::following(*snap) && !netgame::RemoteView::killcam(*snap));
+                const auto view = netgame::RemoteView{}.killcamView(*snap, *snap, 1.0f, alpha->net->configstrings, 0);
+                CHECK(view.active && !view.replay);
             }
             seen.push_back(s.clientNum);
         }

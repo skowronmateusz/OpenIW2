@@ -161,13 +161,14 @@ void loopNet(ClientState& ctx, FrameState& fr) {
             if (!map.empty()) pendingLevel = std::make_pair("mp/" + map, false);
         }
         if (const char* aj = std::getenv("IW2_MP_AUTOJOIN"); aj && std::atoi(aj) != 0 && netClient->latest()) {
-            // debug: the team menu's autoassign once per connection and gamestate, as the local autojoin does
+            // debug: the team menu's answer (autoassign, or IW2_MP_TEAM) once per connection and gamestate, as the local autojoin does
+            const char* team = std::getenv("IW2_MP_TEAM");
             static std::pair<int, int> joinedFor{0, 0};
             bool joined = joinedFor == std::make_pair(netConnection, netClient->gamestates);
             for (int i = netgame::kMenuConfigstrings; !joined && netClient->configstrings.count(i); ++i)
                 if (netClient->configstrings[i].rfind("team_", 0) == 0) {
                     netClient->addReliableCommand("mr " + std::to_string(netClient->serverId) + " " +
-                                                  std::to_string(i - netgame::kMenuConfigstrings) + " autoassign");
+                                                  std::to_string(i - netgame::kMenuConfigstrings) + " " + (team ? team : "autoassign"));
                     joined = true;
                     joinedFor = {netConnection, netClient->gamestates};
                 }
@@ -178,12 +179,12 @@ void loopNet(ClientState& ctx, FrameState& fr) {
             const char letter = tok[0][0];
             if (letter == 't' && tok.size() >= 2) {
                 // Debug: IW2_MP_AUTOJOIN=1 answers the server's team and weapon menus as the local autojoin does
-                // (autoassign, the side's default weapon) instead of opening them.
+                // (autoassign or IW2_MP_TEAM, the side's default weapon) instead of opening them.
                 const char* aj = std::getenv("IW2_MP_AUTOJOIN");
                 const auto cs = netClient->configstrings.find(netgame::kMenuConfigstrings + std::atoi(tok[1].c_str()));
                 const std::string mn = cs != netClient->configstrings.end() ? cs->second : std::string();
                 if (aj && std::atoi(aj) != 0 && (mn.rfind("team_", 0) == 0 || mn.rfind("weapon_", 0) == 0)) {
-                    const std::string resp = mn.rfind("team_", 0) == 0 ? "autoassign"
+                    const std::string resp = mn.rfind("team_", 0) == 0 ? std::string(std::getenv("IW2_MP_TEAM") ? std::getenv("IW2_MP_TEAM") : "autoassign")
                                              : std::getenv("IW2_MP_WEAPON") ? std::string(std::getenv("IW2_MP_WEAPON")) // debug: as the local autojoin
                                              : mn == "weapon_german" ? "mp40_mp" : mn == "weapon_russian" ? "ppsh_mp" : "thompson_mp";
                     netClient->addReliableCommand("mr " + std::to_string(netClient->serverId) + " " + tok[1] + " " + resp);

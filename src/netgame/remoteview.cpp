@@ -147,9 +147,10 @@ void RemoteView::playerEvents(game::World& w, const net::ClientSnapshot& snap, c
     if (!snap.valid || !newerSnapshot(snap.messageNum, lastEventSnapshot_, eventSeq_)) return;
     // A killcam starting or ending swaps the puppets' rings between the live and the archived ones (docs/spec/mp-hud.md
     // "The recorded view state"): the first rings of the other side are a new start, not missed events.
-    const bool follow = following(snap);
-    if (follow != lastEventsFollowing_) eventSeq_.clear();
-    lastEventsFollowing_ = follow;
+    // A live follow keeps the live rings, so it starts and ends without that.
+    const bool follow = following(snap), replay = killcam(snap);
+    if (replay != lastEventsReplay_) eventSeq_.clear();
+    lastEventsReplay_ = replay;
     for (const auto& [number, es] : snap.entities) {
         if ((getI(es, 4) & 0xff) != kEtPlayer) continue;
         const int client = getI(es, 144) & 0xff;
@@ -197,6 +198,10 @@ std::map<std::string, std::string> RemoteView::syncedDvars(const std::map<int, s
 
 bool RemoteView::following(const net::ClientSnapshot& snap) {
     return snap.ps.size() >= 252 && (getI(snap.ps, 12) & kPmfFollow) != 0;
+}
+
+bool RemoteView::killcam(const net::ClientSnapshot& snap) {
+    return snap.ps.size() >= size_t(kPsFrameDeltaTime) + 4 && getI(snap.ps, kPsFrameDeltaTime) != 0;
 }
 
 bool RemoteView::followView(const net::ClientSnapshot& a, const net::ClientSnapshot& b, float frac, float eye[3],
@@ -265,6 +270,7 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
     if (!followView(a, newer, frac, eye, ang)) return v;
     const net::ClientSnapshot& b = following(newer) ? newer : a;
     v.active = true;
+    v.replay = killcam(b);
     v.eye = {eye[0], eye[1], eye[2]};
     v.angles = {ang[0], ang[1], ang[2]};
     const int wn = getI(b.ps, 212);
@@ -807,10 +813,10 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
     if (!s.valid || !newerSnapshot(s.messageNum, turretEventsSnapshot_, turretSeq_)) return;
     // A killcam starting or ending swaps the turrets' rings between the live and the archived ones (the server sends the turrets as the
     // shown frame had them): the other side's sequences are a new start, and the rings of a replay start empty, so its first sight
-    // plays what they hold.
-    const bool replay = following(s);
-    if (replay != turretFollowing_) turretSeq_.clear();
-    turretFollowing_ = replay;
+    // plays what they hold. A live follow keeps the live rings.
+    const bool follow = following(s), replay = killcam(s);
+    if (replay != turretReplay_) turretSeq_.clear();
+    turretReplay_ = replay;
     const auto sound = [&](int index) {
         const std::string* n = index > 0 ? cfg(cs, kSoundConfigstrings + index - 1) : nullptr;
         return n ? *n : std::string();
@@ -836,8 +842,8 @@ void RemoteView::turretEvents(game::World& w, const net::ClientSnapshot& s, cons
                 // The own gun's shot and, while following (a killcam's replay or a spectator's view), every gun's is traced
                 // here; the bullets of another client's gun in a live view come as the server's hit events (apply).
                 if (ev == kEvFireWeaponMg42 && !(predicted && own->serverShot(e->number))) {
-                    w.firePredicted = !replay && w.playerTurretEntity() == e; // the own gun's shot the prediction did not make
-                    w.mpRemoteTurretFire(*e, replay || w.playerTurretEntity() == e);
+                    w.firePredicted = !follow && w.playerTurretEntity() == e; // the own gun's shot the prediction did not make
+                    w.mpRemoteTurretFire(*e, follow || w.playerTurretEntity() == e);
                     w.firePredicted = false;
                 }
                 else if (ev == kEvSoundAlias) stop = sound(getI(es, 184 + 4 * (q & 3)) & 0xff);

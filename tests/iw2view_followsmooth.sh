@@ -35,4 +35,9 @@ echo "follow view of the gunner: $1 rendered frames, $2 within a server frame, t
 [ "$1" -ge 100 ] || { echo "FAIL: no follow view of the bot on the gun was drawn"; grep -E "botgun|spectatefollow|fatal" "$TMP/out.txt" | head; exit 1; }
 awk -v n="$2" -v m="$3" -v y="$4" -v t="$5" 'BEGIN{exit !(n > 0 && m >= 0.8 * n && y < 0.05 && t > 2)}' \
   || { echo "FAIL: the follow camera moves in server-frame steps, or the gun moves against it"; exit 1; }
+# The host's live follow draws both "following" rows in every frame and is not taken for a killcam (docs/spec/mp-spectate.md).
+LIVE=$(grep -c '^fwtext net=0 killcam=0 ' "$TMP/out.txt")
+SHOWN=$(grep -c '^fwtext net=0 killcam=0 rows=2$' "$TMP/out.txt")
+echo "host follow: $LIVE HUD frames, both following rows in $SHOWN"
+[ "$LIVE" -ge 100 ] && [ "$SHOWN" = "$LIVE" ] || { echo "FAIL: the following rows are missing in the host's follow view"; exit 1; }
 echo "iw2view followsmooth: ok"

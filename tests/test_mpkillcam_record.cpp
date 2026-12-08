@@ -244,6 +244,10 @@ void run(fs::Vfs& vfs) {
         const World::MpKillcamView& lv = lit->second;
         const World::MpKillcamView nv = rv.killcamView(*s, *s, 1.0f, g.client->configstrings, view.timeMs());
         CHECK(nv.active);
+        // Both views are a killcam's; the sent frameDeltaTime is the shown frame's age.
+        int32_t delta = 0;
+        if (s->ps.size() >= size_t(netgame::kPsFrameDeltaTime) + 4) std::memcpy(&delta, s->ps.data() + netgame::kPsFrameDeltaTime, 4);
+        CHECK(lv.replay && nv.replay && netgame::RemoteView::killcam(*s) && delta == int32_t(s->serverTime - lv.frameTimeMs));
         if (!nv.active) continue;
         ++compared;
         bool same = near3(nv.eye, lv.eye, 0.01f) && angleDiff(nv.angles[0], lv.angles[0]) < 0.01f && angleDiff(nv.angles[1], lv.angles[1]) < 0.01f &&

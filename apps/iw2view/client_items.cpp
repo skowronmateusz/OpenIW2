@@ -1091,12 +1091,13 @@ std::optional<game::World::MpKillcamView> killcamCamera(ClientState& ctx, Camera
         static bool kcLogged = false;
         static int kcFire = 0;
         static std::string kcWeapon;
-        if (kcLogged != v.active) {
-            kcLogged = v.active;
-            if (v.active) log::Event("life") << "killcam start, following client " << v.client << ", weapon " << v.weapon;
+        const bool replay = v.active && v.replay; // a live follow is not a killcam
+        if (kcLogged != replay) {
+            kcLogged = replay;
+            if (replay) log::Event("life") << "killcam start, following client " << v.client << ", weapon " << v.weapon;
             else log::event("life", "killcam end");
             kcFire = v.fireCount, kcWeapon = v.weapon;
-        } else if (v.active) {
+        } else if (replay) {
             if (v.weapon != kcWeapon) log::Event("killcam") << "weapon " << kcWeapon << " -> " << v.weapon;
             if (v.fireCount != kcFire) log::Event("killcam") << "fire, " << v.fireCount - kcFire << " shot(s), frame " << v.frame << ", clip " << v.clip;
             kcFire = v.fireCount, kcWeapon = v.weapon;

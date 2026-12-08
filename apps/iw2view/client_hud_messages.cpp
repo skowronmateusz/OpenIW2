@@ -595,13 +595,15 @@ void hudScoreboard(ClientState& ctx, HudFrame& hf) {
     // white (the colour table entry 0x59d038 is 1 1 1 1), while the scoreboard is not shown and the killcam is not showing
     // (flag 0x151ad94, the one that also keeps the kill feed from growing, docs/spec/mp-hud.md). Each text call passes horizontal
     // code 7 (the window centre) and vertical code 1 (TOP); the row starts at -0.5 * its truncated width (docs/spec/screen-placement.md).
-    if (world && world->multiplayer() && !mpSb.shown && !killcamRig.active) {
+    int followRows = 0;
+    if (world && world->multiplayer() && !mpSb.shown && !(killcamRig.active && killcamRig.view.replay)) {
         // The host reads its own follow state; a network client the player state it was sent (the follow bit, the target's number).
         std::string followName;
         if (!netClient) {
             const int fol = world->mpFollowing(world->mpLocalClient());
             if (game::Entity* fe = fol >= 0 ? world->mpClientEntity(fol) : nullptr) followName = fe->obj->get("name").toString();
-        } else if (const net::ClientSnapshot* fs = netClient->latest(); fs && netgame::RemoteView::following(*fs)) {
+        } else if (const net::ClientSnapshot* fs = netClient->latest();
+                   fs && netgame::RemoteView::following(*fs) && !netgame::RemoteView::killcam(*fs)) {
             int ft = 0;
             netgame::RemoteView::clientInfo(*fs, netgame::readPs(fs->ps).clientNum, followName, ft);
         }
@@ -619,10 +621,27 @@ void hudScoreboard(ClientState& ctx, HudFrame& hf) {
                 }
                 const ui::Placed pl = place.place(ui::kHCenterSafe, ui::kVTop, -0.5f * float(int(adv * ns)), y, ns, ns);
                 hudText(ctx, out, t, ui::roundTextOrigin(pl.x), ui::roundTextOrigin(pl.y), pl.w, *f, white, 0.0f, 1.0f, 3);
+                ++followRows;
             };
             line(lab ? *lab : std::string("CGAME_FOLLOWING"), 40.0f);
             line(followName, 65.0f);
         }
+    }
+    // Debug: IW2_FOLLOW_TRACE, one line per HUD frame of a follow view or a killcam with the "following" rows drawn
+    // (tests/iw2view_follow.sh).
+    static const bool followTextTrace = std::getenv("IW2_FOLLOW_TRACE") != nullptr;
+    if (followTextTrace && world && world->multiplayer() && !mpSb.shown) {
+        bool follow = false, replay = false;
+        if (netClient) {
+            if (const net::ClientSnapshot* fs = netClient->latest()) {
+                follow = netgame::RemoteView::following(*fs);
+                replay = netgame::RemoteView::killcam(*fs);
+            }
+        } else {
+            replay = world->mpLocalClient() >= 0 && world->mpKillcamView(1.0f).active;
+            follow = replay || world->mpFollowing(world->mpLocalClient()) >= 0;
+        }
+        if (follow) log::tracef("follow", "fwtext net=%d killcam=%d rows=%d\n", netClient ? 1 : 0, int(replay), followRows);
     }
 }
 

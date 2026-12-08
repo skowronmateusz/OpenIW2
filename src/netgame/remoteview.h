@@ -133,6 +133,9 @@ public:
     static bool followView(const net::ClientSnapshot& a, const net::ClientSnapshot& b, float frac, float eye[3],
                            float angles[3]);
     static bool following(const net::ClientSnapshot& snap);
+    // The snapshot is a killcam's, not a live view or a live follow: its player state carries the age of the shown frame
+    // (docs/spec/mp-hud.md "How the client knows it is in a killcam").
+    static bool killcam(const net::ClientSnapshot& snap);
     // Whether this client's own input drives its predicted weapon in this snapshot: not while it follows another client
     // (the killcam; the cgame predicts nothing then, MP 0x4deae0), nor without a snapshot.
     static bool ownWeaponRuns(const net::ClientSnapshot* snap) { return snap && !following(*snap); }
@@ -167,7 +170,7 @@ private:
     int feedbackSnapshot_ = -1; // message number of the last snapshot damageFeedback saw
     int psIdentity_ = -1; // clientNum | spawn count << 8 of the last applied snapshot's player state
     int lastEventSnapshot_ = -1;
-    bool lastEventsFollowing_ = false; // the follow bit of the last snapshot playerEvents saw
+    bool lastEventsReplay_ = false; // the last snapshot playerEvents saw was a killcam's
     std::map<int, int> eventSeq_;  // client -> last event sequence played
     std::map<int, int> turretSeq_; // turret wire number -> last event sequence played
     std::map<int, int> missileSeq_; // missile wire number -> last event sequence played
@@ -177,7 +180,7 @@ private:
     static bool newerSnapshot(int messageNum, int& last, std::map<int, int>& seqs);  // messageNum of the snapshot whose turret events were checked last // messageNum of the snapshot whose missile events were checked last
     int lastFollowSnapshot_ = -1;
     int followSeq_ = -1;            // the followed player state's last event sequence played (-1: not following)
-    bool turretFollowing_ = false;  // the turret events last checked were a killcam's
+    bool turretReplay_ = false;     // the turret events last checked were a killcam's
     int followFires_ = 0;           // shots played since the killcam started
     bool followLastShot_ = false;
     int64_t followFireMs_ = -1;     // world time of the newest shot played

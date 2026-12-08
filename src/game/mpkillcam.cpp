@@ -736,6 +736,7 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
     const ArchivedClient* p = prev && size_t(follow) < prev->clients.size() && prev->clients[size_t(follow)].active
                                   ? &prev->clients[size_t(follow)] : nullptr;
     v.active = true;
+    v.replay = true;
     v.killer = c.entity;
     v.weapon = c.weapon;
     v.hands = c.hands;

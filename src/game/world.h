@@ -515,7 +515,8 @@ public:
     // spectator of a client with a positive archivetime; the followed client's archived eye, view angles and weapon at
     // now - archivetime, interpolated by lerpFrac between the two archived frames around it.
     struct MpKillcamView {
-        bool active = false;
+        bool active = false;       // the view is another client's: a killcam's, or a network spectator's live follow
+        bool replay = false;       // a killcam (docs/spec/mp-hud.md "How the client knows it is in a killcam")
         Vec3 eye{}, angles{};
         bool kickInView = false;   // the angles hold the followed client's view kick (ArchivedClient::kickInView)
         std::string weapon, hands; // weapon name; hands model ("" = the weapon's handModel)

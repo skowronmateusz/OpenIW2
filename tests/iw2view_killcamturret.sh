@@ -33,7 +33,7 @@ if ! ls "$NAV"/mp_carentan_*.nav >/dev/null 2>&1; then
   wait "$WARM" 2>/dev/null
   ls "$NAV"/mp_carentan_*.nav >/dev/null 2>&1 || { echo "FAIL: the navigation graph was not generated"; tail -10 "$TMP/warm.txt"; exit 1; }
 fi
-env IW2_MP_BOTS=1 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_MENU_KEY_MS=1500 IW2_HOME="$TMP/home" IW2_KILLCAM_TRACE=1 \
+env IW2_MP_BOTS=1 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_MENU_KEY_MS=1500 IW2_HOME="$TMP/home" IW2_KILLCAM_TRACE=1 IW2_FOLLOW_TRACE=1 \
   IW2_MENU_KEYS="$W,$W,botgun:0:0,$W,$W,$W,$W,mpdamage:0:1:1000,$W,$W,$W,quit" \
   "$VIEW" "$MAIN" mp/mp_carentan --no-audio --no-intro --notarget --size 480x270 --cvar scr_dm_timelimit=0 >"$TMP/out.txt" 2>&1 \
   || { echo "FAIL: iw2view exited with $?"; tail -20 "$TMP/out.txt"; exit 1; }
@@ -57,4 +57,10 @@ echo "killcam of the gunner: $1 rendered frames, camera yaw against the drawn gu
 [ "$1" -ge 100 ] || { echo "FAIL: no killcam of the bot on the gun was drawn"; grep -E "botgun|killcam|fatal" "$TMP/out.txt" | head; exit 1; }
 awk -v y="$2" -v p="$3" -v t="$4" -v r="$5" -v o="$6" 'BEGIN{exit !(y < 0.05 && p < 0.05 && t > 2 && r < 0.01 && o < 2.5)}' \
   || { echo "FAIL: the gun moves against the camera in the killcam of a gunner who does not fire"; exit 1; }
+# No "following" rows in the host's killcam (docs/spec/mp-spectate.md "Client side").
+KC=$(grep -c '^fwtext net=0 killcam=1 ' "$TMP/out.txt")
+NONE=$(grep -c '^fwtext net=0 killcam=1 rows=0$' "$TMP/out.txt")
+echo "host killcam: $KC HUD frames, no following rows in $NONE"
+[ "$KC" -ge 100 ] && [ "$NONE" = "$KC" ] || { echo "FAIL: following rows in the host's killcam"; exit 1; }
+[ "$(grep -c '^fwtext net=0 killcam=0 \|^fwoverlay killcam=0 ' "$TMP/out.txt")" = 0 ] || { echo "FAIL: killcam frames taken for a live follow"; exit 1; }
 echo "iw2view killcamturret: ok"

@@ -70,7 +70,11 @@ void hudHealth(ClientState& ctx, HudFrame& hf) {
         const auto hv = world->player()->obj->get("health"), mv = world->player()->obj->get("maxhealth");
         const float frac = game::healthOverlayFraction(hv.isNumber() ? hv.asInt() : 0, mv.isNumber() ? mv.asInt() : 100, pm);
         const float oa = healthOverlay.frame(frac, cgNowMs(ctx), hp);
-        if (oa > 0.0f && !hudKillcam)
+        const bool overlayHidden = hudKillcam && hudKillcam->replay; // openiw2 leaves it out of a killcam only
+        // Debug: IW2_FOLLOW_TRACE, whether the overlay may be drawn in a followed view (tests/iw2view_follow.sh).
+        if (static const bool trace = std::getenv("IW2_FOLLOW_TRACE") != nullptr; trace && hudKillcam)
+            log::tracef("follow", "fwoverlay killcam=%d allowed=%d\n", int(hudKillcam->replay), int(!overlayHidden));
+        if (oa > 0.0f && !overlayHidden)
             for (const auto& itp : lm->items)
                 if (itp->ownerDraw == 109 && !itp->background.empty()) {
                     Quad2D q{0, 0, float(w), float(h)}; // HORIZONTAL_ALIGN_FULLSCREEN / VERTICAL_ALIGN_FULLSCREEN
