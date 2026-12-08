@@ -574,10 +574,15 @@ The original client picks one of the alias's entries at random each time it play
 different from the live one. OpenIW2 extension: each script sound carries a variant stamp (the server's world time when it
 was raised; in the event's otherwise unused time2, +88), archived with it; every client, live and in the killcam, picks the
 alias entry from the stamp, so a line sounds the same everywhere and in the replay. A stamp 0 (a 1.3 server) picks at random.
-The replay's voices end with the killcam: a line (or a shot, an explosion) of a replayed frame that is still sounding when the killcam
-ends is stopped at that moment, on the listen host as well as on a network client (where the end is the killcam-end marker of the
-snapshot, "Effects in the killcam"). The live world's sounds, which were muted during the killcam or start after it, are not touched.
-TODO(spec): the original's behavior at killcam end is not analysed; it is believed to cut the replay's sounds with the view change.
+The replay's voices end with the killcam. openiw2 notes every sound a killcam's replay starts and stops the ones still sounding at the
+moment the killcam ends, on the listen host and on a network client (where the end is the killcam-end marker of the snapshot,
+"Effects in the killcam"). That covers the script sounds, the shots' fire sounds (the followed client's own and the others'), the
+reload, melee, raise and put-away sounds of the followed client, the steps, jumps and landings, the explosions' sounds, the grenade
+bounces, the bullet impacts' sounds, the melee hit, and a turret's shot sounds. Not in it, so not touched: the live world's sounds that
+were muted during the killcam or that start after it, the server's own sound commands (`playLocalSound`, live), and the loop sounds,
+which follow their own entity state (a replayed turret's loop ends when the shown frame has none).
+TODO(spec): the original's behavior at killcam end is not known: no analysis of the 1.3 client's sound system at the view change was
+done, and openiw2 ends the replayed voices with the killcam so that no line of a replay is heard over the live game.
 
 Effects in the killcam (openiw2; src/game/killcamfx.cpp). The effects on screen are those of the replayed moment, not of the
 live world: a smoke screen thrown after the shown moment is not there, one thrown before it is there at the age it had then

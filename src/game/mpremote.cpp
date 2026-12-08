@@ -127,6 +127,7 @@ void World::mpSetRemotePlayerWeapon(int client, const std::string& weapon) {
 // Event numbers: the event-name table of the 1.3 Linux dedicated server (0x8183da0), docs/spec/net.md section 13.
 void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon, float /*pitch*/) {
     if (!mp_ || !mpRemote_ || client < 1 || size_t(client) >= mp_->clients.size()) return;
+    const KillcamVoiceScope voices(*this);
     Entity* e = mp_->clients[size_t(client)].ent;
     if (!e || !e->obj->get("origin").isVector()) return;
     const std::string wn = weapon.empty() ? e->obj->get("$weapon").toString() : weapon;
@@ -183,6 +184,7 @@ void World::mpRemotePlayerEvent(int client, int event, const std::string& weapon
 void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, const Vec3& reflect, int surface, int shooter, const Entity* turret,
                               int ageMs) {
     if (!mp_ || !mpRemote_) return;
+    const KillcamVoiceScope voices(*this);
     const bool killcam = mpLocalInKillcam();
     if (ageMs > 0) { // the marks of a shot the killcam hid
         marksOnlyImpact_ = true;
@@ -214,6 +216,7 @@ void World::mpRemoteBulletHit(int event, const Vec3& at, const Vec3& normal, con
 
 void World::mpRemoteFollowEvent(int event, const std::string& weapon) {
     if (!mp_ || !mpRemote_) return;
+    const KillcamVoiceScope voices(*this);
     mpFollowEventSound(event, weapon);
 }
 
@@ -231,7 +234,7 @@ void World::mpFollowEventSound(int event, const std::string& weapon) {
             const std::string a = weaponField(weapon, k);
             if (!a.empty()) {
                 float sec = 0;
-                playSound(a, nullptr, &sec, player_ ? player_->number : -1);
+                notedPlay(a, nullptr, &sec, player_ ? player_->number : -1);
                 return;
             }
         }
@@ -245,8 +248,8 @@ void World::mpFollowEventSound(int event, const std::string& weapon) {
     case mpev::kReloadStart: play({"reloadStartSoundPlayer", "reloadStartSound"}); break;
     case mpev::kReloadEnd: play({"reloadEndSoundPlayer", "reloadEndSound"}); break;
     case mpev::kRechamber: play({"rechamberSoundPlayer", "rechamberSound"}); break;
-    case mpev::kRaiseWeapon: playSound(weaponRaiseSound(weaponField(weapon, "raiseSound")), nullptr, nullptr, player_ ? player_->number : -1); break;
-    case mpev::kPutawayWeapon: playSound(weaponPutawaySound(weaponField(weapon, "putawaySound")), nullptr, nullptr, player_ ? player_->number : -1); break;
+    case mpev::kRaiseWeapon: notedPlay(weaponRaiseSound(weaponField(weapon, "raiseSound")), nullptr, nullptr, player_ ? player_->number : -1); break;
+    case mpev::kPutawayWeapon: notedPlay(weaponPutawaySound(weaponField(weapon, "putawaySound")), nullptr, nullptr, player_ ? player_->number : -1); break;
     case mpev::kAltSwitch: play({"altSwitchSound"}); break;
     case mpev::kMeleeSwipe: play({"meleeSwipeSound"}); break;
     case mpev::kPrepOffhand: play({"pullbackSound"}); break;
@@ -257,6 +260,7 @@ void World::mpFollowEventSound(int event, const std::string& weapon) {
 
 void World::mpRemoteFollowShot(const std::string& weapon, const Vec3& eye, const Vec3& forward, bool lastShot) {
     if (!mp_ || !mpRemote_ || !player_ || weapon.empty() || !this->weapon(weapon)) return;
+    const KillcamVoiceScope voices(*this);
     fireWeaponShot(*player_, weapon, eye, forward, lastShot, 0.0f);
 }
 
@@ -280,8 +284,8 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
 // event entity's number is not an entity of this world.
 void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp) {
     if (!mp_ || !mpRemote_ || alias.empty()) return;
-    const int h = startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
-    if (fxRemoteDelayMs_ >= 0) killcamNoteVoice(h); // a replayed line: it stops when the killcam ends
+    const KillcamVoiceScope voices(*this); // a replayed line: it stops when the killcam ends
+    startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
 }
 
 void World::mpRemoteFxReset(bool entering, int delayMs) {
@@ -327,6 +331,7 @@ void World::mpRemoteLoopFxEnd() {
 
 void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3& at, const Vec3& dir, int surface, int ageMs) {
     if (!mp_ || !mpRemote_ || !this->weapon(weapon)) return;
+    const KillcamVoiceScope voices(*this);
     if (ageMs > 0) return mpPastExplosion(rocket, weapon, at, dir, surface, ageMs, fxRemoteExiting_ && timeMs_ - ageMs >= fxEntryLiveMs_);
     if (rocket) missileExplosionEvent(weapon, at, dir, surface);
     else grenadeExplosionEffects(weapon, at, dir, surface);
@@ -334,6 +339,7 @@ void World::mpRemoteExplosion(bool rocket, const std::string& weapon, const Vec3
 
 void World::mpRemoteGrenadeBounce(int wire, int surface) {
     if (!mp_ || !mpRemote_ || surface < 0 || surface >= 23) return;
+    const KillcamVoiceScope voices(*this);
     const auto it = remoteModels_.find(wire);
     if (it == remoteModels_.end() || !it->second || it->second->obj->removed) return;
     const Vec3 at = it->second->obj->get("origin").asVector();

@@ -1224,7 +1224,7 @@ void World::playWeaponFireSound(Entity& shooter, const std::map<std::string, std
         const std::string* own = pick(true);
         mpArchiveEvent({ArchivedEvent::Sound, world ? *world : *snd, own ? *own : std::string(), start, {}, mpClientOf(shooter), shooter.number});
     }
-    if (!(mp_ && mpLocalInKillcam())) playSound(*snd, localShooter ? nullptr : &start, &seconds, shooter.number);
+    if (!(mp_ && mpLocalInKillcam())) notedPlay(*snd, localShooter ? nullptr : &start, &seconds, shooter.number);
     // EV_FIRE_WEAPON (0x4b7800): for an actor (entity type 9, 0x4b79ac) whose fire alias resolved (0x4b792a), 0x4c0e20 pings
     // the compass with the length of the started sound (0x4a35c0 -> 0x4423d0, ms) at the sound position (0x4b79b7).
     if (!shooter.isPlayer && shooter.obj->kind == "actor") compassPing(shooter, start, int(std::max(0.0f, seconds) * 1000.0f));

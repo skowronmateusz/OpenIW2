@@ -13,6 +13,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <algorithm>
 #include <set>
 #include <span>
 #include <string>
@@ -58,6 +59,9 @@ Value call(World& w, const std::string& fn, std::vector<Value> args, Value self 
 // What one viewer (a world with a front end's ears and eyes) was given.
 struct Seen {
     std::vector<std::string> sounds;     // every alias played
+    std::vector<std::pair<std::string, int>> started; // ... with its voice handle
+    std::vector<int> stopped;            // the voices stopped
+    bool wasStopped(int h) const { return std::find(stopped.begin(), stopped.end(), h) != stopped.end(); }
     std::vector<std::string> effects;    // every effect of an event (not the map's looped ones, not a seed)
     std::vector<std::string> seeds;      // the effects of a killcam's seed (aged)
     int tracers = 0, obituaries = 0, shakes = 0, resets = 0;
@@ -167,6 +171,7 @@ struct Game {
     net::Server server;
     std::vector<std::unique_ptr<Client>> clients;
     Seen hostSeen;
+    int nextHandle = 1;
     int64_t now = 1000;
     fs::Vfs& vfs;
 
@@ -179,8 +184,10 @@ struct Game {
         host.frame();
         host.playSound = [this](const std::string& alias, const game::Vec3*, float*, int) {
             hostSeen.sounds.push_back(alias);
-            return 0;
+            hostSeen.started.push_back({alias, nextHandle});
+            return nextHandle++;
         };
+        host.stopSound = [this](int h) { hostSeen.stopped.push_back(h); };
         game.setWorld(&host, kMap, gametype, 7);
         game.worldOwnedByHost = true;
         server.serverId = 7;
@@ -221,10 +228,12 @@ struct Game {
         cl->self = cl->net->clientNum;
         cl->view = std::make_unique<World>(vfs, kMap, true);
         cl->view->mpStartRemote();
-        cl->view->playSound = [cl](const std::string& alias, const game::Vec3*, float*, int) {
+        cl->view->playSound = [this, cl](const std::string& alias, const game::Vec3*, float*, int) {
             cl->seen.sounds.push_back(alias);
-            return 0;
+            cl->seen.started.push_back({alias, nextHandle});
+            return nextHandle++;
         };
+        cl->view->stopSound = [cl](int h) { cl->seen.stopped.push_back(h); };
         return cl;
     }
     void clearSeen() {
@@ -259,6 +268,8 @@ struct Loud {
     int64_t startMs = 0;
     script::ObjectPtr icon, plain; // the death icon (archived, the default) and the element with archived false
 };
+// The sound categories of the loud span: the explosion, the grenade's bounce, a step, the shot, a script sound.
+const std::vector<std::string> kCategories = {"grenade_explode", "grenade_bounce", "step_run", "_fire", "weap_m1garand_ping", "bullet_small", "gear_rattle"};
 constexpr int kStepEvent = 6; // a run step on concrete (src/game/playerevents.cpp)
 
 Loud loudLive(Game& g, Entity& actor, int actorClient, Entity& other, Entity& viewer, int frames) {
@@ -349,6 +360,33 @@ void checkReplay(const char* label, const Seen& s, const Loud& l, bool local = f
     CHECK(s.obituaries == 0);
 }
 
+// The replay's voices end with the killcam (docs/spec/mp-hud.md "Script sounds in the killcam"): every sound of each category the
+// replay started (`replayed`, taken before the killcam ended) is stopped in `after` (the time from the end on), and nothing else is.
+void checkVoicesStopped(const char* label, const Seen& replayed, const Seen& after, const std::vector<std::string>& categories) {
+    std::set<int> replayHandles;
+    for (const auto& [alias, h] : replayed.started) replayHandles.insert(h);
+    for (const std::string& cat : categories) {
+        int n = 0;
+        for (const auto& [alias, h] : replayed.started)
+            if (alias.find(cat) != std::string::npos) {
+                ++n;
+                if (!after.wasStopped(h)) {
+                    std::cerr << label << ": " << alias << " (" << cat << ") keeps sounding after the killcam\n";
+                    ++failures;
+                }
+            }
+        if (n == 0) {
+            std::cerr << label << ": the replay played no " << cat << "\n";
+            ++failures;
+        }
+    }
+    for (const int h : after.stopped)
+        if (!replayHandles.count(h)) {
+            std::cerr << label << ": a voice that was not the replay's was stopped (" << h << ")\n";
+            ++failures;
+        }
+}
+
 void run(fs::Vfs& vfs) {
     Game g(vfs, "dm");
     g.host.mpAutoJoin(0);
@@ -423,9 +461,16 @@ void run(fs::Vfs& vfs) {
         const int bouncesInKillcam = second && second->grenade ? int(second->grenade->bounceEvents.size()) : 0;
         CHECK(bouncesInKillcam >= 1);
         CHECK(alpha->seen.count("grenade_bounce") == 0);
-        g.clearSeen();
-        endKillcam(*a);
-        g.run(20);
+        {
+            // The live sounds of the killcam's time (the viewer's own local sound, a server command) are not the replay's: not stopped.
+            const Seen live = alpha->seen;
+            CHECK(live.count("MP_hit_alert") == 1);
+            g.clearSeen();
+            endKillcam(*a);
+            g.run(20);
+            for (const auto& [alias, h] : live.started) CHECK(!alpha->seen.wasStopped(h));
+            CHECK(alpha->seen.stopped.empty());
+        }
         CHECK(!alpha->following);
         const int bouncesAfter = second && second->grenade && !second->obj->removed ? int(second->grenade->bounceEvents.size()) : bouncesInKillcam;
         alpha->seen.print("net, after the killcam");
@@ -444,8 +489,13 @@ void run(fs::Vfs& vfs) {
         checkReplay("net", alpha->seen, l);
         CHECK(alpha->seen.tracers >= 1);
         CHECK(alpha->hudShaders("headicon_dead") == 3); // the death icon exists in the shown frames by now
-        endKillcam(*a);
-        g.run(40);
+        {
+            const Seen replayed = alpha->seen;
+            alpha->seen.stopped.clear();
+            endKillcam(*a);
+            g.run(40);
+            checkVoicesStopped("net", replayed, alpha->seen, kCategories);
+        }
 
         // The viewer's own seconds in its own killcam (the usual case: the killer looked at it): its body is a puppet of the replay
         // like the others, so its shot, its step and its grenade play there (live, its own client predicts them).
@@ -460,8 +510,13 @@ void run(fs::Vfs& vfs) {
         CHECK(alpha->following);
         checkReplay("net, the own body", alpha->seen, own);
         CHECK(alpha->seen.tracers >= 1);
-        endKillcam(*a);
-        g.run(40);
+        {
+            const Seen replayed = alpha->seen;
+            alpha->seen.stopped.clear();
+            endKillcam(*a);
+            g.run(40);
+            checkVoicesStopped("net, the own body", replayed, alpha->seen, kCategories);
+        }
     }
     // --- The listen server's own player: the host watches bravo's quiet seconds while alpha is loud. ---
     {
@@ -484,9 +539,14 @@ void run(fs::Vfs& vfs) {
         CHECK(g.hostSeen.count("MP_hit_alert") == 1); // playLocalSound is a server command: live
         CHECK(l.icon && !g.host.mpHudElemVisible(l.icon));
         CHECK(l.plain && g.host.mpHudElemVisible(l.plain));
-        g.clearSeen();
-        endKillcam(*h);
-        g.run(20);
+        {
+            const Seen live = g.hostSeen;
+            g.hostSeen.stopped.clear();
+            endKillcam(*h);
+            g.run(20);
+            for (const auto& [alias, hd] : live.started) CHECK(!g.hostSeen.wasStopped(hd)); // the live sounds of the killcam's time sound on
+            g.clearSeen();
+        }
         CHECK(g.hostSeen.count("grenade_explode") == 0 && g.hostSeen.count("grenade_bounce") == 0 && g.hostSeen.count("weap_m1garand_ping") == 0);
         CHECK(g.hostSeen.obituaries == 0);
         g.run(100);
@@ -500,8 +560,15 @@ void run(fs::Vfs& vfs) {
         checkReplay("local", g.hostSeen, l, true);
         CHECK(g.hostSeen.tracers >= 1);
         CHECK(g.host.mpHudElemVisible(l.icon));
-        endKillcam(*h);
-        g.run(10);
+        {
+            const Seen replayed = g.hostSeen;
+            g.hostSeen.stopped.clear();
+            endKillcam(*h);
+            g.run(10);
+            std::vector<std::string> cats = kCategories;
+            cats.push_back("melee_hit");
+            checkVoicesStopped("local", replayed, g.hostSeen, cats);
+        }
 
         // The host's own seconds in its own killcam.
         g.run(60);
@@ -516,8 +583,13 @@ void run(fs::Vfs& vfs) {
         CHECK(g.host.mpLocalInKillcam());
         checkReplay("local, the own body", g.hostSeen, own, true);
         CHECK(g.hostSeen.tracers >= 1);
-        endKillcam(*h);
-        g.run(10);
+        {
+            const Seen replayed = g.hostSeen;
+            g.hostSeen.stopped.clear();
+            endKillcam(*h);
+            g.run(10);
+            checkVoicesStopped("local, the own body", replayed, g.hostSeen, kCategories);
+        }
     }
     // A spawn starts the recorded view state afresh (docs/spec/mp-hud.md "The recorded view state"): the frame of the spawn is
     // archived before the client's mover records again, and must not carry the weapon state of the last life (a throw).

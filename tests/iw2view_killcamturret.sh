@@ -15,6 +15,24 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$NAV" "$TMP/home"
 W=wait,wait,wait
+# The bots' navigation graph of the map is generated in the background on the first start with bots and cached in $NAV (written by
+# a rename, so a file there is complete). With a cold cache the generation takes longer than the timed key script below leaves it,
+# the bot would not reach the gun in time and no killcam would be drawn. A first start waits for the cache file (it ends when the
+# file is there, when the process is gone, or after 150 s) and is stopped; with a warm cache this step is skipped.
+if ! ls "$NAV"/mp_carentan_*.nav >/dev/null 2>&1; then
+  env IW2_MP_BOTS=1 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_MENU_KEY_MS=1500 IW2_HOME="$TMP/home" \
+    IW2_MENU_KEYS="$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,$W,quit" \
+    "$VIEW" "$MAIN" mp/mp_carentan --no-audio --no-intro --notarget --size 480x270 --cvar scr_dm_timelimit=0 >"$TMP/warm.txt" 2>&1 &
+  WARM=$!
+  n=0
+  while [ $n -lt 150 ] && kill -0 "$WARM" 2>/dev/null && ! ls "$NAV"/mp_carentan_*.nav >/dev/null 2>&1; do
+    sleep 1
+    n=$((n + 1))
+  done
+  kill "$WARM" 2>/dev/null
+  wait "$WARM" 2>/dev/null
+  ls "$NAV"/mp_carentan_*.nav >/dev/null 2>&1 || { echo "FAIL: the navigation graph was not generated"; tail -10 "$TMP/warm.txt"; exit 1; }
+fi
 env IW2_MP_BOTS=1 IW2_MP_AUTOJOIN=1 IW2_MP_TEAM=allies IW2_NAV_CACHE="$NAV" IW2_MENU_KEY_MS=1500 IW2_HOME="$TMP/home" IW2_KILLCAM_TRACE=1 \
   IW2_MENU_KEYS="$W,$W,botgun:0:0,$W,$W,$W,$W,mpdamage:0:1:1000,$W,$W,$W,quit" \
   "$VIEW" "$MAIN" mp/mp_carentan --no-audio --no-intro --notarget --size 480x270 --cvar scr_dm_timelimit=0 >"$TMP/out.txt" 2>&1 \

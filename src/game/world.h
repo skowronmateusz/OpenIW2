@@ -2405,8 +2405,21 @@ private:
     bool killcamSwapped_ = false;
     std::map<int, std::pair<std::string, int>> killcamLoops_; // turret entity number -> the replayed fire loop (alias, sound handle)
     // The voices a killcam's replay started (script sounds, shots, explosions of the replayed frames): stopped when it ends.
+    // Every sound start inside a KillcamVoiceScope is noted (startSound, notedPlay): the replay's own entry points. A network client
+    // notes only while its killcam shows (the killcam-start marker came, the end marker not yet).
     std::vector<int> killcamVoices_;
-    void killcamNoteVoice(int handle) { if (handle > 0) killcamVoices_.push_back(handle); }
+    int killcamScope_ = 0;
+    struct KillcamVoiceScope {
+        World& w;
+        explicit KillcamVoiceScope(World& x) : w(x) { ++w.killcamScope_; }
+        ~KillcamVoiceScope() { --w.killcamScope_; }
+    };
+    bool killcamNoting() const { return killcamScope_ > 0 && (!mpRemote_ || fxRemoteDelayMs_ >= 0); }
+    int notedPlay(const std::string& alias, const Vec3* origin, float* duration, int owner) {
+        const int h = playSound(alias, origin, duration, owner);
+        if (h > 0 && killcamNoting()) killcamVoices_.push_back(h);
+        return h;
+    }
     void killcamStopVoices();
     bool killcamReplay_ = false; // the killcam replays an archived explosion (not logged or archived again)
     // The effects of the killcam (docs/spec/mp-hud.md "Effects in the killcam"; src/game/killcamfx.cpp): at its start and end the

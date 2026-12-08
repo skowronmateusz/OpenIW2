@@ -8,6 +8,7 @@
 #include <cstring>
 #include <span>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -124,6 +125,12 @@ struct Seen {
     std::string flashFx, viewFx, loop, stop;
     int flashes = 0, viewFlashes = 0, loops = 0, stops = 0; // flashes: either effect; viewFlashes: the own turret's (viewFlashEffect)
     std::vector<int> live; // handles of the started loops not stopped yet
+    std::map<int, std::string> open; // every voice started and not stopped (the fake mixer never lets one finish)
+    int opened(int from, int to) const { // voices of the handles [from, to) still open
+        int n = 0;
+        for (const auto& [h, a] : open) n += h >= from && h < to;
+        return n;
+    }
     int nextHandle = 1;
     void attach(World& w) {
         w.playSound = [this](const std::string& alias, const game::Vec3*, float*, int) {
@@ -132,9 +139,13 @@ struct Seen {
                 live.push_back(nextHandle);
             }
             if (alias == stop) ++stops;
+            open[nextHandle] = alias;
             return nextHandle++;
         };
-        w.stopSound = [this](int h) { live.erase(std::remove(live.begin(), live.end(), h), live.end()); };
+        w.stopSound = [this](int h) {
+            live.erase(std::remove(live.begin(), live.end(), h), live.end());
+            open.erase(h);
+        };
     }
     void drain(World& w) {
         for (const auto& f : w.takeFxEvents())
@@ -250,6 +261,7 @@ void run(fs::Vfs& vfs) {
         const float delay = float(g.host.timeMs() - bMs + 100) * 0.001f;
         (void)g.host.takeFxEvents();
         hs.flashes = vs.flashes = hs.viewFlashes = vs.viewFlashes = hs.loops = vs.loops = hs.stops = vs.stops = 0;
+        const int hostFrom = hs.nextHandle, viewerFrom = vs.nextHandle; // the voices of the replay start from here
         startKillcam(*pv, *pg, delay);
         startKillcam(*hostPlayer, *pg, delay);
         int hostIn = 0, viewerIn = 0, hostTurret = 0, viewerTurret = 0, hostTurretEnt = 0, viewerTurretEnt = 0;
@@ -307,9 +319,13 @@ void run(fs::Vfs& vfs) {
         CHECK(hs.loops >= 1 && vs.loops >= 1);
         CHECK(hs.stops == 1 && vs.stops == 1);
         CHECK(hs.live.empty() && vs.live.empty()); // the loops ended with the frames
+        // The turret's shot sounds of the replayed frames sound until the killcam ends, and not after it.
+        const int hostTo = hs.nextHandle, viewerTo = vs.nextHandle;
+        CHECK(hs.opened(hostFrom, hostTo) >= 5 && vs.opened(viewerFrom, viewerTo) >= 5);
         endKillcam(*pv);
         endKillcam(*hostPlayer);
         for (int i = 0; i < 10; ++i) step();
+        CHECK(hs.opened(hostFrom, hostTo) == 0 && vs.opened(viewerFrom, viewerTo) == 0);
         hs.live.clear();
         vs.live.clear();
     }
@@ -362,6 +378,7 @@ void run(fs::Vfs& vfs) {
                   << vs.loops << " loops\n";
         CHECK(hs.flashes >= 4 && vs.flashes >= 4);
         CHECK(hs.loops >= 1 && vs.loops >= 1);
+        CHECK(!hs.live.empty() && !vs.live.empty()); // the live loop that starts after the killcam sounds on
         cg.buttons = 0;
     }
 

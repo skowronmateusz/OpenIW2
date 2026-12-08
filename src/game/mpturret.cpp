@@ -172,6 +172,7 @@ void World::mpClientTurretRelease(size_t client) {
 
 void World::mpRemoteTurretFire(Entity& turret, bool trace) {
     if (!mpRemote_ || !turret.turret || turret.obj->removed) return;
+    const KillcamVoiceScope voices(*this);
     shootTurret(turret, trace); // the world applies no damage in a network client (World::damage)
 }
 
@@ -189,6 +190,7 @@ void World::mpSetRemoteTurretSound(Entity& turret, const std::string& loop, cons
     // event 0xb3 (0x4e18c3), and the server sends loopFireSound / stopFireSound only (docs/spec/turrets.md "Multiplayer").
     if (!stop.empty()) {
         const Vec3 at = turret.obj->get("origin").asVector();
+        const KillcamVoiceScope voices(*this);
         startSound(stop, &at);
     }
     setTurretLoop(turret, loop);
