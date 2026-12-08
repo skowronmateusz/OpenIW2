@@ -44,6 +44,9 @@
 #include <vector>
 
 namespace iw2::game {
+
+// An MP script HUD element made after `timeMs` (World time) did not exist in that frame (killcam); -1: any.
+bool mpHudElemExistedAt(const script::ObjectPtr& h, int64_t timeMs);
 struct BotSystem; // src/game/mpbots.h
 struct MpBot;
 enum class BotCue : int;

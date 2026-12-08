@@ -2205,6 +2205,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             // is sent, with a change begun after the shown frame as over (docs/spec/mp-hud.md "What the killcam client draws":
             // the killer's hit marker is not seen). TODO(spec): the elements as they were at the archived time.
             const bool killer = kc.frame && archived;
+            if (killer && !game::mpHudElemExistedAt(h, kc.frame->timeMs)) continue; // made after the shown frame (a later death icon)
             const Value owner = h->get("$owner");
             if (owner.isNumber() && owner.asInt() != (killer ? kc.client : self)) continue;
             const Value team = h->get("$team");

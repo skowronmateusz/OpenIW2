@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
+#include <span>
 
 namespace {
 
@@ -203,6 +205,20 @@ int main() {
             // A fade begun before the shown frame stays as it is (the original's element equals the live one then).
             CHECK(iw2::game::mpKillcamHudStart(frameMs - 300, 1000, frameMs, w.timeMs()) == frameMs - 300);
             CHECK(w.mpHudElemKillcamFrameMs(title) == -1);
+        }
+        // An element made now, after the shown frame (a death icon of a kill during the killcam, _deathicons.gsc): not in the
+        // killcam's archived part; the same element not archived is drawn (the viewer's own current part).
+        iw2::script::Thread t;
+        std::vector<Value> none;
+        iw2::script::CallContext cc{w.vm(), t, Value(), std::span<Value>(none)};
+        const Value later = w.vm().builtin("newhudelem")(cc);
+        CHECK(later.isObject());
+        if (later.isObject()) {
+            CHECK(!w.mpHudElemVisible(later.asObject()));
+            later.asObject()->set("archived", Value(false));
+            CHECK(w.mpHudElemVisible(later.asObject()));
+            later.asObject()->set("archived", Value(true));
+            CHECK(!w.mpHudElemVisible(later.asObject()));
         }
     }
     // The front end's view: the killer's archived eye 9 s back (the spot it stood at then), not its live position.

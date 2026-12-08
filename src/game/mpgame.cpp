@@ -283,9 +283,16 @@ bool World::mpHudElemVisible(const script::ObjectPtr& h) const {
         if (lc.ent && mpKillcamFrame() >= 0) {
             const Value sc = lc.ent->obj->get("spectatorclient");
             client = mpClientOfNumber(sc.isNumber() ? sc.asInt() : -1);
+            if (!mpHudElemExistedAt(h, mpHudElemKillcamFrameMs(h))) return false;
         }
     }
     return mpHudElemVisibleTo(h, client);
+}
+
+// An element made after `timeMs` (World time) did not exist in that frame; -1: any.
+bool mpHudElemExistedAt(const script::ObjectPtr& h, int64_t timeMs) {
+    const Value c = h->get("$created");
+    return timeMs < 0 || !c.isNumber() || int64_t(c.asInt()) <= timeMs;
 }
 
 int64_t World::mpHudElemKillcamFrameMs(const script::ObjectPtr& h) const {

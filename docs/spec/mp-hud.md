@@ -542,7 +542,8 @@ fire animation (lastShotAnim for the shot that emptied the clip) from the same m
 the gun's tag_flash once per shot, as the live view weapon does. The view weapon's state (its animation, the aim
 fraction and its zoom, reloads, the bolt cycle, raises and drops, grenade throws, the bob and the recoil) comes from
 the recorded view state below. TODO(spec): HUD elements as they were at the archived time (the live elements are
-used), the killer's team at that time, the shared-ammo group sum for the killer's stock, the HUD fade touches during
+used, without the archived ones made after the shown frame: openiw2 keeps each element's creation time, so a death icon
+of a kill during the killcam is not drawn in it; an element removed since stays away), the killer's team at that time, the shared-ammo group sum for the killer's stock, the HUD fade touches during
 the killcam, the followed client's world-model muzzle flash, and the safe-area margins.
 
 Missiles, explosions and shell shock in the killcam. The archive keeps whole entity states (0x809b016), so a missile
