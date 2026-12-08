@@ -466,6 +466,10 @@ int runDedicated(fs::Vfs& vfs, const DedicatedSettings& s) {
     host.setMaxClients(maxClients);
     host.bots = s.bots;
     host.botSkill = s.botSkill;
+    // The bots share the slots with the players: a server whose bots take every slot turns each player away as full.
+    if (s.bots >= maxClients)
+        std::printf("warning: --bots %d with sv_maxclients %d leaves no slot for a player (the server is full); raise --maxclients\n", s.bots,
+                    maxClients);
 
     WorldGame game(nullptr, "", "", 0, maxClients);
     iw2::net::Server server(game, static_cast<uint32_t>(nowMs()));

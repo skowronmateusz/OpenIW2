@@ -220,7 +220,7 @@ static float3 enh_screen_gi(float4 fragPos, constant EnhFragU& eu, constant EnhD
 // ---- specular: GGX from the spec / gloss maps, environment and screen-space reflections (docs/render-enhanced.md "Materials") ----
 
 // Roughness (GGX alpha) of a specular map alpha: the Phong exponent of the $specularity column it selects (docs/spec/material.md
-// via main.cpp specularityTable: P = ln 0.1 / ln cos((180 - 175 t) / 4 degrees)), then the Blinn-Phong to GGX match
+// via scene.cpp specularityTable: P = ln 0.1 / ln cos((180 - 175 t) / 4 degrees)), then the Blinn-Phong to GGX match
 // alpha = sqrt(2 / (P + 2)).
 static float enh_phong_power(float specAlpha) {
     const float t = saturate((specAlpha * 32.0 - 0.5) / 30.0);

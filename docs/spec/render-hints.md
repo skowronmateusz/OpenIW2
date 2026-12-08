@@ -312,7 +312,7 @@ Addresses are in the 1.3 renderer DLL unless marked exe. World pointer 0x101d1b9
   at that size, so the depth gap of near-coplanar parts (the button on the sleeve) changed from frame to frame as the gun swayed
   and the eye moved by hundredths of a unit; the part flickered between lit and covered.
 - The view model's draw items now carry a camera-relative transform (offset from the eye) and are drawn with a view matrix whose
-  eye is the origin (`applyViewModelSpace` in apps/iw2view/main.cpp, offset from `viewModelOffset`, src/game/viewspace.h). The
+  eye is the origin (`applyViewModelSpace` in apps/iw2view/renderer.h, offset from `viewModelOffset`, src/game/viewspace.h). The
   eye uniform and the l_point light positions of these items are shifted the same way, so distances (fog, specular half angle,
   light falloff) are unchanged. `IW2_NO_DEPTH_HACK=1` (view model without the depth range) draws it in world space as before,
   since the camera-relative path is taken only by depth-hack items. Test: tests/test_viewspace.cpp. TODO(spec): the original's own handling of this rounding.

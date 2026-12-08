@@ -1,5 +1,8 @@
-// The enhanced mode's out-of-line Renderer passes (docs/render-enhanced.md), included by main.cpp at this point; it is a
-// part of main.cpp (same translation unit), split off to keep that file under the repository's size limit.
+// The enhanced mode's out-of-line Renderer passes (docs/render-enhanced.md); the class is in renderer.h.
+#include "renderer.h"
+
+namespace iw2view {
+
 // ---- enhanced mode passes (docs/render-enhanced.md) ----
 
 void Renderer::enhPrepare(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Camera& cam, const std::vector<DrawItem>& items, uint32_t, uint32_t) { // sizes: the render size (the aspect is frameAspect())
@@ -1456,3 +1459,6 @@ void Renderer::enhPost(SDL_GPUCommandBuffer* cmd, uint32_t w, uint32_t h, const 
         }
     }
 }
+
+
+} // namespace iw2view

@@ -1,6 +1,5 @@
-// The killcam / follow camera of iw2view (the rig step and the camera of a rendered frame), included by main.cpp inside its
-// main function at this point; it is a part of main.cpp (same translation unit), split off to keep that file under the
-// repository's size limit.
+// The killcam / follow camera of iw2view (the rig step and the camera of a rendered frame), included by main_items.inc inside the
+// main function at this point; it is a part of main() (same translation unit), split off to keep that file small.
         // Steps the rig to this frame's view (the record of the followed client) at the camera it is drawn from.
         auto killcamRigStep = [&](const game::World::MpKillcamView& v) {
             KillcamRig& r = killcamRig;

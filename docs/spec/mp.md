@@ -90,7 +90,7 @@ name).
 
 Evidence: VAs in the patch 1.3 MP executable (client) and in the 1.3 Linux dedicated server, the shipped
 `ui_mp/scriptmenus/*.menu`, `default_mp.cfg` and `maps/mp/gametypes/_menus.gsc`. Implementation: `src/game/mpgame.cpp`
-(server side), `apps/iw2view/main.cpp` (local client), `src/game/clientinput.cpp` (bound console commands).
+(server side), `apps/iw2view/main_*.inc` (local client), `src/game/clientinput.cpp` (bound console commands).
 
 ### Menus the gametypes use
 `_menus.gsc:1-22` names and precaches them: `ingame` (the ESC menu), `team_<allies><axis>` (team choice, e.g.

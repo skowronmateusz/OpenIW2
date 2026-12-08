@@ -26,7 +26,7 @@ direction stays the same.
 - Part 3: the sun's visibility (0..1). The sun term `visibility × sun colour × max(0, N·L)` is added at runtime, so the shipped
   coefficients hold everything except direct sun: bounced sun, sky and lamps.
 - The sun: direction from worldspawn `sundirection`, colour from `suncolor` / `sunlight` / `ambient` / `diffuseFraction`
-  (main.cpp `worldSunColor`, with its TODO(spec)).
+  (scene.cpp `worldSunColor`, with its TODO(spec)).
 - Map lights: the `light` entities in the entity text (origin, radius, intensity, `_color`; spot lights add a target and
   `fov_inner` / `fov_outer`). The engine never reads them, so their meaning comes from our own calibration, not from the
   original compiler (which we do not have). TODO(spec): the original compiler's falloff.

@@ -4,7 +4,7 @@ How the multiplayer menus lead from the main menu to a running map: the menu set
 "start new server" screen, its commands, and openiw2's extension for bots and weapon classes. Evidence: the shipped
 menus under `ui_mp/` and `ui/` (cited as `file:line`, not reproduced), the data files `mp/CoD2maps.arena` and
 `maps/mp/gametypes/*`, and VAs in the patch 1.3 MP executable (marked "MP") or the patch 1.3 SP executable ("SP").
-Implementation: `src/ui/mpserver.{h,cpp}`, `src/ui/frontend.cpp`, `src/ui/menurun.cpp`, iw2view (`apps/iw2view/main.cpp`).
+Implementation: `src/ui/mpserver.{h,cpp}`, `src/ui/frontend.cpp`, `src/ui/menurun.cpp`, iw2view (`apps/iw2view/main_frontend.inc`, `main_commands.inc`).
 Test: `tests/test_mpui.cpp` (ctest `mpui`, and `mpui_world` with the game files).
 
 ## From the single-player menu (openiw2 extension)
@@ -381,6 +381,15 @@ The original's address parser (0x448d50) accepts a numeric address or a host nam
 (default port 28960, port 1..65535). Numeric addresses complete at once; a name (A record, `getaddrinfo` with AF_INET) is looked up on a thread and polled once per frame
 with a limit of 4 s, so the UI does not wait. Used by favorites, the console and menu command `connect`, and any address entry; `+connect` runs before there is a window and waits with the same
 limit. A failure shows `EXE_BADSERVERADDRESS` in `error_popmenu` (the same path as a refused connection, docs/spec/net.md section 14).
+
+## Joining a server (openiw2)
+
+The join (a row of the list, a favorite, `connect`) starts the handshake (getchallenge, connect, the gamestate; docs/spec/net.md)
+and returns at once: the handshake is polled once per frame, as the name lookup above, so the window and the menus stay
+responsive while the server is slow or does not answer (up to the client's connect limit of 10 s). It ends in the server's
+map, or in `error_popmenu` with the server's error or the timeout (docs/spec/net.md section 14). A new join while one waits
+replaces it. TODO(spec): the original's connecting screen ("Awaiting challenge..." and the like) is not shown; the menu
+stays as it was meanwhile.
 
 ## Vote menus
 

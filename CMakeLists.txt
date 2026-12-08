@@ -196,7 +196,7 @@ if(SDL3_FOUND)
   # Native Metal interop for the enhanced renderer's MetalFX and ray tracing (apps/iw2view/metalnative.mm); the features are
   # compiled in only with SDL3 built with tools/sdl/sdl-3.4.20-metal-handles.patch (README "Build from source").
   enable_language(OBJCXX)
-  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm apps/iw2view/updateui.cpp)
+  add_executable(iw2view apps/iw2view/main.cpp apps/iw2view/scene.cpp apps/iw2view/renderer_enhanced.cpp apps/iw2view/appstart.cpp apps/iw2view/jpeg.cpp apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm apps/iw2view/updateui.cpp)
   set_source_files_properties(apps/iw2view/metalnative.mm apps/iw2view/rebake.mm apps/iw2view/updatefetch.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(iw2view PRIVATE "-framework Metal" "-framework MetalFX" "-framework Foundation")
   target_link_libraries(iw2view PRIVATE iw2_dedicated iw2_netgame iw2_video SDL3::SDL3)
@@ -267,8 +267,22 @@ add_test(NAME gunaim COMMAND test_gunaim)
 add_executable(test_viewimpulses tests/test_viewimpulses.cpp)
 target_link_libraries(test_viewimpulses PRIVATE iw2_game)
 add_test(NAME viewimpulses COMMAND test_viewimpulses)
+# iw2view's source is split over main.cpp, its main_*.inc parts (inside main()), scene.cpp, appstart.cpp and the headers. The source checks
+# (test_renderclock, test_profilekeys, test_clientrestart) read it as one text: all of those files joined, main.cpp first.
+file(GLOB IW2VIEW_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/apps/iw2view/*.cpp ${CMAKE_SOURCE_DIR}/apps/iw2view/*.h
+     ${CMAKE_SOURCE_DIR}/apps/iw2view/*.inc)
+list(FILTER IW2VIEW_SOURCES EXCLUDE REGEX "\\.metal\\.inc$")
+list(REMOVE_ITEM IW2VIEW_SOURCES ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+list(PREPEND IW2VIEW_SOURCES ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+set(IW2VIEW_SOURCE_TEXT ${CMAKE_BINARY_DIR}/iw2view_source.txt)
+string(REPLACE ";" "|" IW2VIEW_SOURCE_LIST "${IW2VIEW_SOURCES}")
+add_custom_command(OUTPUT ${IW2VIEW_SOURCE_TEXT}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${IW2VIEW_SOURCE_TEXT} "-DFILES=${IW2VIEW_SOURCE_LIST}" -P ${CMAKE_SOURCE_DIR}/tools/cmake/concat_files.cmake
+  DEPENDS ${IW2VIEW_SOURCES} ${CMAKE_SOURCE_DIR}/tools/cmake/concat_files.cmake VERBATIM)
+add_custom_target(iw2view_source ALL DEPENDS ${IW2VIEW_SOURCE_TEXT})
 add_executable(test_renderclock tests/test_renderclock.cpp)
-add_test(NAME renderclock COMMAND test_renderclock ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+add_dependencies(test_renderclock iw2view_source)
+add_test(NAME renderclock COMMAND test_renderclock ${IW2VIEW_SOURCE_TEXT})
 add_executable(test_viewflash tests/test_viewflash.cpp)
 target_link_libraries(test_viewflash PRIVATE iw2_game)
 add_test(NAME viewflash COMMAND test_viewflash)
@@ -483,9 +497,10 @@ add_test(NAME profile COMMAND test_profile)
 # The one key table of a profile for SP and MP (docs/spec/controls.md "Profile key tables"); with the game files also the shipped defaults.
 add_executable(test_profilekeys tests/test_profilekeys.cpp)
 target_link_libraries(test_profilekeys PRIVATE iw2_game)
-add_test(NAME profilekeys COMMAND test_profilekeys ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+add_dependencies(test_profilekeys iw2view_source)
+add_test(NAME profilekeys COMMAND test_profilekeys ${IW2VIEW_SOURCE_TEXT})
 if(IW2_TEST_MAIN)
-  add_test(NAME profilekeys_world COMMAND test_profilekeys ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+  add_test(NAME profilekeys_world COMMAND test_profilekeys ${IW2VIEW_SOURCE_TEXT})
   set_tests_properties(profilekeys_world PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
 add_executable(test_hitmarker tests/test_hitmarker.cpp)
@@ -1297,6 +1312,9 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   add_test(NAME iw2viewfog_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_fog.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
     $<TARGET_FILE:iw2netinfo> ${IW2_TEST_MAIN})
   set_tests_properties(iw2viewfog_e2e PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" PASS_REGULAR_EXPRESSION "iw2view fog: ok" TIMEOUT 400)
+  # A join to a server that does not answer keeps the client drawing (tests/iw2view_joinwait.sh, docs/spec/mp-ui.md).
+  add_test(NAME iw2viewjoinwait_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_joinwait.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN})
+  set_tests_properties(iw2viewjoinwait_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view join wait: ok" TIMEOUT 120)
   # Network clients over a time-limit end with an empty rotation (docs/spec/mp.md "Fast restart"): the team menu stays open after
   # the forced restart, and a damaged player takes no damage frame from it and spawns again.
   add_test(NAME iw2viewrestartclient_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_restartclient.sh $<TARGET_FILE:iw2view> $<TARGET_FILE:iw2server>
@@ -1517,11 +1535,12 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(playershadowbody PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN}")
 endif()
 
-# The client's caches over an in-place restart (tests/test_clientrestart.cpp, src/game/clientlevel.h); the source check reads iw2view's main.cpp.
+# The client's caches over an in-place restart (tests/test_clientrestart.cpp, src/game/clientlevel.h); the source check reads iw2view's source text (the files of apps/iw2view joined, see IW2VIEW_SOURCE_TEXT).
 add_executable(test_clientrestart tests/test_clientrestart.cpp)
 target_link_libraries(test_clientrestart PRIVATE iw2_game)
+add_dependencies(test_clientrestart iw2view_source)
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
-  add_test(NAME clientrestart COMMAND test_clientrestart ${CMAKE_SOURCE_DIR}/apps/iw2view/main.cpp)
+  add_test(NAME clientrestart COMMAND test_clientrestart ${IW2VIEW_SOURCE_TEXT})
   set_tests_properties(clientrestart PROPERTIES ENVIRONMENT "IW2_MAIN=${IW2_TEST_MAIN};IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache" TIMEOUT 300)
 endif()
 

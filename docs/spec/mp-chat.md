@@ -3,7 +3,7 @@
 Evidence: VAs in the patch 1.3 MP executable (it contains both the client and the game module), the shipped
 `default_mp.cfg`, `ui_mp/ingame.txt`, `ui_mp/wm_quickmessage.menu`, `ui_mp/scriptmenus/quick*.menu`,
 `maps/mp/gametypes/_quickmessages.gsc` and `maps/mp/gametypes/_menus.gsc`. Implementation: `src/game/mpchat.{h,cpp}`
-(server side and the client chat buffer), `apps/iw2view/main.cpp` (input field, drawing), `src/ui/frontend.cpp` (execKey).
+(server side and the client chat buffer), `apps/iw2view/main_hud.inc` (input field, drawing), `src/ui/frontend.cpp` (execKey).
 
 ## Key bindings
 `default_mp.cfg:54-56` binds t to `chatmodepublic`, y to `chatmodeteam` and v to `mp_QuickMessage`.
