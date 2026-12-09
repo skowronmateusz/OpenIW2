@@ -92,9 +92,17 @@ int main() {
             const auto& log = w.mpState().obituaryLog;
             for (; obits < log.size(); ++obits)
                 if (log[obits].victim == c0) {
-                    std::cout << "bot kill: attacker " << log[obits].attacker << " weapon " << log[obits].weapon << "\n";
+                    std::cout << "bot kill: attacker " << log[obits].attacker << " weapon " << log[obits].weapon << " mod " << log[obits].mod << "\n";
                     CHECK(log[obits].attacker == bot);
-                    CHECK(log[obits].weapon == gun);
+                    // A head shot's obituary carries the means-of-death byte instead of the weapon (mpMakeObituary, as
+                    // the original's event): whether a pellet takes the head depends on the bot's aim that frame, so the
+                    // weapon the gametype credited is read from the script's obituary call itself.
+                    if (log[obits].modByte) CHECK(log[obits].mod == 8 && log[obits].weapon.empty());
+                    else CHECK(log[obits].weapon == gun);
+                    bool credited = false;
+                    for (const std::string& p : w.mpState().prints)
+                        credited |= p.rfind("obituary ", 0) == 0 && p.find(" " + gun + " ") != std::string::npos;
+                    CHECK(credited);
                     killed = true;
                 }
         }

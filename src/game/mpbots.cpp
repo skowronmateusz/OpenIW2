@@ -442,7 +442,8 @@ void World::mpBotFrame(MpBot& b) {
         b.ps = PlayerState{};
         b.ps.origin = origin;
         b.ps.timeMs = now;
-        markSpawned(b.ps);
+        // No single-player spawn flag 0x400 / pm_time 100 (markSpawned): the MP ClientSpawn sets only pm_flags 0x1000
+        // (0x80f93f9), which the bots' move does not use (docs/spec/net.md "Jump state from the snapshot").
         b.yaw = v3(e->obj->get("angles"))[1];
         b.pitch = 0;
         b.psValid = true;
@@ -774,6 +775,10 @@ void World::mpBotFrame(MpBot& b) {
                                    std::hypot(b.ps.origin[0] - b.frameStartPos[0], b.ps.origin[1] - b.frameStartPos[1]) / kDt);
     if (!engage && b.pathIdx > 0 && b.pathIdx < b.path.size()) {
         const auto& from = nav.nodes[size_t(b.path[b.pathIdx - 1])];
+        // Two special links in a row (a leap onto a block, then one up the next): the second is a traversal of its own, begun
+        // on its start node with its own first press, not the rest of the first one.
+        const uint64_t link = (uint64_t(uint32_t(b.path[b.pathIdx - 1])) << 32) | uint32_t(b.path[b.pathIdx]);
+        if (b.traverseSinceMs >= 0 && b.traverseLink != link) b.traverseSinceMs = -1;
         for (const NavLink& lk : nav.links[size_t(b.path[b.pathIdx - 1])])
             if (int(lk.target) == b.path[b.pathIdx] && (lk.flags & NavLinkFlag::Special)) {
                 const float d = dist2(Vec3{from[0], from[1], from[2]}, b.ps.origin);
@@ -803,7 +808,10 @@ void World::mpBotFrame(MpBot& b) {
         b.traverseProgressMs = now;
     }
     if (!traverse) b.traverseSinceMs = -1;
-    else if (b.traverseSinceMs < 0) b.traverseSinceMs = now, b.traverseProgressPos = b.ps.origin, b.traverseProgressMs = now;
+    else if (b.traverseSinceMs < 0) {
+        b.traverseSinceMs = now, b.traverseProgressPos = b.ps.origin, b.traverseProgressMs = now;
+        b.traverseLink = (uint64_t(uint32_t(b.path[b.pathIdx - 1])) << 32) | uint32_t(b.path[b.pathIdx]);
+    }
     else if (now - b.traverseSinceMs > 8000 || now - b.traverseProgressMs > 1500 ||
              dist2(b.ps.origin, Vec3{nav.nodes[traverse->target][0], nav.nodes[traverse->target][1], 0}) >
                  traverse->distance + 64.0f) { // failed (too long, or carried off): plan again

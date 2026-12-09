@@ -1472,6 +1472,8 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # Rock spots of mp_matmata where pmove holds the box without ground: a bot put there walks away at once, without a lift.
   add_test(NAME mpbotrockspots_matmata COMMAND test_mpbotcombat rockspots)
   set_tests_properties(mpbotrockspots_matmata PROPERTIES ENVIRONMENT "${_botenv}" TIMEOUT 900)
+  add_test(NAME mpbotspawnstate COMMAND test_mpbotcombat spawnstate)
+  set_tests_properties(mpbotspawnstate PROPERTIES ENVIRONMENT "${_botenv}" TIMEOUT 900)
   foreach(_map breakout brecourt burgundy carentan dawnville decoy downtown farmhouse harbor leningrad matmata railyard rhine toujane trainstation)
     add_test(NAME mpbotsoak_${_map} COMMAND test_mpbotcombat soak mp_${_map})
     set_tests_properties(mpbotsoak_${_map} PROPERTIES ENVIRONMENT "${_botenv}" TIMEOUT 1800)

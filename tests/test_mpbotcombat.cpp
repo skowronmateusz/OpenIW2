@@ -991,7 +991,14 @@ void hearingTests(iw2::fs::Vfs& vfs) {
         g.w.mpBotSetGoal(g.bots[0], pa, 64.0f);
         g.w.mpBotSetGoal(g.bots[1], pb, 64.0f);
         place(a, pa, pb), place(b, pb, pa);
-        run(g.w, 20);
+        // The thrower is kept alive while the bot settles: facing it on open ground the bot shoots at it (it does not fire
+        // back), and whether a shot of that second kills it (a head shot) depends only on where the walk to the start point
+        // left the bot's aim.
+        for (int f = 0; f < 20; ++f) {
+            b->obj->set("health", Value(100000));
+            g.w.frame();
+        }
+        CHECK(b->obj->get("sessionstate").toString() == "playing");
         const MpBotStats* s = g.w.mpBotStats(g.bots[0]);
         const int heard0 = s->heard;
         std::string frag;
@@ -1328,6 +1335,48 @@ void rockApproachTest(iw2::fs::Vfs& vfs) {
     std::cout << "rock approaches: " << walks.size() << " walks, arrived " << arrived << ", lifts " << liftsTotal << "\n";
     CHECK(liftsTotal == 0);
     CHECK(arrived * 10 >= int(walks.size()) * 9);
+}
+
+// 21d. A bot's spawn in a network game (docs/spec/net.md "Jump state from the snapshot"): the MP ClientSpawn (0x80f910e)
+//     clears the player state and sets only pm_flags 0x1000 (0x80f93f9), so a bot's life starts without the single-player
+//     spawn flag 0x400 and its pm_time 100 (0x4e925b). The same restart follows a move of the entity by a script. And two
+//     leaps in a row on the path (mp_matmata: from the trench foot onto the block, then from the block up the ledge): the
+//     second is begun on its own start node with its own press, so the bot gets up without a lift and without the link
+//     taken out (a failed traversal sends it the long way round the ledge lip, where it is held).
+void spawnStateTest(iw2::fs::Vfs& vfs) {
+    Game g(vfs, "mp_matmata", "sd", 1, 2);
+    const int c = g.bots[0];
+    const iw2::game::MpBot* b = nullptr;
+    int f = 0;
+    for (; f < 20 * 30; ++f) {
+        g.w.frame();
+        b = g.w.mpBot(c);
+        if (b && b->psValid) break;
+    }
+    CHECK(b && b->psValid);
+    if (!b || !b->psValid) return;
+    std::cout << "bot spawn: pm_flags 0x400 " << b->ps.spawnSlide << ", pm_time " << b->ps.pmTimeMs << "\n";
+    CHECK(!b->ps.spawnSlide && b->ps.pmTimeMs == 0);
+    g.w.mpBotSetCombat(c, false);
+    g.w.mpBotSetHeldEscape(false);
+    Entity* e = g.w.mpClientEntity(c);
+    const NavGraph& nav = g.w.mpNav();
+    const int startNode = nav.nearest(V3{5040, 7760, 16}, 8.0f, true), goal = nav.nearest(V3{4960, 7728, 81}, 8.0f, true);
+    CHECK(startNode >= 0 && goal >= 0);
+    if (startNode < 0 || goal < 0) return;
+    const V3 at = nav.nodes[size_t(startNode)];
+    e->obj->set("origin", Value(iw2::script::Vec3{at[0], at[1], at[2]}));
+    e->velocity = {0, 0, 0};
+    g.w.frame();
+    std::cout << "bot moved by a script: pm_flags 0x400 " << b->ps.spawnSlide << ", pm_time " << b->ps.pmTimeMs << "\n";
+    CHECK(!b->ps.spawnSlide && b->ps.pmTimeMs == 0);
+    const int lifts = g.w.mpBotStats(c)->unwedges, stuck = g.w.mpBotStats(c)->stuckEvents;
+    g.w.mpBotSetGoal(c, nav.nodes[size_t(goal)], 24.0f);
+    for (f = 0; f < 20 * 6 && flat(e->obj->get("origin").asVector(), nav.nodes[size_t(goal)]) > 40.0f; ++f) g.w.frame();
+    std::cout << "two leaps in a row: up after " << f / 20.0f << " s, lifts " << g.w.mpBotStats(c)->unwedges - lifts << "\n";
+    CHECK(flat(e->obj->get("origin").asVector(), nav.nodes[size_t(goal)]) <= 40.0f && e->obj->get("origin").asVector()[2] > 70.0f);
+    CHECK(f < 20 * 2); // with the second leap taken as the rest of the first: about 2.7 s (a failed leap, then a new plan)
+    CHECK(g.w.mpBotStats(c)->unwedges == lifts && g.w.mpBotStats(c)->stuckEvents == stuck);
 }
 
 // 21. A turret whose use place was off the graph (docs/spec/mp-bots.md "Turrets"): the machine gun in the loft of
@@ -2789,6 +2838,7 @@ int main(int argc, char** argv) {
     else if (mode == "giveway") giveWayTest(vfs);
     else if (mode == "crevice") creviceTest(vfs);
     else if (mode == "rockspots") rockSpotTest(vfs), rockApproachTest(vfs);
+    else if (mode == "spawnstate") spawnStateTest(vfs);
     else if (mode == "hearing") hearingTests(vfs);
     else if (mode == "turretloft") turretLoftTest(vfs);
     else if (mode == "weapons") weaponTests(vfs);

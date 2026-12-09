@@ -189,19 +189,19 @@ void latch(const char* mainDir) {
 // under it. A spawn in a room or a lane has no clear 200 units in any direction (the smallest room of mp_toujane with
 // a spawn leaves 52), so the distance follows the place; under 40 units (the two 30-unit player boxes and a gap) there
 // is no spot.
-std::optional<script::Vec3> bringSpot(game::World& w, const script::Vec3& t, int ignore) {
+std::optional<script::Vec3> bringSpot(game::World& w, const script::Vec3& t, int ignore, uint32_t mask = game::Contents::PlayerClipMask) {
     std::optional<script::Vec3> best;
     float bestRun = 0.0f;
     const script::Vec3 mins{-16, -16, -16}, maxs{16, 16, 16};
     for (int k = 0; k < 16; ++k) {
         const float a = float(k) * 3.14159265f / 8.0f;
         const auto tr = w.collision().trace({t[0], t[1], t[2] + 40}, {t[0] + std::cos(a) * 200.0f, t[1] + std::sin(a) * 200.0f, t[2] + 40}, mins, maxs,
-                                            game::Contents::PlayerClipMask, ignore);
+                                            mask, ignore);
         if (tr.startSolid) continue;
         const float run = tr.fraction < 1 ? tr.fraction * 200.0f - 8.0f : 200.0f;
         if (run < 40.0f || run <= bestRun) continue;
         const script::Vec3 c{t[0] + std::cos(a) * run, t[1] + std::sin(a) * run, t[2]};
-        const auto down = w.collision().trace({c[0], c[1], c[2] + 40}, {c[0], c[1], c[2] - 24}, mins, maxs, game::Contents::PlayerClipMask, ignore);
+        const auto down = w.collision().trace({c[0], c[1], c[2] + 40}, {c[0], c[1], c[2] - 24}, mins, maxs, mask, ignore);
         if (down.startSolid || down.fraction >= 1) continue; // nothing to stand on there
         best = c, bestRun = run;
     }
@@ -255,13 +255,16 @@ void soak(const char* mainDir, int seconds) {
     std::printf("mp64 soak: %d bots, %zu entities in use\n", bots, inUse);
 
     // Client 63 spawns where the game puts it, which depends on the whole game before: a bot can be brought to it at
-    // every deathmatch spawn of the map.
+    // every deathmatch spawn of the map. The map's own walls decide that, so the bodies of the bots standing about at this
+    // moment are not counted: where they stand right after joining follows their first steps, which change with any change
+    // of how a bot's life starts (four spawns were blocked by bots once the bots stopped starting with the single-player
+    // spawn slide). The bring itself (below) traces against the bodies there are then.
     {
         int spawns = 0, withSpot = 0;
         for (const auto& e : w.entities())
             if (e && !e->obj->removed && e->classname == "mp_dm_spawn") {
                 ++spawns;
-                if (bringSpot(w, e->obj->get("origin").asVector(), -1)) ++withSpot;
+                if (bringSpot(w, e->obj->get("origin").asVector(), -1, game::Contents::PlayerClipMask & ~game::Contents::PlayerBody)) ++withSpot;
                 else std::printf("mp64 soak: no spot at the spawn %s\n", e->obj->get("origin").toString().c_str());
             }
         std::printf("mp64 soak: a spot to bring a bot to at %d of %d deathmatch spawns\n", withSpot, spawns);

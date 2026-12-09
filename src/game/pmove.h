@@ -349,8 +349,8 @@ inline void startProneTimer(PlayerState& ps) {
     ps.pmTimeMs = 1800;
 }
 
-// The SP ClientSpawn (0x4e9255..0x4e9263): pm_flags |= 0x400, pm_time = 100. The MP one (0x80f910e) sets neither
-// (docs/spec/net.md section 10, "Jump state from the snapshot"); the MP bots still call this (a known difference).
+// The SP ClientSpawn (0x4e9255..0x4e9263): pm_flags |= 0x400, pm_time = 100. Single player only: the MP one (0x80f910e)
+// sets neither (docs/spec/net.md section 10, "Jump state from the snapshot"), and the MP bots start each life without it.
 inline void markSpawned(PlayerState& ps) {
     ps.spawnSlide = true;
     ps.pmTimeMs = 100;

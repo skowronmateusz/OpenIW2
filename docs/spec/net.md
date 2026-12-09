@@ -1439,8 +1439,8 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   runs out (0x80e695a). 0x400 with pm_time = clamp(2 · knockback, 50, 200) comes from a damage push when no timer runs
   (G_Damage, 0x80fb4a9..0x80fb518). The MP ClientSpawn (0x80f910e) clears the player state and sets only pm_flags
   0x1000 (0x80f93f9): no jump bit, pm_time 0, jumpStartTime 0 (the SP spawn's 0x400 with pm_time 100, 0x4e925b, has no
-  MP counterpart; openiw2's bots still start each life with it, `markSpawned` in `World::mpBotFrame`, a difference left to
-  the bot code, whose tests are tuned to it). Going prone starts the timer as well (docs/spec/pmove.md "Stance requests").
+  MP counterpart; openiw2's bots start each life the same way, without it: `World::mpBotFrame` clears their player state
+  and does not call `markSpawned`, test mpbotspawnstate). Going prone starts the timer as well (docs/spec/pmove.md "Stance requests").
   openiw2: the server's snapshot fills these five fields from its movement state of the acknowledged command
   (`WorldGame::snapshot`); while a spawn has not yet reached its movement (the spawn count changed, no command run since)
   it sends them as the spawn leaves them (all 0). `Predictor::predict` (through `predictPlayer`) puts them over the

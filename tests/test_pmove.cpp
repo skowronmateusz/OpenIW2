@@ -227,6 +227,7 @@ int main() {
             PlayerState sp;
             sp.origin = floor;
             markSpawned(sp);
+            CHECK(sp.spawnSlide && sp.pmTimeMs == 100); // the single-player spawn only; an MP spawn sets neither (mpbotspawnstate)
             playerMove(cw, sp, {}, 1.0f / 60.0f);
             CHECK(sp.spawnSlide);
             for (int i = 0; i < 8; ++i) playerMove(cw, sp, {}, 1.0f / 60.0f);

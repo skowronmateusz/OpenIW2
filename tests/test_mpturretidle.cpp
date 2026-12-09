@@ -378,13 +378,20 @@ void runBot(fs::Vfs& vfs, const char* map, const char* gametype, int gun, int fr
     const int wi = s.connect("watcher");
     CHECK(wi >= 0);
     if (wi < 0) return;
-    for (int i = 0; i < 8; ++i) s.host.mpAddBot();
+    std::vector<int> others;
+    for (int i = 0; i < 8; ++i) others.push_back(s.host.mpAddBot());
     Meter net, listen;
     int bot = -1;
     for (int i = 0; i < frames; ++i) {
         if (i == 60) {
             bot = s.host.mpDebugBotMount(gun, 0, fight); // the first bot gets on the gun, and fights or not
             if (bot < 0) return;                         // this map has no such gun
+            // The other bots do not fight: shot at, the gunner gets off and may die, and whether one of them gets a line on it
+            // in these seconds follows only their walks (on mp_carentan one did once bot lives began without the
+            // single-player spawn slide). The gunner itself fights only in the fight run.
+            if (!fight)
+                for (const int c : others)
+                    if (c != bot) s.host.mpBotSetCombat(c, false);
         }
         step(s, size_t(wi), bot < 0 ? std::vector<int>{} : std::vector<int>{bot}, net, listen);
     }

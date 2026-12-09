@@ -179,8 +179,9 @@ Runs in the multiplayer frame step (after the scripts of the server frame) for e
 50 ms server frame, and produces the input of pmove (`PlayerInput`, docs/spec/pmove.md) for the bot's own player state.
 
 - **Player state.** The bot keeps a pmove player state. When the bot is (re)spawned or the script moves its entity by
-  more than 64 units, the state restarts at the entity's origin and view yaw with the spawn slide of ClientSpawn
-  (pm_time 100, docs/spec/pmove.md). After the move the entity's origin, yaw and velocity are written back, so the
+  more than 64 units, the state restarts cleared at the entity's origin and view yaw, as the MP ClientSpawn leaves a
+  client's (0x80f910e: pm_flags 0x1000 only, pm_time 0; not the single-player spawn's flag 0x400 with pm_time 100,
+  docs/spec/net.md "Jump state from the snapshot"). After the move the entity's origin, yaw and velocity are written back, so the
   bullet traces and the entity clip box see it where pmove put it. Bots collide with each other and the local player
   (pmove skips only the bot's own entity). The bot's clip box is moved there at once, with the top of its stance (70
   standing, 50 crouched, 30 prone, as a network client's `$clipheight`, docs/spec/mp-pmove.md "Players against each
@@ -197,7 +198,10 @@ Runs in the multiplayer frame step (after the scripts of the server frame) for e
   no progress of 24 units in a second it jumps; after three such seconds it plans a new goal.
 - **Ladders, mantles and leaps.** When the next link of the path is a ladder, mantle or leap link, the bot first stops
   on its start node (within 20 units, 8 for a leap, horizontal speed under 40), then takes the link's view yaw and
-  pitch and the same traversal input the generator used (`navTraverseInput`), until it reaches the end node. The
+  pitch and the same traversal input the generator used (`navTraverseInput`), until it reaches the end node. Two such
+  links in a row (a leap onto a block, then one up from it) are two traversals: the second again stops on its start
+  node and gets its own first press (a leap presses jump on its first frame and then only in the air, so taken as the
+  rest of the first it never jumped from a spot where the ground flickers). The
   link's angles go to the move at once (a ladder climbs along the command pitch); the bot's own view, the one the
   killcam replays, turns toward them at the skill's turn rate like anywhere else, so the camera does not snap. The stuck
   jump is off meanwhile (a jump on a ladder pushes the player off it, docs/spec/pmove.md). After 8 s, or when it is
