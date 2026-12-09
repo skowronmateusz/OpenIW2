@@ -1112,8 +1112,8 @@ price of a pause of up to about a second between them.
 TODO(spec): the single player script waits for the first sound's end notify; a server that picked the variant itself
 could do the same, but the event carries only the alias.
 
-`bot_chatter` (cvar, read every frame): 0 no chatter, 1 the bots' reports about themselves (the default), 2 also the
-enemy calls. Lines are positional sounds at the speaker; there is no chat text, no head icon and no compass ping.
+`bot_chatter` (cvar, read every frame): 0 no chatter, 1 the bots' reports about themselves, 2 also the
+enemy calls (the default; an OpenIW2 choice, as the bots themselves are). Lines are positional sounds at the speaker; there is no chat text, no head icon and no compass ping.
 
 **Limits.** A line is asked for with a delay and a life; when the delay is over it is said if every rule allows it, tried
 again each frame until its life is over, and dropped then. The delays and lives: the grenade warning as above and

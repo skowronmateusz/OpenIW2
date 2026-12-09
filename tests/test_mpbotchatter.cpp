@@ -397,7 +397,8 @@ void world(fs::Vfs& vfs) {
     const BotChatterState* st = w.mpBotChatter();
     CHECK(st != nullptr);
     if (!st) return;
-    CHECK(w.mpBotChatterMode() == 1); // the default
+    CHECK(w.mpBotChatterMode() == 2); // the default
+    w.cvars["bot_chatter"] = "1";     // until the cvar part: no enemy calls of their own between the lines the test asks for
     CHECK(st->lines == 0);            // bots that do not fight say nothing on their own
 
     // A line: one sound at the speaker for the server's own player, owned by the speaker's entity, and one optional script

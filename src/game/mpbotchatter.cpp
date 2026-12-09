@@ -187,7 +187,7 @@ void botChatterCommit(const BotChatterIn& in, BotChatterSelf& self, BotChatterSt
 
 // ---- The World's side ----
 
-int World::mpBotChatterMode() const { return std::clamp(int(cvarFloat("bot_chatter", 1.0f)), 0, 2); }
+int World::mpBotChatterMode() const { return std::clamp(int(cvarFloat("bot_chatter", 2.0f)), 0, 2); }
 
 const BotChatterState* World::mpBotChatter() const { return bots_ ? &bots_->chatter : nullptr; }
 
