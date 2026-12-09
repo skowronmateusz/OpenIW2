@@ -1419,7 +1419,15 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   starts again with it, also at a spawn in place of a client that was playing (a round start of sd, a level restart),
   and the fresh state settles on the spawn's ground in its first commands; that is neither a jump nor the landing of
   one (`respawnCounters` in the same test; the network soak, tests/test_mpnetsoak.cpp, counts neither for 300 ms after
-  a spawn and expects no landing of a jump that a spawn ended in the air).
+  a spawn and expects no landing of a jump that a spawn ended in the air). A spawn seen from the frame of a jump press
+  on for 300 ms cuts that press: the server runs the press's commands after the spawn from the cleared player state
+  (ClientSpawn clears it whole, docs/spec/mp.md "Client spawn and the killcam": no jump flag 0x80000, pm_time 0, so a
+  jump in the landing slowdown becomes a full one), while the prediction starts afresh in that frame and its jump falls
+  into the 300 ms. The frame of the press counts too. The soak once kept the press time as a float of the frame time;
+  when the float lay above it, a spawn seen in the press's own frame was taken as one before the press, and the life
+  was judged: event.jump with the third apex 39 instead of about 20, two predicted jump starts and three landings
+  (seen once on mp_carentan hq, whose match start spawns every player again near the third press, hq.gsc:2043-2066).
+  The press time is now the frame time itself (`spawnJudgingOk` in that test replays the case).
 - After the run the player-state events are compared with the previous frame's predicted state (0x4e0340): of the
   last four sequence numbers, an event is handled when its number is at or past the previous state's sequence, or
   when it is one of the previous state's last four and its slot holds another event (a changed prediction). So a

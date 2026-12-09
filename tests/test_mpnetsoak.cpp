@@ -412,8 +412,10 @@ struct Life {
     float walkScale = 1;
     // jumps
     int jumpPresses = 0;
-    float pressT[3] = {-1.0f, -1.0f, -1.0f};  // the time of each press, -1 not pressed (a slot without a settled
-                                              // on-ground state within its window presses never)
+    // The time of each press (seconds since the spawn, the frame time itself: a float of it can lie a little above the
+    // frame's own time, and a spawn seen in the very frame of the press then looked like one before it), -1 not pressed
+    // (a slot without a settled on-ground state within its window presses never).
+    double pressT[3] = {-1.0, -1.0, -1.0};
     float jumpBaseZ = 0, jumpApex = -1e9f;
     std::vector<float> apexes;
     int openJump = -1;  // the jump being measured
@@ -432,6 +434,14 @@ struct Life {
     float freeHeight = 44;  // over the head at the first press (a ceiling ends the jump early)
     bool mantled = false;   // a press next to a ledge mantled (the jump button is the mantle button): no jump to measure
     bool respawnInPress = false; // the server spawned the player again while a jump press was held
+    // A spawn seen at time t (seconds since the spawn of this life) during a jump press: from the frame of the press
+    // on for 300 ms. The frame of the press itself counts: its command reaches the server after the spawn there.
+    void notePress(int k, double t) { pressT[k] = t; }
+    bool spawnInPress(double t) const {
+        for (double p : pressT)
+            if (p >= 0 && t >= p && t < p + 0.3) return true;
+        return false;
+    }
     int flightsCut = 0;          // ... or before a jump had landed: that many presses have no landing
     // fire
     int shotsClient = 0;
@@ -889,8 +899,7 @@ struct Soak {
                     // it is not one jump per press any more, the counts of this life are not judged.
                     if (i == 0 && life.jumpPresses > 0) {
                         const double t = double(now - life.spawnMs) / 1000.0;
-                        for (float p : life.pressT)
-                            if (p >= 0 && t >= p && t < p + 0.3) life.respawnInPress = true;
+                        if (life.spawnInPress(t)) life.respawnInPress = true;
                         if (c.predictedJumps - life.predictedJumpsAtStart > c.predictedLands - life.landsAtStart + life.flightsCut) ++life.flightsCut;
                     }
                 }
@@ -1269,7 +1278,7 @@ struct Soak {
                     life.apexes.push_back(life.jumpApex - life.jumpBaseZ);
                     life.openJump = -1;
                 }
-                life.pressT[k] = float(t);
+                life.notePress(k, t);
                 life.openJump = k;
                 life.jumpBaseZ = f.origin[2];
                 life.jumpApex = f.origin[2];
@@ -1493,7 +1502,7 @@ struct Soak {
         if (first > 2.0f && std::fabs(first - std::min(mp.jumpHeight, life.freeHeight)) > 4.0f) gReport.add("move.jumpheight", b);
         // The presses (100 ms each, a little margin around them): a stall elsewhere loses no press.
         std::vector<std::pair<int64_t, int64_t>> presses;
-        for (float p : life.pressT)
+        for (double p : life.pressT)
             if (p >= 0) presses.push_back({life.spawnMs + int64_t(p * 1000) - 50, life.spawnMs + int64_t(p * 1000) + 150});
         if (life.respawnInPress) {
             ++jumpsCutByRespawn;
@@ -2023,7 +2032,27 @@ int run(fs::Vfs& vfs, const std::string& mainDir) {
 
 } // namespace
 
+// The judging of a spawn during a jump press, without a server: press 3 made in the frame 5.4 s after the spawn, and the
+// spawn seen in that same frame (the hq match start spawns every player again about then, hq.gsc:2043-2066). The press
+// counts as cut by the spawn: its command reaches the server after the spawn, which runs it from a cleared player
+// state (a full jump), while the prediction starts afresh in that frame and does not count the jump start.
+bool spawnJudgingOk() {
+    const int64_t spawnMs = 1000, pressMs = spawnMs + 5400;
+    Life l;
+    l.notePress(0, 3.0);
+    l.notePress(1, 4.2);
+    const double t = double(pressMs - spawnMs) / 1000.0;
+    l.notePress(2, t);
+    bool ok = l.spawnInPress(t);                 // the frame of the press
+    ok = ok && l.spawnInPress(t + 0.299);        // within 300 ms
+    ok = ok && !l.spawnInPress(t - 0.001);       // before it: the press waits for a settled state anyway
+    ok = ok && !l.spawnInPress(t + 0.3);
+    if (!ok) std::cerr << "mpnetsoak: a spawn seen in the frame of a jump press is not judged as one during the press\n";
+    return ok;
+}
+
 int main() {
+    if (!spawnJudgingOk()) return 1;
     const char* main = std::getenv("IW2_MAIN");
     if (!main) {
         std::cerr << "IW2_MAIN not set\n";
