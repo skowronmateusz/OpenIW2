@@ -408,6 +408,8 @@ void runBot(fs::Vfs& vfs, const char* map, const char* gametype, int gun, int fr
     }
     CHECK(net.mountedFrames > 200);
     CHECK(listen.mountedFrames > 200);
+    // Sent by the debug mount: it holds the gun while watched, not for the 12..25 s quiet hold drawn at random.
+    CHECK(s.host.mpBot(bot) && s.host.mpBot(bot)->turretHoldMs == 600000);
     CHECK(maxOf(net.easeOut) < 0.1); // the tail of the ease-in after its aim came to rest: smooth, at most a tenth of a unit
     CHECK(maxOf(listen.easeOut) < 0.1);
     CHECK(p90(net.still) < 0.01); // a bot's gun turns by itself: a lone step as its aim comes to rest is no shake

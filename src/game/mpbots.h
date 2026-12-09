@@ -430,6 +430,7 @@ struct MpBot {
     int64_t wantJumpMs = 0;       // when the jump request now pending was last made
     int64_t traverseSinceMs = -1; // on a ladder / mantle link of the path since (navgen), -1 when not
     uint64_t traverseLink = 0;    // that link (from node << 32 | to node): the next special link of a path is a new traversal
+    int turretHoldDebugMs = 0;    // the quiet hold of the next mount when sent there by mpDebugBotMount (0: drawn as usual)
     script::Vec3 traverseProgressPos{}; // where the traversal last moved the bot 8 units, and when
     int64_t traverseProgressMs = 0;
     // Enemy

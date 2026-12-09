@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace iw2::game {
 
@@ -220,6 +221,9 @@ void World::mpBotTurretFrame(MpBot& b, Entity& self, Entity* enemy, const Vec3& 
         // How long the bot stays without seeing anybody: 12..25 s, a guard 30..60 s.
         const bool guard = b.objective.rfind("guard", 0) == 0 || b.objective == "hold radio";
         b.turretHoldMs = guard ? 30000 + int(nextRand() % 30000) : 12000 + int(nextRand() % 13000);
+        // A bot sent to the gun by the debug mount (mpDebugBotMount: the gunner tests and the botgun menu key) holds it for as
+        // long as it is watched: the quiet time drawn above would end the watch at a random moment.
+        if (b.turretHoldDebugMs > 0) b.turretHoldMs = std::exchange(b.turretHoldDebugMs, 0);
         b.turretBurstUntilMs = 0;
         b.turretPauseUntilMs = 0;
         ++b.stats.turretMounts;
@@ -356,6 +360,7 @@ int World::mpDebugBotMount(int turret, int stance, bool combat) {
     b.detour.use = true;
     b.detour.sinceMs = timeMs_;
     b.detour.untilMs = timeMs_ + 20000;
+    b.turretHoldDebugMs = 600000; // 10 minutes without anybody seen before the quiet leave
     return b.client;
 }
 

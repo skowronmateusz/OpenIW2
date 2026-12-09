@@ -205,10 +205,12 @@ void checkOn(Rig& r, int c, Entity& t, Tally& ty) {
     const float d = flat(o, to);
     if (d < 15.0f || d > 60.0f) ++ty.far;
     // A shot across his place at hip height, from behind him (away from the gun), stops on his body; skipped while
-    // another player stands within reach of the line.
+    // another player stands within reach of the line. The line starts 40 units out and a body reaches 15 units from its
+    // middle (21 at a corner of its box), so a player up to 61 units away can stand on it: at 50 units the check missed a
+    // bot at 52 units whose box held the start of the line (two bots contesting the gun on mp_carentan).
     bool crowded = false;
     for (int k = 0; k < 64; ++k)
-        if (k != c && r.playing(k) && flat(originOf(r.ent(k)), o) < 50.0f) crowded = true;
+        if (k != c && r.playing(k) && flat(originOf(r.ent(k)), o) < 62.0f) crowded = true;
     if (!crowded) {
         const float len = std::max(d, 1.0f);
         const Vec3 dir{(o[0] - to[0]) / len, (o[1] - to[1]) / len, 0};
