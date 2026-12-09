@@ -3,6 +3,7 @@
 #include "game/viewweapon.h"
 
 #include "game/axis.h"
+#include "game/pmove.h"
 
 #include <algorithm>
 #include <cmath>
@@ -213,6 +214,16 @@ int ViewImpulses::dipFromDamage(int damage, float kMinH, float kMaxH) { // bg_fa
 void ViewImpulses::land(float fallHeight, int fallDamage, int64_t timeMs, float minHeight, float maxHeight) {
     const int dip = fallDamage > 0 ? dipFromDamage(fallDamage, minHeight, maxHeight) : landDip(fallHeight);
     if (dip <= 0) return;
+    landChange_ = -float(dip);
+    landTime_ = timeMs;
+}
+
+void ViewImpulses::landEvent(int ev, int parm, int64_t timeMs, float minHeight, float maxHeight) {
+    int dip = 0;
+    if (ev >= 0x5d && ev < 0x74) dip = parm;
+    else if (ev >= 0x74 && ev < 0x8b) dip = dipFromDamage(parm, minHeight, maxHeight);
+    else return;
+    if (ev >= 0x74 && dip <= 0) return;
     landChange_ = -float(dip);
     landTime_ = timeMs;
 }
@@ -635,6 +646,30 @@ V3 ViewShake::update(int64_t nowMs, const V3& eye) {
     const float T = float(nowMs) / 600.0f;
     return {std::sin(T * 25.1327419f + phase_) * m * b * 18.0f, std::sin(T * 47.1238899f + phase_) * m * b * 16.0f,
             std::sin(T * 37.6991119f + phase_) * m * b * 10.0f};
+}
+
+void FollowViewImpulses::update(int client, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms,
+                                int64_t timeMs, float minHeight, float maxHeight) {
+    sequence &= 0xff;
+    if (client != client_ || sequence_ < 0) {
+        if (client != client_) imp_.reset();
+        client_ = client;
+        sequence_ = sequence;
+        return;
+    }
+    int from = sequence_;
+    if (((sequence - from) & 0xff) > 4) from = (sequence - 4) & 0xff; // the ring keeps the newest four
+    for (int s = from; s != sequence; s = (s + 1) & 0xff) {
+        const int ev = events[size_t(s & 3)], parm = parms[size_t(s & 3)];
+        if (ev == 0x8f) imp_.step(parm, timeMs);
+        else imp_.landEvent(ev, parm, timeMs, minHeight, maxHeight);
+    }
+    sequence_ = sequence;
+}
+
+std::array<float, 3> followViewLean(const std::array<float, 3>& pos, float yawDeg, float lean, float originZ) {
+    const Vec lo = leanOffset(yawDeg, lean);
+    return {pos[0] + lo[0], pos[1] + lo[1], std::max(pos[2] + lo[2], ViewImpulses::minEyeZ(originZ))};
 }
 
 } // namespace iw2::game

@@ -296,6 +296,8 @@ private:
         int64_t number = -1;  // the frame's number in the archive
     };
     KillcamFrame killcamFrame(int self) const;
+    // The client a spectator follows live by the fire buttons (not a forced spectatorclient), or -1.
+    int liveFollowTarget(int self) const;
     void writeKillcamPlayerState(std::vector<uint8_t>& ps, const KillcamFrame& kc);
     void writePlayerEntity(std::vector<uint8_t>& es, int client, const game::Entity& e);
     void writeInventory(std::vector<uint8_t>& ps, game::Entity& e);

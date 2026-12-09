@@ -1127,6 +1127,7 @@ std::optional<game::World::MpKillcamView> killcamCamera(ClientState& ctx, Camera
         }
     }
     if (!v.active) {
+        ctx.items.followImp.reset();
         killcamRig.active = false;
         killcamRig.flash->valid = false; // the bolted flash particles of an ended killcam end with it
         return std::nullopt;
@@ -1161,6 +1162,21 @@ std::optional<game::World::MpKillcamView> killcamCamera(ClientState& ctx, Camera
     if (!turretView) {
         const Vec3 rgt = c.right();
         c.pos = c.pos + Vec3{0, 0, vb[0]} + rgt * vb[1];
+        // The landing dip and the step offset of the shown state's events, then the lean offset of its lean fraction and
+        // the eye's floor above its origin (MP 0x4cee10; skipped on a turret, 0x4cee2c).
+        const game::MoveParams mp = game::multiplayerMoveParams();
+        ctx.items.followImp.update(v.client, v.psRing.sequence, v.psRing.events, v.psRing.parms, cgNowMs(ctx), mp.fallDamageMinHeight,
+                                   mp.fallDamageMaxHeight);
+        const float dz = ctx.items.followImp.zOffset(cgNowMs(ctx));
+        c.pos.z += dz;
+        static const bool offTrace = std::getenv("IW2_FOLLOW_TRACE") != nullptr; // tests/iw2view_followcam.sh
+        if (offTrace) {
+            const game::Vec lo = game::leanOffset(c.yaw, vs.lean);
+            log::tracef("follow", "fwoff net=%d bob=%.3f,%.3f impulse=%.3f lean=%.3f\n", ctx.opt.netClient ? 1 : 0, double(vb[0]), double(vb[1]),
+                        double(dz), double(std::hypot(lo[0], lo[1])));
+        }
+        const auto lp = game::followViewLean({c.pos.x, c.pos.y, c.pos.z}, c.yaw, vs.lean, v.eye[2] - vs.viewHeight);
+        c.pos = {lp[0], lp[1], lp[2]};
     }
     // The view kick spring (0x4ae327), unless the recorded view angles already hold the client's own kick (a
     // network client's record, docs/spec/mp-hud.md "The recorded view state").

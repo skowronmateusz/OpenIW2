@@ -2,11 +2,14 @@
 // playback sampled at 16 ms render steps over 50 ms records gives a view-weapon animation time that rises with every
 // rendered frame (no 20 Hz steps), continuous across record boundaries and animation changes; the bob cycle wraps,
 // the aim fraction, velocity, view height and lean are interpolated, the discrete fields are the shown record's.
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <vector>
 
 #include "game/mpkillcam.h"
+#include "game/pmove.h"
+#include "game/viewweapon.h"
 
 namespace {
 int failures = 0;
@@ -80,6 +83,50 @@ int main() {
     CHECK(std::fabs(h.lean - 0.25f) < 1e-4f);
     CHECK(h.weaponState == 3);
     CHECK(lerpMpViewState(a, b, 1.0f, 50).bobCycle == 4);
+    // The cycle's step is truncated (0x4de846): 240 + 20 * 0.99 is 259.8 -> 259 -> 3, not 4.
+    CHECK(lerpMpViewState(a, b, 0.99f, 50).bobCycle == 3);
+    // The aim spread scale (ps+0x5d4) is interpolated too.
+    a.aimSpread = 0;
+    b.aimSpread = 200;
+    CHECK(std::fabs(lerpMpViewState(a, b, 0.25f, 50).aimSpread - 50) < 1e-4f);
+    // The followed view's lean offset and eye floor (MP 0x4cf13d..0x4cf187), after the bob.
+    {
+        using iw2::game::followViewLean;
+        const std::array<float, 3> eye{100, 200, 60};
+        const auto none = followViewLean(eye, 30.0f, 0.0f, 0.0f);
+        CHECK(none == eye);
+        const auto lo = iw2::game::leanOffset(30.0f, 0.5f);
+        const auto leaned = followViewLean(eye, 30.0f, 0.5f, 0.0f);
+        for (int k = 0; k < 3; ++k) CHECK(std::fabs(leaned[size_t(k)] - (eye[size_t(k)] + lo[size_t(k)])) < 1e-4f);
+        CHECK(std::fabs(lo[0]) + std::fabs(lo[1]) > 1.0f); // a lean moves the eye sideways
+        CHECK(followViewLean({0, 0, 5}, 0.0f, 0.0f, 0.0f)[2] == 8.0f); // not lower than 8 above the origin
+    }
+    // The step and landing offsets of a followed state's events (MP 0x4cec30, 0x4cf0eb, CG_EntityEvent 0x4e0c16 / 0x4e0e28).
+    {
+        iw2::game::FollowViewImpulses f;
+        std::array<int, 4> ev{}, parm{};
+        f.update(3, 10, ev, parm, 1000, 256, 480); // the first ring seen: only its sequence
+        CHECK(f.zOffset(1000) == 0.0f);
+        ev[10 & 3] = 0x8f;
+        parm[10 & 3] = 0x80 + 18; // a step up of 18
+        f.update(3, 11, ev, parm, 1000, 256, 480);
+        CHECK(std::fabs(f.zOffset(1000) + 18.0f) < 1e-3f); // the view starts 18 below and rises over 100 ms
+        CHECK(std::fabs(f.zOffset(1050) + 9.0f) < 1e-3f);
+        CHECK(f.zOffset(1100) == 0.0f);
+        ev[11 & 3] = 0x5d + 1; // a heavy landing: dipped by its parameter, the full dip at 150 ms
+        parm[11 & 3] = 8;
+        f.update(3, 12, ev, parm, 2000, 256, 480);
+        CHECK(std::fabs(f.zOffset(2150) + 8.0f) < 1e-3f);
+        CHECK(std::fabs(f.zOffset(2075) + 4.0f) < 1e-3f);
+        ev[12 & 3] = 0x74 + 1; // fall damage 50 %: the fall height between 256 and 480 -> dip 24 (capped)
+        parm[12 & 3] = 50;
+        f.update(3, 13, ev, parm, 3000, 256, 480);
+        CHECK(std::fabs(f.zOffset(3150) + 24.0f) < 1e-3f);
+        ev[13 & 3] = 0x8f; // another followed client: its ring is taken as seen, the offsets start afresh
+        parm[13 & 3] = 0x80 + 18;
+        f.update(4, 14, ev, parm, 3150, 256, 480);
+        CHECK(f.zOffset(3150) == 0.0f);
+    }
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "mpkillcam_lerp ok\n";
     return failures ? 1 : 0;

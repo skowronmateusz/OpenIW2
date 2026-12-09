@@ -252,7 +252,8 @@ void run(fs::Vfs& vfs) {
         ++compared;
         bool same = near3(nv.eye, lv.eye, 0.01f) && angleDiff(nv.angles[0], lv.angles[0]) < 0.01f && angleDiff(nv.angles[1], lv.angles[1]) < 0.01f &&
                     nv.weapon == lv.weapon && nv.hands == lv.hands && nv.clip == lv.clip && nv.stock == lv.stock && nv.health == lv.health &&
-                    nv.maxHealth == lv.maxHealth && nv.client == lv.client && nv.client == bot && nv.view == lv.view && nv.ring == lv.ring &&
+                    nv.maxHealth == lv.maxHealth && nv.client == lv.client && nv.client == bot && nv.view == lv.view && nv.psRing == lv.psRing && // the player state's ring: movement events and their parameters too
+                   
                     nv.kickInView == lv.kickInView && !nv.kickInView; // a bot's recorded angles hold no view kick
         if (!same) {
             ++mismatched;
@@ -261,12 +262,12 @@ void run(fs::Vfs& vfs) {
                           << lv.eye[1] << "," << lv.eye[2] << " angles " << nv.angles[0] << "," << nv.angles[1] << " / " << lv.angles[0] << "," << lv.angles[1]
                           << " weapon " << nv.weapon << "/" << lv.weapon << " hands " << nv.hands << "/" << lv.hands << " ammo " << nv.clip << "+" << nv.stock
                           << " / " << lv.clip << "+" << lv.stock << " health " << nv.health << "/" << lv.health << " client " << nv.client << "/" << lv.client
-                          << " ring " << nv.ring.sequence << "/" << lv.ring.sequence << "\n  net   " << game::mpViewStateText(nv.view) << "\n  local "
+                          << " ring " << nv.psRing.sequence << "/" << lv.psRing.sequence << "\n  net   " << game::mpViewStateText(nv.view) << "\n  local "
                           << game::mpViewStateText(lv.view) << "\n";
                 for (int k = 0; k < 4; ++k)
-                    if (nv.ring.events[size_t(k)] != lv.ring.events[size_t(k)] || nv.ring.weapons[size_t(k)] != lv.ring.weapons[size_t(k)])
-                        std::cout << "  ring[" << k << "] " << nv.ring.events[size_t(k)] << " '" << nv.ring.weapons[size_t(k)] << "' / " << lv.ring.events[size_t(k)]
-                                  << " '" << lv.ring.weapons[size_t(k)] << "'\n";
+                    if (nv.psRing.events[size_t(k)] != lv.psRing.events[size_t(k)] || nv.psRing.weapons[size_t(k)] != lv.psRing.weapons[size_t(k)])
+                        std::cout << "  ring[" << k << "] " << nv.psRing.events[size_t(k)] << " '" << nv.psRing.weapons[size_t(k)] << "' / " << lv.psRing.events[size_t(k)]
+                                  << " '" << lv.psRing.weapons[size_t(k)] << "'\n";
             }
         }
         if (nv.view.weaponState >= 12 && nv.view.weaponState <= 16) ++offhandFrames;

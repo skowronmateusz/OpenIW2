@@ -315,6 +315,15 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
     };
     // Between the drawn snapshots as CG_InterpolatePlayerState (0x4de7c0) interpolates the followed player state, so
     // the view weapon's animation, aim and bob advance with every rendered frame (docs/spec/mp-hud.md).
+    // The followed player state's event ring with the parameters (steps, landings for the view offsets).
+    v.psRing.sequence = getI(b.ps, 164) & 0xff;
+    for (size_t i = 0; i < 4; ++i) {
+        v.psRing.events[i] = getI(b.ps, 168 + 4 * int(i));
+        const int parm = getI(b.ps, 184 + 4 * int(i));
+        // A weapon event's parameter is the weapon's index, the others' a number (game::mpev::carriesWeapon).
+        if (game::mpev::carriesWeapon(v.psRing.events[i])) v.psRing.weapons[i] = weaponNameFromList(cs, parm);
+        else v.psRing.parms[i] = parm;
+    }
     v.view = viewState(b);
     if (&b == &newer && following(a) && a.serverTime < b.serverTime)
         v.view = game::lerpMpViewState(viewState(a), v.view, v.lerpFrac, int(b.serverTime - a.serverTime));

@@ -132,6 +132,9 @@ constexpr int kReload = 0x96, kReloadFromEmpty = 0x97, kReloadStart = 0x98, kRel
               kPutawayWeapon = 0x9b, kAltSwitch = 0x9c, kFireWeapon = 0x9e,
               kFireWeaponLastShot = 0xa0, kRechamber = 0xa1, kMeleeSwipe = 0xa3, kFireMelee = 0xa4, kPrepOffhand = 0xa5,
               kUseOffhand = 0xa6;
+// The weapon events (reload .. use offhand): their parameter is a weapon index; the other events' (a step's height,
+// a landing's dip or damage) is a number.
+inline bool carriesWeapon(int ev) { return ev >= kReload && ev <= kUseOffhand; }
 }
 
 // A client's entity event ring (eventSequence and the newest four events with their weapon parameter, as the player
@@ -140,9 +143,11 @@ struct MpEventRing {
     int sequence = 0;
     std::array<int, 4> events{};
     std::array<std::string, 4> weapons{};
-    void push(int event, const std::string& weapon) {
+    std::array<int, 4> parms{}; // the event parameter of an event without a weapon (a step's height, a landing's dip or damage)
+    void push(int event, const std::string& weapon, int parm = 0) {
         events[size_t(sequence & 3)] = event;
         weapons[size_t(sequence & 3)] = weapon;
+        parms[size_t(sequence & 3)] = parm;
         sequence = (sequence + 1) & 0xff;
     }
     bool operator==(const MpEventRing&) const = default;
@@ -179,6 +184,9 @@ struct ArchivedClient {
     int viewLocked = 0;
     int turretEntity = -1;
     MpEventRing ring;          // the client's event ring at the end of the frame
+    // Its player state's event ring (every event of its moves and its weapon, steps 0x8f and stance changes included):
+    // what the follower's copy of the player state carries (0x80f6916), so the view gets the step and landing offsets.
+    MpEventRing psRing;
     bool pinged = false;       // its entity flag 0x400000 in that frame (pingPlayer, docs/spec/mp-chat.md "Compass ping")
 };
 

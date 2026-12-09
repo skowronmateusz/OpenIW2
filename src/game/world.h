@@ -539,6 +539,7 @@ public:
         float lerpFrac = 1.0f;     // the fraction between the frame before and this one the view is drawn at
         MpViewState view;          // the recorded view state of the followed client (docs/spec/mp-hud.md "The recorded view state")
         MpEventRing ring;          // its event ring at the shown frame
+        MpEventRing psRing;        // its player state's event ring at the shown frame (steps and landings for the view)
         // The followed client's turret use (eFlags 0x300 bits, viewLockMode, viewLockEntity as an entity number, -1 none):
         // with any bit set the view is the turret's (no view weapon, the turret fov and reticle, no scope overlay).
         uint32_t turretBits = 0;
@@ -579,6 +580,7 @@ public:
     void mpPushClientEvent(int client, int event, const std::string& weapon);
     void mpPushLocalClientEvent(int event, const std::string& weapon);
     const MpEventRing* mpClientEvents(int client) const;
+    void mpPushClientMoveEvent(int client, int event, int parm); // a movement event of the client's player state
     // Puts the archived frame of the killcam view into the entities for drawing (origin, angles, model, attachments,
     // animation, hidden; entities missing from the frame and the followed client are hidden; the local client's own
     // body is drawn); mpKillcamRestore puts the live state back. No frame may run in between.
@@ -638,6 +640,8 @@ public:
     // one: origin lerped, angles by the shorter way; the last frame's view alone across a respawn or a gap in the
     // record (docs/spec/mp-spectate.md "Interpolation of the followed view"). Feed it to mpClientTurretView for a gunner.
     bool mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles);
+    bool mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing) const;
+    bool mpFollowRecordAt(int client, float f, ArchivedClient& out) const; // between the last two frames' records
     void mpRecordClientViews(); // end of a server frame: every client's view for mpClientViewLerp
     // The view origin of a client on a map turret (docs/spec/mp-spectate.md "The view of a turret user"): tag_player of
     // the turret entity `turretEntity` with the gun at `aim` (pitch, yaw relative to the turret's angles; null: as the

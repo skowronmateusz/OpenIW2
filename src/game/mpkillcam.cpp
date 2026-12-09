@@ -2,6 +2,7 @@
 // VAs in the comments are VAs in the 1.3 Linux dedicated server.
 #include "audio/sound.h"
 #include "game/mpkillcam.h"
+#include "game/playerevents.h"
 #include "game/clienttime.h"
 #include "game/mpbots.h"
 #include "game/mpchat.h"
@@ -162,9 +163,19 @@ void World::mpSetLocalViewState(const MpViewState& v) {
 void World::mpPushClientEvent(int client, int event, const std::string& weapon) {
     if (!mp_ || mpRemote_ || client < 0 || size_t(client) >= mp_->clients.size()) return;
     mp_->clients[size_t(client)].events.push(event, weapon);
+    mp_->clients[size_t(client)].psEvents.push(event, weapon);
     mpNoteOffhandEvent(mp_->clients[size_t(client)].animInput, event, weapon);
     // A reload begins (the bots hear it, docs/spec/mp-bots.md "Hearing").
     if (event == mpev::kReload || event == mpev::kReloadFromEmpty || event == mpev::kReloadStart) mpNoteReload(client);
+}
+
+// A movement event of a client's player state (pmove's ring): every one goes to its player state ring, those the server
+// copies to the entity (playerStateEventSentToEntity) also to the entity ring.
+void World::mpPushClientMoveEvent(int client, int event, int parm) {
+    if (!mp_ || mpRemote_ || client < 0 || size_t(client) >= mp_->clients.size()) return;
+    MpClient& cl = mp_->clients[size_t(client)];
+    if (playerStateEventSentToEntity(event)) cl.events.push(event, std::string());
+    cl.psEvents.push(event, std::string(), parm);
 }
 
 void World::mpPushLocalClientEvent(int event, const std::string& weapon) {
@@ -441,6 +452,7 @@ void World::mpFillArchivedClient(size_t i, ArchivedClient& ac) {
     // not when a script or the bot selects the next one); a client without a record keeps the entity's.
     if (!ac.view.weapon.empty()) ac.weapon = ac.view.weapon;
     ac.ring = cl.events;
+    ac.psRing = cl.psEvents;
     ac.pinged = mpPingFlag(cl.pingEndMs, timeMs_);
     if (const Entity* t = mpClientTurretUse(int(i), ac.turretBits, ac.viewLocked)) ac.turretEntity = t->number; // 0x80f6916 copies eFlags too
     ac.shockIndex = cl.shockIndex;
@@ -737,11 +749,12 @@ MpViewState lerpMpViewState(const MpViewState& prev, const MpViewState& cur, flo
     int nb = cur.bobCycle & 0xff;
     const int pb = prev.bobCycle & 0xff;
     if (nb < pb) nb += 256; // the cycle wraps at 256 (0x4de82a)
-    v.bobCycle = (pb + int(std::lround(float(nb - pb) * f))) & 0xff;
+    v.bobCycle = (pb + int(float(nb - pb) * f)) & 0xff; // truncated, as the float-to-int helper 0x57f114 does
     for (size_t k = 0; k < 3; ++k) v.velocity[k] = lerp(prev.velocity[k], cur.velocity[k]);
     v.viewHeight = lerp(prev.viewHeight, cur.viewHeight);
     v.lean = lerp(prev.lean, cur.lean);
     v.adsFrac = lerp(prev.adsFrac, cur.adsFrac);
+    v.aimSpread = lerp(prev.aimSpread, cur.aimSpread); // ps+0x5d4 (0x4de852)
     const bool same = prev.animKey == cur.animKey && prev.viewWeapon == cur.viewWeapon && cur.animMs >= prev.animMs;
     if (same)
         v.animMs = int(std::lround(lerp(float(prev.animMs), float(cur.animMs))));
@@ -785,6 +798,7 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
     v.lastShot = c.lastShot;
     v.view = c.view;
     v.ring = c.ring;
+    v.psRing = c.psRing;
     v.turretBits = c.turretBits;
     v.viewLocked = c.viewLocked;
     v.turretEntity = c.turretEntity;

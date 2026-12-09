@@ -809,10 +809,8 @@ void WorldGame::clientThink(int slot, const net::UserCmd& sent) {
     m.psEventsDone = game::resyncEventSeq(m.ps.eventSeq, m.psEventsDone);
     for (; m.psEventsDone < m.ps.eventSeq; ++m.psEventsDone) {
         const int ev = m.ps.events[m.psEventsDone & 3], parm = m.ps.eventParms[m.psEventsDone & 3];
-        if (game::playerStateEventSentToEntity(ev)) {
-            m.entityRing.push(ev, parm);
-            w_->mpPushClientEvent(it->second, ev, std::string());
-        }
+        if (game::playerStateEventSentToEntity(ev)) m.entityRing.push(ev, parm);
+        w_->mpPushClientMoveEvent(it->second, ev, parm);
         w_->otherPlayerMoveEventSound(*e, ev);
         w_->clientFallEvent(*e, ev, parm);
         e = w_->mpClientEntity(it->second);
@@ -1054,6 +1052,14 @@ void WorldGame::prepareSubFrame(int subMs) {
 bool WorldGame::subFrameAllowed(int slot) {
     const auto it = mp_.find(slot);
     return it == mp_.end() || !killcamFrame(it->second).frame;
+}
+
+int WorldGame::liveFollowTarget(int self) const {
+    if (self < 0) return -1;
+    Entity* e = w_->mpClientEntity(self);
+    if (!e) return -1;
+    const Value forced = e->obj->get("spectatorclient");
+    return !forced.isNumber() || forced.asInt() < 0 ? w_->mpFollowing(self) : -1;
 }
 
 net::SnapshotView WorldGame::snapshotAt(int slot, int subMs) {
@@ -1538,10 +1544,13 @@ void WorldGame::writeKillcamPlayerState(std::vector<uint8_t>& ps, const KillcamF
     // The followed client's event ring (eventSequence +164, events[4] +168, eventParms[4] +184, the player-state field
     // table of the 1.3 server): the archived player state carries its own events, and a client that runs no prediction
     // plays them as its view's (docs/spec/mp-hud.md "Network clients"): its shots, reloads, melee blows and throws.
-    putI(ps, 164, c.ring.sequence & 0xff);
+    // The whole ring of its player state (psRing): its movement events too, the steps (0x8f) and landings with their
+    // parameters, which the follower's view turns into the step and landing offsets (docs/spec/mp-spectate.md).
+    const game::MpEventRing& pr = c.psRing;
+    putI(ps, 164, pr.sequence & 0xff);
     for (int i = 0; i < 4; ++i) {
-        putI(ps, 168 + 4 * i, c.ring.events[size_t(i)]);
-        putI(ps, 184 + 4 * i, weaponByte(c.ring.weapons[size_t(i)]));
+        putI(ps, 168 + 4 * i, pr.events[size_t(i)]);
+        putI(ps, 184 + 4 * i, pr.weapons[size_t(i)].empty() ? pr.parms[size_t(i)] & 0xff : weaponByte(pr.weapons[size_t(i)]));
     }
     // The followed client's shell shock comes with its player state (the spectator's own one is not shown); its start
     // moves by the replay's delay, as the snapshot time stays live.
@@ -1688,10 +1697,12 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     // of the live frame. The world stays live: its entities and events are the ordinary snapshot's.
     int followed = self; // whose archived HUD elements this client is sent
     if (!kc.frame && self >= 0 && selfEnt) {
-        const Value forced = selfEnt->obj->get("spectatorclient");
-        const int target = !forced.isNumber() || forced.asInt() < 0 ? w_->mpFollowing(self) : -1;
+        const int target = liveFollowTarget(self);
         game::ArchivedClient rec;
-        if (target >= 0 && w_->mpFollowRecord(target, rec)) {
+        // Between two game frames the followed record is on its way between the last two frames' records, so every
+        // snapshot carries a new state (docs/spec/net.md section 10 "Snapshot rate"); a per-frame snapshot the live one.
+        const float subF = float(subTime_ - serverTime()) / float(std::max(frameLenMs_, 1));
+        if (target >= 0 && (subSnapshot_ ? w_->mpFollowRecordAt(target, subF, rec) : w_->mpFollowRecord(target, rec))) {
             game::ArchivedFrame now;
             now.timeMs = serverTime();
             now.clients.resize(size_t(target) + 1);

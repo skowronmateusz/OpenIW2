@@ -1484,7 +1484,7 @@ void World::mpBotFrame(MpBot& b) {
     for (; b.eventsDone < b.ps.eventSeq; ++b.eventsDone) {
         const int ev = b.ps.events[b.eventsDone & 3];
         clientFallEvent(*e, ev, b.ps.eventParms[b.eventsDone & 3]);
-        if (playerStateEventSentToEntity(ev)) mpPushClientEvent(b.client, ev, std::string());
+        mpPushClientMoveEvent(b.client, ev, b.ps.eventParms[b.eventsDone & 3]);
         otherPlayerMoveEventSound(*e, ev);
     }
     e->obj->set("origin", Value(Vec3{b.ps.origin[0], b.ps.origin[1], b.ps.origin[2]}));

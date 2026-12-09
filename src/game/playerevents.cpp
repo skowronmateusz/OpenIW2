@@ -71,7 +71,7 @@ void World::applyPlayerEvent(int ev, int parm) {
     if (player_) clientFallEvent(*player_, ev, parm);
     // The listen host's own player: its entity's event ring carries the movement events too, so network clients hear
     // its steps (the player state to entity state copy, docs/spec/net.md section 13). A network client's push is a no-op.
-    if (mp_ && playerStateEventSentToEntity(ev)) mpPushLocalClientEvent(ev, std::string());
+    if (mp_) mpPushClientMoveEvent(mp_->localClient, ev, parm);
 }
 
 // Another player's movement event (footsteps, jumps, landings): the non-"_plr" sounds at that player

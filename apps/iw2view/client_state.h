@@ -182,6 +182,8 @@ struct ItemsState {
     game::KillcamListener killcamListener{};
     ShadowBodyState shadowBody{};
     KillcamRig killcamRig{};
+    game::FollowViewImpulses followImp{}; // the step and landing offsets of a followed or replayed player state
+    game::FollowViewImpulses hostFollowImp{}; // the same for the listen host's live follow (client_loop_player.cpp)
     assets::Localization loc{};
 };
 

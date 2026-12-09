@@ -178,7 +178,8 @@ void World::mpRecordClientViews() {
         cl.viewCur = {};
         Vec3 eye, angles;
         if (cl.state == MpClientState::Free || !cl.ent || !mpClientView(int(i), eye, angles)) continue;
-        cl.viewCur = {true, eye, angles, cl.spawnCount + cl.teleports, timeMs_}; // every toggle of the teleport bit
+        cl.viewCur = {true, eye, angles, cl.spawnCount + cl.teleports, timeMs_, {}}; // every toggle of the teleport bit
+        mpFillArchivedClient(i, cl.viewCur.rec);
     }
 }
 
@@ -198,6 +199,44 @@ bool World::mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles
         eye[k] = p.eye[k] + (c.eye[k] - p.eye[k]) * f;
         angles[k] = p.angles[k] + std::remainder(c.angles[k] - p.angles[k], 360.0f) * f;
     }
+    return true;
+}
+
+// The followed client's view state between the last two server frames, as 0x4de7c0 interpolates the followed player
+// state (lerpMpViewState), and its player state's event ring at the newer frame. False without a recorded frame.
+bool World::mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing) const {
+    if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return false;
+    const MpClient& cl = mp_->clients[size_t(client)];
+    const MpClient::ViewSample &p = cl.viewPrev, &c = cl.viewCur;
+    if (!c.valid) return false;
+    psRing = c.rec.psRing;
+    if (!p.valid || p.spawnCount != c.spawnCount || c.timeMs - p.timeMs != kServerFrameMs) view = c.rec.view;
+    else view = lerpMpViewState(p.rec.view, c.rec.view, std::clamp(lerpFrac, 0.0f, 1.0f), kServerFrameMs);
+    return true;
+}
+
+// docs/spec/net.md section 10 "Snapshot rate": a live follower's snapshot between two game frames carries the followed
+// client's record on the straight way from the frame before to the last frame, by the part `f` of the frame that has
+// passed (a frame later than a per-frame snapshot has it, as the other players' places in those snapshots): place, eye
+// and view angles lerped (the angles the short way), the view state as lerpMpViewState, everything else of the older
+// record. Across a respawn or a missing frame, the newer record.
+bool World::mpFollowRecordAt(int client, float f, ArchivedClient& out) const {
+    if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return false;
+    const MpClient& cl = mp_->clients[size_t(client)];
+    const MpClient::ViewSample &p = cl.viewPrev, &c = cl.viewCur;
+    if (!c.valid || !c.rec.active) return false;
+    if (!p.valid || !p.rec.active || p.spawnCount != c.spawnCount || c.timeMs - p.timeMs != kServerFrameMs) {
+        out = c.rec;
+        return true;
+    }
+    f = std::clamp(f, 0.0f, 1.0f);
+    out = p.rec;
+    for (size_t k = 0; k < 3; ++k) {
+        out.origin[k] = p.rec.origin[k] + (c.rec.origin[k] - p.rec.origin[k]) * f;
+        out.eye[k] = p.rec.eye[k] + (c.rec.eye[k] - p.rec.eye[k]) * f;
+        out.viewAngles[k] = p.rec.viewAngles[k] + std::remainder(c.rec.viewAngles[k] - p.rec.viewAngles[k], 360.0f) * f;
+    }
+    out.view = lerpMpViewState(p.rec.view, c.rec.view, f, kServerFrameMs);
     return true;
 }
 

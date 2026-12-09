@@ -1265,6 +1265,14 @@ client then needs between two snapshots.
   before a game frame.
 - A killcam spectator gets the per-frame snapshots (the archive has one frame per game frame); the client's clock
   follows the change of the interval.
+- A spectator that follows a player live keeps the snapshots between the frames. The followed client's player state
+  in them (`World::mpFollowRecordAt`) is on the straight way from his record at the end of the frame before to the one
+  at the end of the last frame, by the part of the frame that has passed (place, eye and view angles, the view state
+  with its bob, lean and view heights; the rest, his event ring included, of the older record): a frame later than a
+  per-frame snapshot has him, as the other players' places above. The newer record alone across a respawn. So every
+  snapshot carries a new state for the follower's interpolation, and the snapshot rate, and with it the client's
+  clock, does not change at the start or the end of a follow (docs/spec/mp-spectate.md "Interpolation of the
+  followed view").
 - Antilag. The frame archive holds one place per client and frame, and a shooter with these snapshots drew the players
   between two snapshots a step apart. So the places of every such snapshot time are kept for 1200 ms
   (`game::PlaceHistory`, one entry per step with every active client's place as sent), and the rewind for a shooter

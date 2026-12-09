@@ -120,6 +120,16 @@ void loopRender(ClientState& ctx, FrameState& fr) {
     [[maybe_unused]] const auto& killcamLivePos = fr.killcamLivePos = cam.pos;
     [[maybe_unused]] const auto& killcamLiveFov = fr.killcamLiveFov = cam.fovX43;
     [[maybe_unused]] const auto& killcamView = fr.killcamView = killcamCamera(ctx, cam, lerpFrac);
+    // The drawn follow camera of every rendered frame, host and network client (tests/iw2view_followcam.sh): with the
+    // newest server time it was drawn from.
+    static const bool camTrace = std::getenv("IW2_FOLLOW_TRACE") != nullptr;
+    if (camTrace && world && (fr.netFollow || fr.mpFollow >= 0)) {
+        const net::ClientSnapshot* ls = netClient ? netClient->latest() : nullptr;
+        log::tracef("follow", "fwcam net=%d killcam=%d frame=%lld t=%lld pos=%.3f,%.3f,%.3f ang=%.3f,%.3f\n", netClient ? 1 : 0,
+                    killcamView && killcamView->replay ? 1 : 0, static_cast<long long>(ctx.setup.renderFrameNo),
+                    ls ? static_cast<long long>(ls->serverTime) : static_cast<long long>(world->timeMs()), // [server time]
+                    double(cam.pos.x), double(cam.pos.y), double(cam.pos.z), double(cam.pitch), double(cam.yaw));
+    }
     // The sound listener is the drawn view (MP 0x4d005b..0x4d0072 passes the refdef's origin and axis to 0x44c6a0 after the
     // view is set up): in a killcam the killer's eye, set every rendered frame; the next live frame puts it back (above).
     // On the first live frame after it the listener comes back to the live view here as well.

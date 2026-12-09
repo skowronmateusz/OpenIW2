@@ -47,6 +47,7 @@ struct MpClient {
     bool lastShot = false;                    // the newest of them emptied the clip
     MpViewState view;                         // the recorded first-person view state (docs/spec/mp-hud.md "The recorded view state")
     MpEventRing events;                       // the client's entity event ring (fire, reload, melee, offhand)
+    MpEventRing psEvents;                     // its player state's event ring: those and every movement event, with parameters
     // Spectating (docs/spec/mp-spectate.md): the allowSpectateTeam mask (bits none 1, axis 2, allies 4, freelook 0x10
     // set = not allowed), the followed client (-1 none), whether the view is the target's (pm_flags 0x400000) and the
     // buttons of the previous spectator think.
@@ -61,6 +62,7 @@ struct MpClient {
         script::Vec3 eye{}, angles{};
         int spawnCount = 0;
         int64_t timeMs = 0;
+        ArchivedClient rec; // the client's record at the frame's end (its view state, player state ring, ...)
     };
     ViewSample viewPrev, viewCur;
     // The client's last weapon fire (the event that pings the compass): the bots hear it (docs/spec/mp-bots.md).

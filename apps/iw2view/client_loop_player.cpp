@@ -25,6 +25,7 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
     auto& presentModeDirty = ctx.setup.presentModeDirty;
     auto& playerTurretPose = ctx.setup.playerTurretPose;
     auto& followTurretPose = ctx.setup.followTurretPose;
+    auto& hostFollowImp = ctx.items.hostFollowImp;
     auto& renderFrameNo = ctx.setup.renderFrameNo;
     auto& pweapon = ctx.items.pweapon;
     auto& recoil = ctx.items.recoil;
@@ -193,6 +194,7 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
     // neither is dead, whatever the health of the entity.
     [[maybe_unused]] const auto& mpSession = fr.mpSession = world && world->multiplayer() && !netClient ? world->mpSessionState(world->mpLocalClient()) : 0;
     [[maybe_unused]] const auto& mpFollow = fr.mpFollow = mpSession == 2 ? world->mpFollowing(world->mpLocalClient()) : -1;
+    if (mpFollow < 0) hostFollowImp.reset();
     netControlsFrozen = false;
     // A network client is dead for the view by its health and the server's movement type (netgame::netViewDead): a spectator's
     // health is 0 whatever it did before, and must not make the camera orbit the body of the death or stop the mouse look.
@@ -623,6 +625,33 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
                 cam.yaw = ang[1];
                 // On a map turret: the gun is aimed by this view and the view jitters while it fires, as in the
                 // followed client's own view (docs/spec/mp-spectate.md "The view of a turret user").
+                // The followed state's first-person offsets (MP 0x4cee10, as for the network follower's camera in
+                // killcamCamera): its bob, landing dip and step offset, lean and eye floor, from its view state between
+                // the two frames (0x4de7c0) and its player state's events. Not on a turret (0x4cee2c).
+                game::MpViewState fvs;
+                game::MpEventRing fring;
+                if (world->mpClientViewStateLerp(mpFollow, lerpFrac, fvs, fring) && !world->mpClientTurretView(mpFollow, ang).valid) {
+                    const std::string& vw = fvs.viewWeapon.empty() ? fvs.weapon : fvs.viewWeapon;
+                    const float xy = std::sqrt(fvs.velocity[0] * fvs.velocity[0] + fvs.velocity[1] * fvs.velocity[1]);
+                    const auto vb = game::viewBob(fvs.bobCycle, xy, fvs.viewHeightTarget, fvs.adsFrac,
+                                                  vw.empty() ? 0.0f : killcamNumber(ctx, vw, "adsViewBobMult"));
+                    bobAngles = {vb[2], vb[3]};
+                    cam.pos = cam.pos + Vec3{0, 0, vb[0]} + cam.right() * vb[1];
+                    const game::MoveParams mpm = game::multiplayerMoveParams();
+                    hostFollowImp.update(mpFollow, fring.sequence, fring.events, fring.parms, cgNowMs(ctx), mpm.fallDamageMinHeight,
+                                         mpm.fallDamageMaxHeight);
+                    const float dz = hostFollowImp.zOffset(cgNowMs(ctx));
+                    cam.pos.z += dz;
+                    const Vec3 beforeLean = cam.pos;
+                    const auto lp = game::followViewLean({cam.pos.x, cam.pos.y, cam.pos.z}, cam.yaw, fvs.lean, eye[2] - fvs.viewHeight);
+                    cam.pos = {lp[0], lp[1], lp[2]};
+                    static const bool offTrace = std::getenv("IW2_FOLLOW_TRACE") != nullptr; // tests/iw2view_followcam.sh
+                    if (offTrace)
+                        log::tracef("follow", "fwoff net=0 bob=%.3f,%.3f impulse=%.3f lean=%.3f\n", double(vb[0]), double(vb[1]), double(dz),
+                                    double(std::hypot(cam.pos.x - beforeLean.x, cam.pos.y - beforeLean.y)));
+                } else {
+                    bobAngles = {0, 0};
+                }
                 if (const auto tv = world->mpClientTurretView(mpFollow, ang); tv.valid) {
                     cam.pos = {tv.origin[0], tv.origin[1], tv.origin[2]};
                     followTurretPose = {tv.turretEntity, tv.aim[0], tv.aim[1], renderFrameNo};
@@ -666,7 +695,8 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
         // Landing dip (0xf790a0, viewImp.land), step offset and the minimum eye height (origin z + 8, 0x592010; applied below)
         // are implemented; the damage kick is applied to the view angles further down (0x4ae371).
         // While dead the minimum does not apply: the pm_type >= 4 branch (0x4ae2fa) returns right after setting the dead view (0x4ae31a), before 0x4ae775.
-        if (!playerDead) {
+        // A host that follows another client got that client's offsets above; its own spectator state adds none.
+        if (!playerDead && mpFollow < 0) {
             const float xy = std::sqrt(ps.velocity[0] * ps.velocity[0] + ps.velocity[1] * ps.velocity[1]);
             const auto vb = game::viewBob(ps.bobCycle, xy, ps.viewHeightTarget, pweapon.adsFrac(), pweapon.number("adsViewBobMult"));
             bobAngles = {vb[2], vb[3]};
@@ -683,9 +713,11 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
             }
         }
         // Lean moves the view origin sideways and down (0x4ae770); the view itself does not roll.
-        const game::Vec lo = game::leanOffset(cam.yaw, ps.lean);
-        cam.pos = cam.pos + Vec3{lo[0], lo[1], lo[2]};
-        if (!playerDead) cam.pos.z = std::max(cam.pos.z, game::ViewImpulses::minEyeZ(ps.origin[2])); // 0x4ae775
+        if (mpFollow < 0) {
+            const game::Vec lo = game::leanOffset(cam.yaw, ps.lean);
+            cam.pos = cam.pos + Vec3{lo[0], lo[1], lo[2]};
+            if (!playerDead) cam.pos.z = std::max(cam.pos.z, game::ViewImpulses::minEyeZ(ps.origin[2])); // 0x4ae775
+        }
         if (mpDeadThirdPerson) { // MP 0x4ce890: cg_thirdPersonRange 120, cg_thirdPersonAngle 0, box +-4, mask 0x811
             const int pass = pmp.passEntity;
             const game::ThirdPersonView tv = game::thirdPersonView(

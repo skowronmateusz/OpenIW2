@@ -266,6 +266,11 @@ public:
     // The own client's step event 0x8f (cgame 0x4bac84): the view step change = the unfinished part of the previous one
     // ((100 - elapsed) * change * 0.01 * 0.9 within 100 ms) + (parm - 0x80), clamped to -16..24, stamped `timeMs`.
     void step(int parm, int64_t timeMs);
+    // A landing event of the player state's own client with its parameter (MP CG_EntityEvent): 0x5d..0x73 (a heavy
+    // landing) dips the view by the parameter itself (0x4e0c43..0x4e0c57 to 0x4e0d25); 0x74..0x8a (fall damage) by the
+    // dip of the fall height between the fall damage heights at the parameter's percent (0x4e0cbc..0x4e0d1f), when it
+    // is above 0. Other events do nothing.
+    void landEvent(int ev, int parm, int64_t timeMs, float minHeight, float maxHeight);
     // Eye z subtracted at `timeMs` (0x4addb0): (100 - elapsed) * change * 0.01 within 100 ms of the step.
     float stepOffset(int64_t timeMs);
     // Eye z is at least the origin z + 8 (0x4ae775-0x4ae799).
@@ -279,6 +284,28 @@ private:
     float stepChange_ = 0;
     float landChange_ = 0, damagePitch_ = 0, damageRoll_ = 0;
 };
+
+// The step and landing offsets of a followed or replayed player state (MP 0x4cee10: the landing dip 0x4cf0eb..0x4cf132,
+// the step offset 0x4cec30), from the events of its ring: the cgame handles every new event of the player state it
+// draws as the own client's (CG_EntityEvent with the player state's clientNum: landings 0x4e0c16..0x4e0d37, the step
+// event 0x8f at 0x4e0e28). A new followed client or a ring seen for the first time only sets the sequence.
+class FollowViewImpulses {
+public:
+    void update(int client, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms, int64_t timeMs,
+                float minHeight, float maxHeight);
+    // Eye z to add at `timeMs`: the landing dip minus the step offset.
+    float zOffset(int64_t timeMs) { return imp_.landOffset(timeMs) - imp_.stepOffset(timeMs); }
+    void reset() { imp_.reset(); client_ = -1; sequence_ = -1; }
+
+private:
+    ViewImpulses imp_;
+    int client_ = -1, sequence_ = -1;
+};
+
+// The last two first-person view offsets of the routine 0x4cee10 in the MP executable (0x4cf13d..0x4cf187), for a
+// followed or replayed player state: the lean offset (leanOffset, with the view yaw and the state's lean fraction ps+0x4c)
+// and the floor of the eye at 8 units above the state's origin z. `pos` is the eye after the earlier offsets (the bob).
+std::array<float, 3> followViewLean(const std::array<float, 3>& pos, float yawDeg, float lean, float originZ);
 
 
 // The view model's two aim layers (adsUpAnim at time = aim fraction, adsDownAnim at time = 1 - aim fraction) are both in

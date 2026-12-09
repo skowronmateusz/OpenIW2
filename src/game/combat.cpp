@@ -1246,8 +1246,9 @@ void World::playWeaponFireSound(Entity& shooter, const std::map<std::string, std
             ++mp_->clients[size_t(c)].fireCount;
             mp_->clients[size_t(c)].lastShot = lastShot;
             mp_->clients[size_t(c)].animInput.fired = true; // the third-person fire animation (the local client's body in the killcam)
-            mp_->clients[size_t(c)].events.push(lastShot ? mpev::kFireWeaponLastShot : mpev::kFireWeapon,
-                                                weaponName.empty() ? shooter.obj->get("$weapon").toString() : weaponName);
+            const std::string w = weaponName.empty() ? shooter.obj->get("$weapon").toString() : weaponName;
+            mp_->clients[size_t(c)].events.push(lastShot ? mpev::kFireWeaponLastShot : mpev::kFireWeapon, w);
+            mp_->clients[size_t(c)].psEvents.push(lastShot ? mpev::kFireWeaponLastShot : mpev::kFireWeapon, w);
         }
     const auto field = [&](const char* k) -> const std::string* {
         auto it = def.find(k);

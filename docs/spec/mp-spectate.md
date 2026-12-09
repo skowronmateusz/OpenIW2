@@ -212,17 +212,78 @@ the angle lerp 0x429b00 (the shorter way round). So a followed player (and a kil
 not in steps of a server frame. No check of the followed client or of the teleport bit is in that path; the two
 snapshots are those the interpolation of the entities also uses.
 
+The full list of what 0x4de7c0 moves between the two snapshots (player state offsets; the rest is the newer one's):
+- bob cycle (+0x8): the newer value gets 256 added when it is below the older one (0x4de82a), the difference times the
+  fraction goes through the float-to-int helper 0x57f114, which truncates, and is added to the older value (0x4de84d);
+- aim spread scale (+0x5d4, 0x4de852);
+- origin (+0x14) and velocity (+0x20), per axis in one loop (0x4de8a3..0x4de902), the view angles (+0xe8) in the same
+  loop through 0x429b00;
+- current view height (+0xf8, 0x4de904), lean fraction (+0x4c, 0x4de920), aim fraction (+0xdc, 0x4de933).
+The view built from that state then gets the first-person offsets as the own player's does. The routine is 0x4cee10,
+called at 0x4cfb2e when the view is not third person; it returns at once for movement type 5 (the newest snapshot's
+ps+4, 0x4cee1b) and for a turret user (eFlags ps+0xa0 with 0x300, 0x4cee2c). Its last steps, after the bob and the
+landing dip (0x4cf01f..0x4cf132), are the step offset (0x4cec30, which lowers the view origin's z), the lean offset of the lean fraction
+ps+0x4c along the view yaw (0x151664c; call 0x44b380 at 0x4cf15a with roll factor 16 and distance 20, writing the
+view origin 0x1516608) and the floor of the eye: z not below the origin z + 8 (the constant at 0x5c40bc,
+0x4cf15f..0x4cf187).
+
+The landing dip and the step offset come from the events of the drawn player state. The cgame handles every new event
+of its player state as the own client's (CG_EntityEvent with the entity being ps clientNum), and for a followed state
+clientNum is the followed client:
+- a heavy landing 0x5d..0x73 sets the dip to minus the event parameter, which is the dip pmove computed, and its start
+  to cg.time (0x4e0c43..0x4e0c57, then 0x4e0d25..0x4e0d37);
+- a landing with fall damage 0x74..0x8a takes the fall height between the fall damage heights at the parameter's
+  percent, turns it into a dip as pmove does (above 12 units, capped at 24; 0x4e0cbc..0x4e0d1f), and sets it when it is
+  above 0;
+- the step event 0x8f (0x4e0e28; not in demo playback or with two client dvars set) sets the step change to what is
+  left of the previous one times 0.9 plus parameter - 0x80, clamped to -16..24 (0x4e0ec0, 0x4e0eeb), and its start to
+  cg.time; 0x4cec30 lowers the view by (100 - elapsed) * change / 100 for 100 ms.
+These are the same rules as for the own player (docs/spec/pmove.md, `game::ViewImpulses`). The follower's copy of the
+player state (0x80f6916) is the whole state, so its event ring holds the followed client's step and landing events with
+their parameters.
+
+A drawn view that interpolates needs a followed state that changes between the two snapshots. The 1.3 server sends at
+most one snapshot per game frame, so every snapshot of a follower carries the state of a new frame. openiw2's server
+can send snapshots between the frames (docs/spec/net.md section 10 "Snapshot rate"), but the followed state it copies
+for a follower was that of the frame (a bot moves only in the frame), so with three snapshots per frame two pairs of
+them carried the same state: the view stood for two snapshot intervals and covered the whole frame in the third, a
+20 Hz stutter. Giving a follower one snapshot per frame would end that, but its snapshot rate would then change at
+every start and end of a follow, and the clock with it (the time delta rule puts the client one interval behind the
+newest snapshot: it stood for about 30 ms at a start and leapt 43 ms at an end). The 1.3 server's rate does not change
+there, and neither does its client's clock. So a follower keeps its snapshots between the frames, and each carries the
+followed client's record on the way from the frame before to the last frame by the part of the frame that has passed,
+as the other players' places in those snapshots are (docs/spec/net.md section 10 "Snapshot rate").
+
 openiw2:
 - Host (listen server): `World::mpRecordClientViews` keeps every client's view (mpClientView) at the end of the last two
   server frames; `World::mpClientViewLerp` gives it for a rendered frame on the render fraction (origin lerped, angles the
   shorter way). iw2view's follow camera uses it, and the followed gunner's turret view (`mpClientTurretView`) is computed
   from those interpolated angles, so the gun stays rigid with the camera.
 - Network client: `netgame::RemoteView::followView` lerps the followed player state of the two snapshots around the
-  drawn time (origin, view height, angles the shorter way), for the follow view and the killcam.
+  drawn time (origin, view height, angles the shorter way), for the follow view and the killcam; the rest of the list
+  above goes through `game::lerpMpViewState` (bob cycle truncated, velocity, view height, lean, aim fraction, aim
+  spread), and iw2view's follow and killcam camera adds the bob, the landing dip and step offset of the state's ring
+  (`game::FollowViewImpulses`), then `game::followViewLean` (lean offset and eye floor).
+- Host's own follow: the same offsets from the followed client's record of the last two frames
+  (`World::mpClientViewStateLerp`: the view state lerped on the render fraction, the newer frame's player state ring);
+  its own spectator state adds none.
+- Server: every client keeps a ring of its player state's events with their parameters (`MpClient::psEvents`: the
+  movement events of pmove, steps and stance changes included, and its weapon events), archived as
+  `ArchivedClient::psRing` and written into a follower's (and a killcam's) copy of the player state. A live follower's
+  snapshot between two frames carries `World::mpFollowRecordAt` (the last two frames' records, lerped).
 - openiw2 choice, not read in the original: both snap to the newer state instead of interpolating across a respawn (the
   spawn count / the teleport bit 2 of eFlags toggled) or, on the network client, a change of followed client (ps
   clientNum, +204); on the host a change of target needs nothing, each client's own two views are lerped.
-Tests: `tests/test_mpspectate.cpp` (between two server frames: equal steps, yaw across ±180 the short way, the newer view
+Tests: `tests/test_mpfollowsmooth.cpp` (ctest `mpfollowsmooth_e2e`: a network spectator asking for 60 snapshots a second
+follows a walking bot and a walking network client; its drawn view, sampled every 2.5 ms of real time, moves in every
+render frame and by even steps, and it keeps three snapshots per frame; the listen host's own follow view of the same
+two moves in every render frame as well; the drawn time runs with the real time through the follow's start and end;
+the walker's landings with their dips reach the network follower's player state and the host's follow view state, and
+so do his bob and lean), `tests/iw2view_followcam.sh` (ctest `iw2viewfollowcam_e2e`: the final drawn camera of a
+network follow, of a network killcam and of the host's follow moves in at least 97 % of the rendered frames while the
+followed player moves, and the followed bob moves the camera in the network and the host follow),
+`tests/test_mpkillcam_lerp.cpp` (the truncated bob cycle, the aim spread, the lean offset and eye floor, the step and
+landing offsets of a followed ring), `tests/test_mpspectate.cpp` (between two server frames: equal steps, yaw across ±180 the short way, the newer view
 across a respawn), `tests/test_clienttime.cpp` (network lerp, target switch, respawn), `tests/iw2view_followsmooth.sh`
 (ctest `iw2viewfollowsmooth_e2e`: the host's follow camera of a bot sweeping an MG42 moves in every rendered frame within
 a server frame, and the gun turns with it).
