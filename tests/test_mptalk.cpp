@@ -98,11 +98,16 @@ int main() {
     (void)w.mpNav();
     std::vector<Played> played;
     float seconds = 2.0f; // every sound of this test lasts this long
+    int nextHandle = 1;
+    std::vector<int> handles, stopped; // the handle of each entry of `played`; the handles stopSound got
     w.playSound = [&](const std::string& name, const script::Vec3* at, float* duration, int owner) {
         played.push_back({name.substr(0, name.find('#')), at != nullptr, owner});
         if (duration) *duration = seconds;
-        return 1;
+        handles.resize(played.size());
+        handles.back() = nextHandle;
+        return nextHandle++;
     };
+    w.stopSound = [&](int h) { stopped.push_back(h); };
     // As the viewer decides it: the alias's channel in the shipped tables.
     w.soundIsVoice = [&](const std::string& n) {
         const auto* v = aliases.variants(n);
@@ -294,6 +299,7 @@ int main() {
         World rw(vfs, "mp_toujane", true);
         rw.mpStartRemote();
         rw.playSound = w.playSound;
+        rw.stopSound = w.stopSound;
         rw.soundIsVoice = w.soundIsVoice;
         seconds = 2.0f;
         World::RemotePlayer self, mate, far;
@@ -380,7 +386,60 @@ int main() {
             t = rw.timeMs();
             rw.mpRemoteEntitySound(line, {700, 100, 0}, ++stamp); // nobody within 48 units
             CHECK(talkers(t + 1000) == "-- -- -- ");
+            rest();
         }
+        // 5. OpenIW2 choice (docs/spec/sound.md "A death cuts the speaker's voice"): the obituary of the speaking mate stops his
+        //    line and closes his mouth; the other player's line plays on.
+        {
+            const int64_t t = rw.timeMs();
+            stopped.clear();
+            rw.mpRemoteEntitySound(line, atMate, ++stamp, near->number);
+            const int mateLine = handles.back();
+            rw.mpRemoteEntitySound(line, {900, 100, 0}, ++stamp, other->number);
+            const int otherLine = handles.back();
+            CHECK(talkers(t + 1000) == "-- LW LW ");
+            game::MpObituary ob;
+            ob.victim = 1;
+            ob.attacker = 2;
+            rw.mpPushRemoteObituary(ob);
+            CHECK(stopped == std::vector<int>{mateLine});
+            CHECK(std::count(stopped.begin(), stopped.end(), otherLine) == 0);
+            CHECK(talkers(t + 1000) == "-- -- LW ");
+            CHECK(rw.debugSpeakerVoices(near->number) == 0 && rw.debugSpeakerVoices(other->number) == 1);
+            rest();
+        }
+    }
+
+    // OpenIW2 choice (docs/spec/sound.md "A death cuts the speaker's voice"), the game's own world: a quick message of the allied bot
+    // and one of the axis bot; the allied bot dies (suicide, the death path 0x810175a): his line stops and his mouth closes at once,
+    // the axis bot's line plays on. Before the change the line played to its end.
+    {
+        for (int i = 0; i < 100; ++i) w.frame(); // past the quick message spam delay
+        played.clear();
+        handles.clear();
+        stopped.clear();
+        seconds = 3.0f;
+        w.vm().start("maps/mp/gametypes/_quickmessages.gsc", "quickcommands", {Value(std::string("1"))}, Value(a->obj));
+        w.vm().start("maps/mp/gametypes/_quickmessages.gsc", "quickcommands", {Value(std::string("2"))}, Value(b->obj));
+        w.frame();
+        int lineA = 0, lineB = 0;
+        for (size_t i = 0; i < played.size(); ++i)
+            if (w.soundIsVoice(played[i].alias)) (played[i].owner == a->number ? lineA : lineB) = handles[i];
+        CHECK(lineA > 0 && lineB > 0);
+        const int64_t t = w.timeMs();
+        CHECK(w.debugMpTalking(a->number, t + 500) && w.debugMpTalking(b->number, t + 500));
+        CHECK(w.debugSpeakerVoices(a->number) == 1 && w.debugSpeakerVoices(b->number) == 1);
+        script::Thread th;
+        std::vector<Value> none;
+        script::CallContext cc{w.vm(), th, Value(a->obj), std::span<Value>(none)};
+        (void)w.vm().builtin("suicide")(cc);
+        CHECK(a->obj->get("health").asInt() <= 0);
+        CHECK(std::count(stopped.begin(), stopped.end(), lineA) == 1);
+        CHECK(std::count(stopped.begin(), stopped.end(), lineB) == 0);
+        CHECK(!w.debugMpTalking(a->number, t + 500) && w.debugMpTalking(b->number, t + 500));
+        CHECK(w.debugSpeakerVoices(a->number) == 0 && w.debugSpeakerVoices(b->number) == 1);
+        for (int i = 0; i < 100; ++i) w.frame(); // the dead bot respawns: his old line does not come back on his face
+        CHECK(w.mpTalkWeight(*a, w.timeMs()) == 0);
     }
 
     // SP worlds never talk this way.

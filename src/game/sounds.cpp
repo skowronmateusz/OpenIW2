@@ -23,7 +23,27 @@ int World::startSound(const std::string& alias, const Vec3* origin, int owner, f
     // openiw2: the speaker's mouth (docs/spec/facial.md). Here the sound's entity is known; a network client's sound events go
     // through mpRemoteEntitySound.
     if (mp_ && !mpRemote_ && handle && owner >= 0) mpTalkSound(alias, origin, owner, duration);
+    if (handle && owner >= 0 && !killcamNoting()) noteSpeakerVoice(owner, alias, handle, duration);
     return handle;
+}
+
+// OpenIW2 choice (docs/spec/sound.md "A death cuts the speaker's voice"). Only voice-channel aliases are noted; a replayed killcam
+// line is not (the killcam end stops it). A sound of unknown length is kept for kVoiceUnknownMs.
+void World::noteSpeakerVoice(int entity, const std::string& alias, int handle, float seconds) {
+    constexpr int64_t kVoiceUnknownMs = 30000;
+    if (entity < 0 || handle <= 0 || !soundIsVoice || !soundIsVoice(alias.substr(0, alias.find('#')))) return;
+    auto& list = speakerVoices_[entity];
+    std::erase_if(list, [&](const SpeakerVoice& v) { return v.endMs <= timeMs_; });
+    list.push_back({handle, timeMs_ + (seconds > 0 ? int64_t(seconds * 1000.0f) : kVoiceUnknownMs)});
+}
+
+void World::stopSpeakerVoices(int entity) {
+    if (const auto it = speakerVoices_.find(entity); it != speakerVoices_.end()) {
+        for (const SpeakerVoice& v : it->second)
+            if (v.endMs > timeMs_) stopSound(v.handle);
+        speakerVoices_.erase(it);
+    }
+    mpTalk_.erase(entity);
 }
 
 // 0x4d80b0, after the sound event was added: the entity keeps one request. A pending one notifies at once; unless it and the new

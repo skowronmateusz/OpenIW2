@@ -132,6 +132,10 @@ event, in a field the original leaves 0 (docs/spec/net.md "Script sound events")
   nodes of weights 1 and `5w`: `P` is the pose of the player's tree, `T` is `generic_talker_allies` (`generic_talker_axis` for
   team axis), looping from the line's start. Bones that the talker does not name keep `P`. This is the SP filler's mix.
 
+
+A death closes the mouth at once: the speaker's line and its talk state end with him (docs/spec/sound.md "A death cuts the
+speaker's voice"), so a respawned player does not go on talking. SP faces need nothing: `death.gsc:41-46` clears the talking filler.
+
 ## OpenIW2 state before this spec, measured
 
 Runs of `iw2game` with the mixer and of `iw2view --shot`, with `IW2_FACE_TRACE=1` (docs/debug-flags.md):

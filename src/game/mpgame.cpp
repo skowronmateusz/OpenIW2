@@ -388,6 +388,7 @@ void World::mpPlayerDie(Entity& target, Entity* inflictor, Entity* attacker, int
                         const std::string& weapon, const Vec3& dir, const std::string& location) {
     dropCookedGrenade(target); // OpenIW2 extension: before the callback's dropOffhand counts the grenades
     mpDropOtherGrenades(target); // OpenIW2 extension (iw2_dropAllGrenades): the smoke grenades too
+    stopSpeakerVoices(target.number); // OpenIW2 choice: his shout ends (docs/spec/sound.md "A death cuts the speaker's voice")
     vm_.notify(target.obj, "death", {attackerValue(attacker)});
     mpBotOnDamage(target, attacker, mod, true);
     // Kill marker (src/game/hitmarker.h): stamp the killer's damage feedback element; the script restarts its fade right after this.

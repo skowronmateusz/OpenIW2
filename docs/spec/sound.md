@@ -377,3 +377,34 @@ openiw2: iw2view set the listener from the live (dead) view before the killcam c
 from the victim's body. The listener now follows the killcam camera on every rendered frame of a killcam, and the first
 live frame after it puts it back (`KillcamListener`, src/game/killcamlistener.h). Test: tests/test_mpkillcam.cpp.
 
+
+## A death cuts the speaker's voice (OpenIW2 choice)
+
+What the original does. VAs in the patch 1.3 SP executable unless the MP executable is named.
+- The client sound code has no routine that stops the sounds of one owner on all channels. The only per-owner stop is the channel
+  exclusivity of the generic play (SP 0x441b50 from 0x44252c, MP 0x44cd50 from 0x44d730): a new sound on a channel other than auto /
+  auto2d / menu, without a secondary alias, stops the same owner's sounds of that channel. The other loops over the slot owners are
+  the loop refresh (SP 0x441f80, MP 0x44d180), the pause handling (0x442ac1..), the save of the sound state (0x4451b0) and the
+  table clears after the stop-all (SP 0x42f0d7 / 0x444d30, MP 0x435356 / 0x435450 / 0x44ff50). The MP position update of a playing
+  voice (0x4b8440, 0x4b86a0 -> 0x44c800) moves it with its owner entity and never ends it.
+- The MP obituary handler (MP 0x4e03f0) prints the kill line and the centre print only. No MP sound alias is a pain or death
+  voice and no shipped MP script plays one; the MP shouts are the quick messages, `playSound` on the player
+  (`_quickmessages.gsc:734`, `:746`), channel voice. So in multiplayer a quick message plays to its end after its speaker died,
+  following his entity.
+- In single player an actor's death plays a death cry through `face.gsc` (`death.gsc:102`, `death.gsc:236-242`), a `generic_death_*`
+  alias on channel voice; its start stops the actor's running voice line by the channel exclusivity above. The battle chatter rows
+  are channel voice too. The pain rows are channel auto and are not cut. `death.gsc:41-46` clears the talking filler of the face.
+
+OpenIW2 behavior (a deliberate deviation): when an entity dies, every voice-channel sound it speaks stops at once, and in
+multiplayer its talking face (docs/spec/facial.md "OpenIW2 extra: MP talking faces") closes. This holds for humans and bots alike
+(quick messages, bot chatter, SP dialogue and chatter), in SP and MP, on the listen server and on a network client:
+- SP: at the lethal hit of an actor or the player in the damage path, before the "death" notify, so the SP death cry (started
+  later by the death animscript) still plays.
+- MP game world (listen server): at the start of the player death path (MP death 0x810175a in the Linux dedicated server, `suicide`
+  and the bots' own deaths included).
+- MP network client: at the obituary of the victim's client (the server sends one for every player death).
+Only voice-channel aliases are tracked, per speaker (the sound's entity; on a network client the speaker the server's event names).
+The lines a killcam replays are not tracked: the killcam end stops them (docs/spec/mp-hud.md "Script sounds in the killcam").
+Pain sounds (channel auto) are not cut, as in the original. A pending `playsound` notify of the stopped line still fires at the
+line's planned end. Implemented in `World::stopSpeakerVoices` (src/game/sounds.cpp). Tests: tests/test_mptalk.cpp (listen-server
+quick messages and a bot death, network-client obituary), tests/test_facialanim.cpp (breakout: Price killed during a line).

@@ -6,6 +6,7 @@
 //     generic talker) from the sound's start to its end.
 // In both, the jaw and the lip gap move in the animation tree's pose and in the server-side skeleton (the head is an attached
 // model, docs/spec/xmodel.md "Attached models").
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -45,6 +46,8 @@ struct Run {
     std::vector<Started> sounds;
     std::map<int, std::vector<Frame>> frames; // by entity number
     std::map<int, std::string> animname;
+    std::vector<int> stopped; // handles World::stopSound was asked to stop
+    std::vector<int> handles; // the handle of each entry of `sounds`
 };
 
 std::string lower(std::string s) {
@@ -52,7 +55,7 @@ std::string lower(std::string s) {
     return s;
 }
 
-Run runMap(const char* main, const char* map, int frames) {
+Run runMap(const char* main, const char* map, int frames, const std::function<void(World&, Run&)>& each = {}) {
     Run out;
     iw2::fs::Vfs vfs;
     vfs.mountDirectory(main);
@@ -65,14 +68,20 @@ Run runMap(const char* main, const char* map, int frames) {
         float d = 0;
         const int h = mixer.play(alias, origin ? std::optional<iw2::audio::Vec3>(*origin) : std::nullopt, &d, {.owner = owner});
         if (duration) *duration = d;
-        if (h) out.sounds.push_back({lower(alias), owner, world.timeMs(), d});
+        if (h) out.sounds.push_back({lower(alias), owner, world.timeMs(), d}), out.handles.push_back(h);
         return h;
+    };
+    world.stopSound = [&](int h) { out.stopped.push_back(h), mixer.stop(h); };
+    world.soundIsVoice = [&](const std::string& n) {
+        const auto* v = aliases.variants(n);
+        return v && !v->empty() && v->front().channel == "voice";
     };
     world.vm().setLoopGuardIterations(200000u);
     world.start();
     std::vector<float> mixBuf(2205 * 2);
     for (int f = 0; f < frames; ++f) {
         world.frame();
+        if (each) each(world, out);
         for (const auto& ep : world.entities()) {
             if (!ep || !ep->obj || ep->obj->removed || !ep->anim) continue;
             Frame fr;
@@ -200,6 +209,44 @@ void talkingFiller(const char* main) {
     CHECK(before.gapServerMax - before.gapServerMin < 0.1f);
 }
 
+// OpenIW2 choice (docs/spec/sound.md "A death cuts the speaker's voice"): breakout's Price is killed half a second into his
+// scripted line. The line stops at the death and the talking filler leaves his face (death.gsc:41-46 clears it over 0.3 s).
+void deathCutsLine(const char* main) {
+    long long killedAt = -1;
+    int speaker = -1;
+    const Run r = runMap(main, "breakout", 200, [&](World& w, Run& run) {
+        if (killedAt >= 0) return;
+        for (size_t i = 0; i < run.sounds.size(); ++i) {
+            const Started& s = run.sounds[i];
+            if (s.alias != "breakout_pri_takecoverbarn" || w.timeMs() < s.atMs + 500) continue;
+            for (const auto& ep : w.entities()) {
+                if (!ep || ep->number != s.owner || !ep->obj) continue;
+                CHECK(w.debugSpeakerVoices(s.owner) == 1);
+                ep->obj->set("$godmode", Value(false));
+                ep->obj->set("health", Value(int32_t(1)));
+                iw2::script::Thread th;
+                std::vector<Value> args{Value(int32_t(100000))};
+                iw2::script::CallContext cc{w.vm(), th, Value(ep->obj), std::span<Value>(args)};
+                (void)w.vm().builtin("dodamage")(cc);
+                killedAt = w.timeMs(), speaker = s.owner;
+                CHECK(w.debugSpeakerVoices(s.owner) == 0);
+            }
+        }
+    });
+    CHECK(killedAt >= 0);
+    if (killedAt < 0) return;
+    int lineHandle = 0;
+    for (size_t i = 0; i < r.sounds.size(); ++i)
+        if (r.sounds[i].alias == "breakout_pri_takecoverbarn") lineHandle = r.handles[i];
+    CHECK(lineHandle > 0 && std::count(r.stopped.begin(), r.stopped.end(), lineHandle) == 1);
+    bool talkingAfter = false;
+    if (r.frames.count(speaker))
+        for (const Frame& f : r.frames.at(speaker))
+            if (f.t >= killedAt + 500 && f.s.talk > 0) talkingAfter = true;
+    CHECK(!talkingAfter);
+    std::cout << "facialanim: Price killed at " << killedAt << " ms, line stopped, face cleared\n";
+}
+
 } // namespace
 
 int main() {
@@ -210,6 +257,7 @@ int main() {
     }
     headAnimation(main);
     talkingFiller(main);
+    deathCutsLine(main);
     std::cout << (failures ? "facialanim: FAILED\n" : "facialanim: ok\n");
     return failures ? 1 : 0;
 }

@@ -672,10 +672,12 @@ void World::damage(Entity& target, Entity* attacker, int amount, const Vec3& dir
         target.ai.deathPendingMarker = false;
         // G_Damage notifies "death" (attacker, means-of-death name 0x5a95ac; 0x528474), then the die callback
         // (0x4ff530) sets the death state.
+        stopSpeakerVoices(target.number); // OpenIW2 choice (sound.md "A death cuts the speaker's voice"); the death cry comes after
         vm_.notify(target.obj, "death", {attackerValue(attacker), Value(mod)});
         actorDie(target, attacker);
     } else if (target.isPlayer) {
         dropCookedGrenade(target); // OpenIW2 extension: a grenade cooked in the hand is dropped live
+        stopSpeakerVoices(target.number); // OpenIW2 choice (sound.md "A death cuts the speaker's voice")
         vm_.notify(target.obj, "death", {attackerValue(attacker)});
         print("player killed at " + std::to_string(timeMs_) + " ms by " +
               (attacker ? attacker->classname + " " + attacker->obj->get("targetname").toString() : std::string("world")) + " (" + mod + ")");

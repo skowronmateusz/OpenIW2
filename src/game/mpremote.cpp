@@ -278,6 +278,8 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
     if (!mp_ || !mpRemote_) return;
     mp_->obituaries.push_back(ob);
     mp_->obituaryLog.push_back(ob);
+    // OpenIW2 choice: the victim's shout ends (docs/spec/sound.md "A death cuts the speaker's voice"); the obituary names a client.
+    if (const Entity* v = mpClientEntity(ob.victim)) stopSpeakerVoices(v->number);
 }
 
 // A script sound event of the server (docs/spec/net.md section 13): the alias at the event's origin. The slot owner is none: the
@@ -287,7 +289,11 @@ void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int st
     const KillcamVoiceScope voices(*this); // a replayed line: it stops when the killcam ends
     float seconds = 0;
     // the variant of the event's stamp (0 from a 1.3 server: random); played without a slot owner
-    if (startSound(audio::soundVariantName(alias, stamp), &at, -1, &seconds)) mpTalkSound(alias, &at, speaker, seconds);
+    const std::string variant = audio::soundVariantName(alias, stamp);
+    if (const int h = startSound(variant, &at, -1, &seconds)) {
+        mpTalkSound(alias, &at, speaker, seconds);
+        if (speaker >= 0 && !killcamNoting()) noteSpeakerVoice(speaker, alias, h, seconds); // the dying speaker's line stops
+    }
 }
 
 void World::mpRemoteFxReset(bool entering, int delayMs) {

@@ -1918,6 +1918,20 @@ private:
     int soundStamp() const;
     struct MpTalk { int64_t startMs = 0, endMs = 0; };
     std::unordered_map<int, MpTalk> mpTalk_; // the running voice line by entity number; not saved, not sent
+    // OpenIW2 choice (docs/spec/sound.md "A death cuts the speaker's voice"): the voice-channel sounds each entity speaks, by
+    // entity number (handle, end time); a death stops them and the MP talking face. Not saved, not sent.
+    struct SpeakerVoice { int handle = 0; int64_t endMs = 0; };
+    std::unordered_map<int, std::vector<SpeakerVoice>> speakerVoices_;
+    void noteSpeakerVoice(int entity, const std::string& alias, int handle, float seconds);
+public:
+    // The entity died: its running voice lines stop and (MP) its mouth closes.
+    void stopSpeakerVoices(int entity);
+    // Debug / tests: how many voice lines of the entity are still noted as sounding.
+    size_t debugSpeakerVoices(int entity) const {
+        const auto it = speakerVoices_.find(entity);
+        return it == speakerVoices_.end() ? 0 : it->second.size();
+    }
+private:
     // Starts a sound; `seconds` receives its length (0 when nothing started).
     int startSound(const std::string& alias, const Vec3* origin, int owner = -1, float* seconds = nullptr);
     static constexpr int kWorldSoundOwner = 0x7fe; // owner of the grenade / rocket bounce and explosion event sounds (0x4bb2ec, 0x4bb370, 0x4bb47c)
