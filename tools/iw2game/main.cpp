@@ -1719,6 +1719,25 @@ int main(int argc, char** argv) {
                 mix(&threads, sizeof threads);
                 std::printf("statehash %lld %016llx threads %zu\n", (long long)world.timeMs(), (unsigned long long)h, threads);
             }
+            // IW2_FACE_TRACE=1: per frame, every entity with a jaw bone whose face nodes are active or whose jaw moved since the frame before
+            // (docs/spec/facial.md): the tree pose of the jaw against the head, the server pose, the lip gap and the talking nodes.
+            if (static const bool faceTrace = std::getenv("IW2_FACE_TRACE") != nullptr; faceTrace) {
+                static std::map<int, std::array<float, 4>> lastJaw;
+                for (const auto& ep : world.entities()) {
+                    if (!ep || !ep->obj || ep->obj->removed || !ep->anim) continue;
+                    iw2::game::World::FaceSample fs;
+                    if (!world.debugFaceSample(*ep, fs)) continue;
+                    const std::array<float, 4> j{fs.jawTree.x, fs.jawTree.y, fs.jawTree.z, fs.jawTree.w};
+                    const auto it = lastJaw.find(ep->number);
+                    const bool moved = it != lastJaw.end() && (std::abs(it->second[0] - j[0]) + std::abs(it->second[1] - j[1]) + std::abs(it->second[2] - j[2]) + std::abs(it->second[3] - j[3])) > 1e-4f;
+                    lastJaw[ep->number] = j;
+                    if (!moved && fs.talk == 0 && fs.lookStraight == 0) continue;
+                    std::printf("facetrace t=%lld ent=%d animname=%s talk=%.3f look=%.3f jawTree=%.4f,%.4f,%.4f,%.4f gap=%.4f jawServer=%.4f,%.4f,%.4f,%.4f gapServer=%.4f eyeRot=%.4f eyePos=%.4f nodes=[%s]\n",
+                                static_cast<long long>(world.timeMs()), ep->number, ep->obj->get("animname").toString().c_str(), double(fs.talk), double(fs.lookStraight),
+                                double(fs.jawTree.x), double(fs.jawTree.y), double(fs.jawTree.z), double(fs.jawTree.w), double(fs.mouthGap),
+                                double(fs.jawServer.x), double(fs.jawServer.y), double(fs.jawServer.z), double(fs.jawServer.w), double(fs.mouthGapServer), double(fs.eyeRotDelta), double(fs.eyePosDelta), fs.nodes.c_str());
+                }
+            }
             if (mixer) { // advance the unheard mixer by one 50 ms frame so finished voices leave their slots
                 if (const auto* pl = world.player()) {
                     const auto o = pl->obj->get("origin").asVector();

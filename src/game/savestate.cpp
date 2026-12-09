@@ -242,6 +242,11 @@ void World::saveState(StateWriter& w) {
         w.i64(p.atMs);
         w.i32(t.indexOf(p.obj));
         w.str(p.name);
+        if (w.version >= 20) { // version 20: the request's alias, start time and flag (ent+0x1ba, +0x1c0, +0x1bc)
+            w.str(p.alias);
+            w.i64(p.startMs);
+            w.b(p.interruptible);
+        }
     }
     w.u32(uint32_t(menus_.size()));
     for (const auto& m : menus_) w.str(m);
@@ -806,10 +811,17 @@ void World::loadState(StateReader& r) {
     for (uint32_t i = 0, n = r.u32(); i < n; ++i) hudElems_.push_back(t.object(r.i32()));
     pendingNotifies_.clear();
     for (uint32_t i = 0, n = r.u32(); i < n; ++i) {
-        PendingNotify p;
+        SoundNotify p;
         p.atMs = r.i64();
         p.obj = t.object(r.i32());
         p.name = r.str();
+        if (r.version >= 20) {
+            p.alias = r.str();
+            p.startMs = r.i64();
+            p.interruptible = r.b();
+        } else {
+            p.interruptible = true; // an older save kept no flag: its requests are replaced without a script error
+        }
         pendingNotifies_.push_back(std::move(p));
     }
     menus_.clear();
@@ -1272,7 +1284,7 @@ std::vector<uint8_t> buildSaveFile(World& world, const SaveRequest& req) {
     world.clearSaveRecentlyLoaded(); // G_WriteGame 0x4e3f2a
     StateWriter w;
     w.version = req.formatVersion;
-    if (w.version != kStateVersion && w.version != 18) throw std::runtime_error("savegame: cannot write format " + std::to_string(w.version));
+    if (w.version != kStateVersion && w.version != 19 && w.version != 18) throw std::runtime_error("savegame: cannot write format " + std::to_string(w.version));
     w.raw(kStateMagic, sizeof kStateMagic);
     w.u32(w.version);
     world.saveState(w);

@@ -611,6 +611,13 @@ sight the head and chest bone's shift. The antilag rewinds the lean with the pla
 `PlaceHistory` of snapshot times carries it for the snapshots between frames), the killcam replays the archived lean for every body it
 draws, and a network client's puppet takes it from the entity state (`RemotePlayer::lean`).
 
+## Faces
+
+The original MP never moves a player's face for speech: the tree has no face node and the player animation script no face
+command; the body animations carry their own face tracks (blinks, a moving jaw in deaths, mantles and the like; docs/spec/facial.md "Data"). The head is an attached
+model whose bones are part of the player's skeleton (docs/spec/xmodel.md "Attached models"). OpenIW2 adds a moving mouth for
+voice lines as an extra (docs/spec/facial.md "OpenIW2 extra: MP talking faces").
+
 ## Not covered (TODO(spec))
 
 Torso pitch to the view (entity state fields `fTorsoPitch` / `fWaistPitch` / `fTorsoHeight`, strings at 0x5aa600 /

@@ -61,8 +61,10 @@ After the calc, bones that no animation names take the model's base rotation (id
 translation. The skeleton (0x472af0) then adds each non-root bone's **base offset** to its translation, so animation
 translations are offsets from the base pose (`crouch_aim_straight` moves `j_mainroot` by −21 from its base height
 37), builds rotations from the possibly unnormalized quaternion with scale `2 / |q|²` (a zero quaternion becomes
-identity) and composes each bone with its parent. Two quaternion products are used for the composition (0x4724d0 and 0x472560, opposite operand order), selected by a per-bone mask built from the
-model; which bones take the second order is not yet specified (OpenIW2 uses parent × local for all bones).
+identity) and composes each bone with its parent. Two quaternion products are used for the composition (0x4724d0 and 0x472560, opposite operand order), selected by a per-bone bit set of the skeleton (+0x10): a bone outside the set uses parent × local (0x4724d0), a bone in
+the set uses local × parent (0x472560). The set holds the bones that a bone controller turns for this pose (set by 0x4738f0 and 0x474850, the
+controller entry points: e.g. turret and vehicle bones, docs/spec/turrets.md, docs/spec/vehicles.md). OpenIW2 uses parent × local
+for bones without a control and poses controlled bones in `assets::applyControls` / `assets::applyModelControls`.
 
 ## Weights and time (0x478f10, 0x476960, 0x476490)
 

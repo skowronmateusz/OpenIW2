@@ -93,7 +93,7 @@ void World::missileExplosionEvent(const std::string& weaponName, const Vec3& at,
     if (mpLiveEffectsHidden()) return;
     const int type = explosionType(lowerStr(weaponField(weaponName, "projExplosionType")));
     if (type < 2 && surface >= 0 && surface < 23) {
-        startSound(std::string(type == 0 ? "grenade_explode_" : "rocket_explode_") + kSurfaceAlias[surface], &at, nullptr, {}, kWorldSoundOwner);
+        startSound(std::string(type == 0 ? "grenade_explode_" : "rocket_explode_") + kSurfaceAlias[surface], &at, kWorldSoundOwner);
         const std::string& impact = impactEffect(type == 0 ? 9 : 10, surface);
         if (!impact.empty()) fxEvents_.push_back({impact, at, dir, -1, {}, noMarks});
     }

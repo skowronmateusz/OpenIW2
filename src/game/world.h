@@ -827,7 +827,10 @@ public:
     void mpRemoteLoopFx(int wire, const std::string& path, const Vec3& at, int delayMs); // call each snapshot
     void mpRemoteLoopFxEnd(); // after the entities of a snapshot: the loops not mentioned are gone
     // A network client's play of a script sound event of the server: positional, without a slot owner.
-    void mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp = 0);
+    // `speaker`: the entity of the client the server names as the speaker, kSpeakerAbsent when that client has no entity in this
+    // view, kSpeakerUnknown when the event names nobody (a 1.3 server).
+    static constexpr int kSpeakerUnknown = -1, kSpeakerAbsent = -2;
+    void mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp = 0, int speaker = kSpeakerUnknown);
     // One of those events in a network client's world: its impact sound and effects, the shooter's tracer and the whiz-by.
     // `shooter` is the client's world slot (< 0 unknown).
     // `turret`: the map turret that fired the bullet (the event's source entity; the tracer starts at its tag_flash).
@@ -887,6 +890,19 @@ public:
     void debugRestoreCorpsesOldSave() { restoreCorpses(nullptr); }
     Entity& debugSpawn(const std::string& classname) { return spawnEntity(classname); }
     Entity* debugEntity(int number) { return entityByNumber(number); }
+    // Debug / tests (docs/spec/facial.md): what an entity's face does this frame. `jawTree` is j_jaw relative to j_head in the pose
+    // of the animation tree for the model that carries the jaw (the pose a client draws), `jawServer` the same from the server's
+    // bones (entityBones); `mouthGap` the distance between the left upper and lower lip bones in the tree pose. `nodes` lists the
+    // active leaves whose animation moves the jaw as "name:weight:time", `talk` / `lookStraight` the weights of those tree nodes.
+    struct FaceSample {
+        std::string model;
+        assets::Quat jawTree{0, 0, 0, 1}, jawServer{0, 0, 0, 1};
+        float mouthGap = 0, mouthGapServer = 0;
+        float talk = 0, lookStraight = 0;
+        float eyeRotDelta = 0, eyePosDelta = 0; // tag_eye against its parent: tree pose minus bind pose (largest component)
+        std::string nodes;
+    };
+    bool debugFaceSample(Entity& e, FaceSample& out); // false: no model of the entity has a jaw bone
     // The actor's current enemy (nullptr: none) and whether the eye-to-eye sight line to it is clear (IW2_ACTOR_TRACE).
     // The gunner's sight test of the turret target choice (0x51c260 as World::turretGunnerThink uses it): eye to eye, mask 0x801803,
     // not through smoke below 0.2.
@@ -1364,6 +1380,23 @@ public:
     // returns a handle (0 = nothing played); stopSound(handle).
     std::function<int(const std::string&, const Vec3*, float*, int)> playSound = [](const std::string&, const Vec3*, float*, int) { return 0; };
     std::function<bool(const std::string&)> soundExists = [](const std::string&) { return true; }; // soundexists (0x4ef380 -> 0x428320)
+    // Whether an alias plays on the voice channel; set by the front end (docs/spec/facial.md "OpenIW2 extra: MP talking faces").
+    std::function<bool(const std::string&)> soundIsVoice;
+    // OpenIW2 extra (src/game/mptalk.cpp): how far a drawn multiplayer client's mouth is open for a voice line at the render clock
+    // (0..1), and the talker animation to mix over the pose of its models: `frame` of `anim` at `weight` against the tree's 1.
+    float mpTalkWeight(const Entity& e, int64_t renderMs) const;
+    bool mpTalkOverlay(const Entity& e, int64_t renderMs, const assets::XAnim*& anim, float& frame, float& weight);
+    // A sound of `seconds` started: a voice line makes its speaker talk. `speaker` is the entity the sound was started on or
+    // that the server's event names, kSpeakerAbsent, or kSpeakerUnknown for a network client's event that names nobody (then
+    // the player nearest to `origin`, the local one included).
+    void mpTalkSound(const std::string& alias, const Vec3* origin, int speaker, float seconds);
+    // Debug / tests: whether the entity holds a voice line at that time, drawn or not.
+    bool debugMpTalking(int entity, int64_t ms) const {
+        const auto it = mpTalk_.find(entity);
+        return it != mpTalk_.end() && ms > it->second.startMs && ms < it->second.endMs;
+    }
+    // Debug (IW2_SHOT_TALK): the entity speaks a line from startMs to endMs.
+    void debugMpTalk(int entity, int64_t startMs, int64_t endMs) { mpTalk_[entity] = {startMs, endMs}; }
     std::function<void(int)> stopSound = [](int) {};
     // Vehicle engine loop: a low/high alias pair blended by a fraction (Mixer::playBlend / setBlend).
     // playBlendSound(low, high, fraction, origin, owner) -> handle; setBlendSound(handle, fraction, origin) -> false when the voice is gone (culled
@@ -1878,10 +1911,23 @@ private:
     void takeWeapon(Inventory& inv, const std::string& weapon);
     std::vector<ObjectPtr> hudElems_;
     int soundStamp() const;
-    int startSound(const std::string& alias, const Vec3* origin, ObjectPtr notifyObj = nullptr, const std::string& notify = {}, int owner = -1);
+    struct MpTalk { int64_t startMs = 0, endMs = 0; };
+    std::unordered_map<int, MpTalk> mpTalk_; // the running voice line by entity number; not saved, not sent
+    // Starts a sound; `seconds` receives its length (0 when nothing started).
+    int startSound(const std::string& alias, const Vec3* origin, int owner = -1, float* seconds = nullptr);
     static constexpr int kWorldSoundOwner = 0x7fe; // owner of the grenade / rocket bounce and explosion event sounds (0x4bb2ec, 0x4bb370, 0x4bb47c)
-    struct PendingNotify { int64_t atMs; ObjectPtr obj; std::string name; };
-    std::vector<PendingNotify> pendingNotifies_;
+    // The sound end notify of playsound / playsoundasmaster (docs/spec/sound.md "Battle chatter notify"): one request per entity
+    // (ent+0x1b8 notify, +0x1ba alias, +0x1bc flag, +0x1c0 start, +0x1c4 length).
+    struct SoundNotify {
+        int64_t atMs = 0;     // start + length
+        ObjectPtr obj;
+        std::string name;     // the notify
+        std::string alias;
+        int64_t startMs = 0;
+        bool interruptible = false; // the third argument
+    };
+    std::vector<SoundNotify> pendingNotifies_; // at most one per entity
+    void requestSoundNotify(const ObjectPtr& obj, const std::string& notify, const std::string& alias, bool interruptible, float seconds);
     struct ActorTouch { script::ObjectPtr trigger, toucher; };
     std::vector<ActorTouch> actorTouches_;  // the touch records (0x1c610b4), saved by 0x4e3d11 and restored by 0x4e528c
     std::vector<Entity*> actorTriggers_;    // this frame's triggers an actor can touch

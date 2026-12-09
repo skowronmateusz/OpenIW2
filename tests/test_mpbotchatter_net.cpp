@@ -62,6 +62,8 @@ struct Client {
     std::unique_ptr<World> view;
     netgame::RemoteView rv;
     std::vector<Heard> heard;
+    std::vector<int> speakers; // otherEntityNum (+116) of every script sound event entity seen in a snapshot, once per event
+    std::vector<std::pair<int, int>> seenSounds;
     int self = -1;
 };
 
@@ -120,9 +122,10 @@ struct Game {
         cl.view = std::make_unique<World>(vfs, kMap, true);
         cl.view->mpStartRemote();
         Client* p = &cl;
-        cl.view->playSound = [this, p](const std::string& played, const game::Vec3* at, float*, int) {
+        cl.view->playSound = [this, p](const std::string& played, const game::Vec3* at, float* seconds, int) {
             const std::string alias = played.substr(0, played.find('#')); // without the variant stamp (audio::soundVariantName)
             if (isVoice(alias)) p->heard.push_back({now, alias, at != nullptr, at ? *at : game::Vec3{0, 0, 0}, played, nextHandle});
+            if (seconds) *seconds = 2.0f; // every sound of a view lasts 2 s (the talking faces)
             return nextHandle++;
         };
         cl.view->stopSound = [this](int h) { stopped.push_back(h); };
@@ -142,8 +145,17 @@ struct Game {
         host.frame();
         server.poll(now, 0);
         for (auto& c : clients)
-            if (c->view && c->net->latest() && c->net->latest()->valid)
+            if (c->view && c->net->latest() && c->net->latest()->valid) {
+                for (const auto& [number, es] : c->net->latest()->entities) {
+                    auto i32 = [&](size_t o) { return int(uint32_t(es[o]) | uint32_t(es[o + 1]) << 8 | uint32_t(es[o + 2]) << 16 | uint32_t(es[o + 3]) << 24); };
+                    if (es.size() < 164 || i32(4) != netgame::kEtEvents + netgame::kEventScriptSound) continue;
+                    const std::pair<int, int> key{number, i32(84)};
+                    if (std::find(c->seenSounds.begin(), c->seenSounds.end(), key) != c->seenSounds.end()) continue;
+                    c->seenSounds.push_back(key);
+                    c->speakers.push_back(i32(116));
+                }
                 c->rv.apply(*c->view, *c->net->latest(), c->net->configstrings, c->self, c->view->timeMs());
+            }
         now += 50;
     }
     void run(int frames) {
@@ -166,7 +178,7 @@ struct Game {
         return botPlaying(bots[0]) && botPlaying(bots[1]);
     }
     void clearHeard() {
-        for (auto& c : clients) c->heard.clear();
+        for (auto& c : clients) c->heard.clear(), c->speakers.clear();
         hostHeard.clear();
     }
     int soundNames(const std::string* find = nullptr, bool* found = nullptr) {
@@ -242,10 +254,40 @@ void run(fs::Vfs& vfs, bool listen) {
     }
     CHECK(g.hostHeard.size() == 1);
     if (g.hostHeard.size() == 1) CHECK(g.hostHeard[0].alias == alias && g.hostHeard[0].positional);
+    // OpenIW2 extension (docs/spec/net.md "Script sound events", docs/spec/facial.md): the event names the speaking client + 1 in
+    // otherEntityNum, so a client knows whose mouth moves.
+    for (const auto& c : g.clients) CHECK(c->speakers.size() == 1 && c->speakers[0] == b0 + 1);
     // Nothing more follows (the event lives for several snapshots; it is played once).
     g.run(60);
     for (const auto& c : g.clients) CHECK(c->heard.size() == 1);
     CHECK(g.hostHeard.size() == 1);
+    // A quick message of a network client (the shipped script on its entity): the event names that client, on its own
+    // connection too, and its own view gives the line to the local player, who is not drawn: no other face moves.
+    {
+        for (auto& c : g.clients) c->speakers.clear();
+        for (auto& c : g.clients) c->view->soundIsVoice = [](const std::string&) { return true; };
+        Entity* speaker = g.host.mpClientEntity(a);
+        CHECK(speaker != nullptr);
+        if (speaker) {
+            g.host.vm().start("maps/mp/gametypes/_quickmessages.gsc", "quickcommands", {Value(std::string("1"))}, Value(speaker->obj));
+            g.run(12);
+            for (size_t i = 0; i < g.clients.size(); ++i) {
+                Client& c = *g.clients[i];
+                std::cout << label << ": quick message of client " << a << ", client " << i << " got speaker field " << (c.speakers.empty() ? -1 : c.speakers[0]) << "\n";
+                CHECK(c.speakers.size() == 1 && c.speakers[0] == a + 1);
+                int holders = 0, own = 0;
+                for (const auto& e : c.view->entities()) {
+                    if (!e->isPlayer) continue;
+                    for (int64_t ms = c.view->timeMs() - 700; ms <= c.view->timeMs() + 1500; ms += 50) // whatever the view's clock did since
+                        if (c.view->debugMpTalking(e->number, ms)) { ++holders, own += e.get() == c.view->player(); break; }
+                    CHECK(c.view->mpTalkWeight(*e, c.view->timeMs()) == 0 || e.get() != c.view->player());
+                }
+                if (c.self == a) CHECK(holders == 1 && own == 1); // the speaker's own view: the line is the local player's
+                else CHECK(own == 0);                             // elsewhere it is never the local player's
+            }
+        }
+        g.run(60);
+    }
 
     // An enemy call with its direction (bot_chatter 2): two sounds, the direction after the first part's bound, once each.
     g.host.mpBotChatterSetAuto(false); // only the lines the test asks for (with bot_chatter 2 the bots call out each other)
@@ -337,6 +379,78 @@ void run(fs::Vfs& vfs, bool listen) {
         return o;
     }, "client 0", BotLine::EnemyDown, BotLine::FragOut);
     CHECK(g.clients[0]->view->mpKillcamShownMs(1000000) == -1);
+    // A voice sound on an entity that is no client (a script model at a client's feet): the event says so (1023) and no view
+    // gives the line to a player, although one stands at its place.
+    {
+        g.run(100);
+        for (auto& cl : g.clients) cl->speakers.clear();
+        const std::string line = aliasOf(g.host, b0, BotLine::EnemyDown);
+        Entity* at = g.host.mpClientEntity(d);
+        CHECK(at != nullptr && !line.empty());
+        if (at && !line.empty()) {
+            Entity& model = g.host.debugSpawn("script_model");
+            // at the place client d's own view has its local player (within the 48 units of the fallback, checked below)
+            const Entity* vp = g.clients[1]->view->player();
+            CHECK(vp != nullptr);
+            if (!vp) return;
+            model.obj->set("origin", vp->obj->get("origin"));
+            script::Thread th;
+            std::vector<Value> args{Value(line)};
+            script::CallContext cc{g.host.vm(), th, Value(model.obj), std::span<Value>(args)};
+            (void)g.host.vm().builtin("playsound")(cc);
+            g.run(12);
+            for (const auto& cl : g.clients) {
+                CHECK(cl->speakers.size() == 1 && cl->speakers[0] == netgame::kSoundSpeakerNone);
+                // nobody's line, although this view's own player stands at the event's place
+                if (cl->self == d) CHECK(cl->view->player() && !cl->view->debugMpTalking(cl->view->player()->number, cl->view->timeMs() + 500));
+            }
+            // The same event without the field (a 1.3 server) would be the nearest player's, here this view's own: the place is in reach.
+            Client& cd = *g.clients[1];
+            cd.view->mpRemoteEntitySound(line, vp->obj->get("origin").asVector(), 1);
+            CHECK(cd.view->debugMpTalking(vp->number, cd.view->timeMs() + 500));
+            cd.view->debugMpTalk(vp->number, 0, 0);
+        }
+    }
+    // The talking faces in a replay (docs/spec/facial.md "Speaker"): the other client's own quick message 4 s before his killcam. Live
+    // it is the local player's (no face); replayed, the event names him again and his own body, a puppet of the replay, talks.
+    {
+        g.run(100);
+        Client& c = *g.clients[1];
+        Entity* delta = g.host.mpClientEntity(d);
+        CHECK(delta && c.self == d && delta->obj->get("sessionstate").toString() == "playing");
+        if (!delta) return;
+        const auto holders = [&] { // "<own body> <local player>": who holds a line around now
+            const Entity* body = c.view->mpClientEntity(netgame::RemoteView::kOwnBodySlot);
+            bool b = false, l = false;
+            for (int64_t ms = c.view->timeMs() - 1500; ms <= c.view->timeMs() + 1500; ms += 50) {
+                b = b || (body && c.view->debugMpTalking(body->number, ms));
+                l = l || (c.view->player() && c.view->debugMpTalking(c.view->player()->number, ms));
+            }
+            return std::string(b ? "body" : "-") + " " + (l ? "local" : "-");
+        };
+        for (auto& cl : g.clients) cl->speakers.clear();
+        g.host.vm().start("maps/mp/gametypes/_quickmessages.gsc", "quickcommands", {Value(std::string("3"))}, Value(delta->obj));
+        g.run(20);
+        CHECK(c.speakers.size() == 1 && c.speakers[0] == d + 1);
+        CHECK(holders() == "- local");
+        g.run(60);
+        c.speakers.clear();
+        startKillcam(*delta, *killer, 5.0f); // the replay starts 5 s back: the line of 4 s ago is in it again
+        for (int i = 0; i < 40; ++i) { // the view's players as the viewer places them from every snapshot
+            g.run(1);
+            if (const auto* snap = c.net->latest(); snap && snap->valid)
+                c.view->mpSetRemotePlayers(netgame::RemoteView::players(*snap, *snap, 1.0f, c.self, c.net->configstrings));
+        }
+        std::cout << label << ": own line in the killcam, speaker fields " << c.speakers.size() << ", holders " << holders() << "\n";
+        CHECK(c.speakers.size() == 1 && c.speakers[0] == d + 1);
+        CHECK(holders() == "body local"); // the view's clock stands still in this test: the live line is still held too
+        // The replay's own body is drawn and its mouth moves; the local player's never does.
+        const Entity* body = c.view->mpClientEntity(netgame::RemoteView::kOwnBodySlot);
+        CHECK(body && c.view->mpTalkWeight(*body, c.view->timeMs() + 500) == 1);
+        CHECK(c.view->player() && c.view->mpTalkWeight(*c.view->player(), c.view->timeMs() + 500) == 0);
+        endKillcam(*delta);
+        g.run(100);
+    }
     if (listen && g.host.player()) {
         g.run(400); // past the chatter's own rest for the team
 

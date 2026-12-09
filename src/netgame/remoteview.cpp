@@ -564,7 +564,18 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
             const std::string* name = si > 0 ? cfg(cs, kSoundConfigstrings + si - 1) : nullptr;
             if (!name || name->empty()) continue;
             live.insert(key);
-            w.mpRemoteEntitySound(*name, {getF(es, 24), getF(es, 28), getF(es, 32)}, getI(es, 88));
+            // openiw2: otherEntityNum names the speaking client + 1 (its puppet's mouth moves, the local player's own line moves
+            // none) or says that the sound is not a client's; 0 from a 1.3 server says nothing (docs/spec/facial.md "OpenIW2
+            // extra: MP talking faces").
+            const int named = getI(es, 116);
+            int speaker = named == 0 ? game::World::kSpeakerUnknown : game::World::kSpeakerAbsent;
+            if (const int sc = named - 1; sc >= 0 && sc < 64) {
+                // In a killcam the local client's own body is a puppet in a slot of its own; there it is drawn and talks.
+                const int slot = sc == self && following(snap) ? kOwnBodySlot : worldSlot(sc, self);
+                const game::Entity* se = slot == 0 ? w.player() : w.mpClientEntity(slot);
+                speaker = se ? se->number : game::World::kSpeakerAbsent;
+            }
+            w.mpRemoteEntitySound(*name, {getF(es, 24), getF(es, 28), getF(es, 32)}, getI(es, 88), speaker);
         } else if (const int ev = type - kEtEvents; ev >= kEventBulletHitSpread && ev <= kEventBulletHitClientLarge && ev != 0xb8) {
             // A bullet impact (docs/spec/net.md section 13): its sound, effects, the shooter's tracer once, without damage. The client's
             // own shots are not played from here: its prediction already made them (a 1.3 client has no such prediction and plays them).

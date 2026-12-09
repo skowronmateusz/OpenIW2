@@ -303,12 +303,35 @@ std::vector<DrawItem> gatherItems(ClientState& ctx, const Camera& viewCam) {
             for (const auto& at : e->attachments) {
                 const Scene::CpuModel* am = sceneCpuModel(scene, dev, vfs, at.model);
                 if (!am) continue;
-                // Facial bones (j_jaw, j_mouth_*, ...) exist only in the head parts and carry tracks in the full-body
-                // anims (animscripts/face.gsc): pose the attachment from the anim too.
+                // Facial bones (j_jaw, j_mouth_*, ...) exist only in the head parts and take the tracks of the entity's
+                // animations (docs/spec/facial.md, docs/spec/xmodel.md "Attached models"): pose the attachment from the tree too.
                 std::optional<assets::XPose> animated;
-                if (animNow) animated = animNow->pose(am->parts);
+                if (animNow) {
+                    // OpenIW2 extra: a multiplayer client's mouth moves with its voice line (docs/spec/facial.md).
+                    const assets::XAnim* talker = nullptr;
+                    float talkFrame = 0, talkWeight = 0;
+                    if (e->isPlayer && world->mpTalkOverlay(*e, cgTime, talker, talkFrame, talkWeight))
+                        animated = animNow->poseWithOverlay(am->parts, *talker, talkFrame, talkWeight);
+                    else
+                        animated = animNow->pose(am->parts);
+                }
                 const assets::XPose ap = attachmentPose(bones, *am, at.tag, animated ? &*animated : nullptr);
                 addBones(bones, *am, ap);
+                // IW2_FACE_TRACE=1: the drawn face of every entity with lip bones (docs/spec/facial.md): the lip gap of the skinned pose.
+                if (static const bool faceTrace = std::getenv("IW2_FACE_TRACE") != nullptr; faceTrace) {
+                    int top = -1, bot = -1;
+                    for (size_t bi = 0; bi < am->boneKeys.size(); ++bi) {
+                        if (am->boneKeys[bi] == "j_lip_top_le") top = int(bi);
+                        if (am->boneKeys[bi] == "j_lip_bot_le") bot = int(bi);
+                    }
+                    if (top >= 0 && bot >= 0) {
+                        const auto& a = ap.position[size_t(top)];
+                        const auto& b = ap.position[size_t(bot)];
+                        std::printf("facedraw t=%lld ent=%d model=%s talk=%.2f gap=%.4f\n", static_cast<long long>(world->timeMs()), e->number, at.model.c_str(), // [server time]
+                                    double(world->mpTalkWeight(*e, cgTime)),
+                                    double(std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]))));
+                    }
+                }
                 DrawItem ai = base;
                 ai.model = skinLod(e->number, at.model, at.model + "@" + at.tag, *am, ap, entityLodDist);
                 if (ai.model) items.push_back(ai);

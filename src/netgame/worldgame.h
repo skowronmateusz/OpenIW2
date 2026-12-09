@@ -94,6 +94,7 @@ constexpr int kEventBulletHitSmall = 0xb6;
 constexpr int kEventBulletHitLarge = 0xb7;
 constexpr int kEventBulletHitClientSmall = 0xb9;  // sent to the hit client only
 constexpr int kEventBulletHitClientLarge = 0xba;
+constexpr int kSoundSpeakerNone = 1023;        // openiw2: otherEntityNum of a script sound event whose entity is not a client's (docs/spec/facial.md)
 constexpr int kEventScriptSound = 0xb3;        // playSound on an entity (docs/spec/net.md section 13 "Script sound events")
 constexpr int kEventScriptSoundMaster = 0xb4;  // playSoundAsMaster
 constexpr int kEventScriptFx = 0xe0;  // playfx (openiw2's number: the 1.3 event is not read, docs/spec/mp-hud.md "Effects in the killcam")

@@ -282,10 +282,12 @@ void World::mpPushRemoteObituary(const MpObituary& ob) {
 
 // A script sound event of the server (docs/spec/net.md section 13): the alias at the event's origin. The slot owner is none: the
 // event entity's number is not an entity of this world.
-void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp) {
+void World::mpRemoteEntitySound(const std::string& alias, const Vec3& at, int stamp, int speaker) {
     if (!mp_ || !mpRemote_ || alias.empty()) return;
     const KillcamVoiceScope voices(*this); // a replayed line: it stops when the killcam ends
-    startSound(audio::soundVariantName(alias, stamp), &at); // the variant of the event's stamp (0 from a 1.3 server: random)
+    float seconds = 0;
+    // the variant of the event's stamp (0 from a 1.3 server: random); played without a slot owner
+    if (startSound(audio::soundVariantName(alias, stamp), &at, -1, &seconds)) mpTalkSound(alias, &at, speaker, seconds);
 }
 
 void World::mpRemoteFxReset(bool entering, int delayMs) {
@@ -346,7 +348,7 @@ void World::mpRemoteGrenadeBounce(int wire, int surface) {
     static const char* const kSurf[] = {"default", "bark", "brick", "carpet", "cloth", "concrete", "dirt", "flesh",
                                         "foliage", "glass", "grass", "gravel", "ice", "metal", "mud", "paper",
                                         "plaster", "rock", "sand", "snow", "water", "wood", "asphalt"};
-    startSound(std::string("grenade_bounce_") + kSurf[surface], &at, nullptr, {}, kWorldSoundOwner);
+    startSound(std::string("grenade_bounce_") + kSurf[surface], &at, kWorldSoundOwner);
     // The effect's direction is the event parameter, the surface type, put through the direction-byte table (MP 0x4268c0).
     if (const std::string& fx = impactEffect(8, surface); !fx.empty()) fxEvents_.push_back({fx, at, mpBounceDirection(surface)});
 }

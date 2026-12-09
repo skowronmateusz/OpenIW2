@@ -1,6 +1,7 @@
 // iw2view's scene code: textures and materials, the level and its models (static, skinned, sprites, clouds, marks), the lighting
 // re-bake and the loading of a level into a Scene (scene.h).
 #include "scene.h"
+#include "game/dobjpose.h"
 
 namespace iw2view {
 
@@ -862,43 +863,13 @@ Vec3 worldSunColor(const Vec3& suncolor, float sunlight, float ambient, float di
     return suncolor * (k * (sunlight - ambient) * (1.0f - diffuseFraction));
 }
 
-void addBones(BoneMap& map, const Scene::CpuModel& cm, const assets::XPose& pose) {
-    if (map.empty()) map.reserve(256);
-    for (size_t i = 0; i < cm.boneKeys.size(); ++i) map.emplace(cm.boneKeys[i], std::make_pair(pose.position[i], pose.rotation[i]));
-}
+void addBones(BoneMap& map, const Scene::CpuModel& cm, const assets::XPose& pose) { game::dobjAddBones(map, cm.boneKeys, pose); }
 
-// Poses an attached model. All models on an entity share one skeleton: bones whose names already exist (on the
-// body or an earlier attachment) follow them; a tag places the model's root bone at that bone (inferred rules).
+// Poses an attached model. All models on an entity share one skeleton (docs/spec/xmodel.md "Attached models"; the same code
+// poses the server-side skeleton).
 assets::XPose attachmentPose(const BoneMap& bones, const Scene::CpuModel& cm, const std::string& tag,
                              const assets::XPose* animated) {
-    const assets::XModelParts& att = cm.parts;
-    assets::XPose pose = assets::bindPose(att);
-    const auto tagIt = tag.empty() ? bones.end() : bones.find(lowerName(tag));
-    for (size_t i = 0; i < att.bones.size(); ++i) {
-        const auto it = tag.empty() ? bones.find(cm.boneKeys[i]) : bones.end();
-        if (it != bones.end()) {
-            pose.position[i] = it->second.first;
-            pose.rotation[i] = it->second.second;
-        } else if (att.bones[i].parent < 0 && tagIt != bones.end()) {
-            pose.position[i] = tagIt->second.first;
-            pose.rotation[i] = tagIt->second.second;
-        } else if (att.bones[i].parent >= 0) {
-            const size_t p = size_t(att.bones[i].parent);
-            assets::Quat lr = att.bones[i].localRotation;
-            auto lo = att.bones[i].localOffset;
-            if (animated) { // local transform of the animated pose relative to its parent
-                const auto& pr = animated->rotation[p];
-                const assets::Quat inv{-pr.x, -pr.y, -pr.z, pr.w};
-                lr = assets::multiply(inv, animated->rotation[i]);
-                lo = assets::rotate(inv, {animated->position[i][0] - animated->position[p][0], animated->position[i][1] - animated->position[p][1],
-                                          animated->position[i][2] - animated->position[p][2]});
-            }
-            pose.rotation[i] = assets::multiply(pose.rotation[p], lr);
-            const auto o = assets::rotate(pose.rotation[p], lo);
-            pose.position[i] = {pose.position[p][0] + o[0], pose.position[p][1] + o[1], pose.position[p][2] + o[2]};
-        }
-    }
-    return pose;
+    return game::dobjAttachedPose(bones, cm.parts, cm.boneKeys, tag, animated);
 }
 
 // Cached view-model animations (xanim/<name>); nullptr when missing.

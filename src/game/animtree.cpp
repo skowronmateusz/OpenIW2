@@ -687,4 +687,12 @@ assets::XPose AnimState::pose(const assets::XModelParts& parts) const {
     return assets::finishPose(parts, acc);
 }
 
+assets::XPose AnimState::poseWithOverlay(const assets::XModelParts& parts, const assets::XAnim& overlay, float frame, float weight) const {
+    assets::AnimAccum tree(parts.bones.size()), acc(parts.bones.size());
+    calc(0, 1.0f, tree, true, parts);
+    assets::mergeBlend(tree, 1.0f, acc);
+    assets::accumulateAnim(parts, overlay, frame, weight, acc);
+    return assets::finishPose(parts, acc);
+}
+
 } // namespace iw2::game

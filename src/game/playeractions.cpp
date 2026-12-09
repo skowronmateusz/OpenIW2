@@ -222,7 +222,7 @@ void World::clientGrenadeInHand(Entity& p, const Vec3& eye, const std::string& w
     // Not live while the local client watches a killcam; kept with the frame for the replay (docs/spec/mp-hud.md "The live
     // world and the killcam").
     const bool hide = mpLiveEffectsHidden();
-    if (!hide) startSound("grenade_explode_default", &at, nullptr, {}, kWorldSoundOwner);
+    if (!hide) startSound("grenade_explode_default", &at, kWorldSoundOwner);
     {
         ArchivedEvent ev;
         ev.kind = ArchivedEvent::Sound;

@@ -1,6 +1,7 @@
 // Skeletons/tags, damage, perception and shooting (docs/spec/combat.md). Most rules here are inferred placeholders
 // until the corresponding engine code is analyzed; each is marked in the spec.
 
+#include "game/dobjpose.h"
 #include "game/world.h"
 #include "game/axis.h"
 #include "game/bulletdamage.h"
@@ -117,8 +118,8 @@ const assets::XModelParts* World::skeleton(const std::string& model) {
     return it->second ? &*it->second : nullptr;
 }
 
-// Body and attachments in entity space: tagless attachments share the body's bones by name, tagged ones hang their
-// roots on the tag.
+// Body and attachments in entity space, as one skeleton (docs/spec/xmodel.md "Attached models"): an attached model's own bones
+// take the animation tree's tracks like the body's (a head's jaw, lips and tag_eye).
 std::vector<HitBoxModel> World::entityModels(Entity& e) {
     std::vector<HitBoxModel> models;
     const Value m = e.obj->get("model");
@@ -137,13 +138,14 @@ std::vector<HitBoxModel> World::entityModels(Entity& e) {
                              : e.anim->pose(*body))
         : e.turret ? assets::controlledPose(*body, turretBoneControls(*body, e.turret->pitch, e.turret->yaw, e.turret->drop))
                    : assets::bindPose(*body);
-    // Bone lookup by name; the first model that has a name keeps it.
     pose = leanedPose(e, *body, pose);
-    std::unordered_map<std::string, std::pair<std::array<float, 3>, assets::Quat>> local;
+    // One skeleton for the body and the attached models (docs/spec/xmodel.md "Attached models").
+    DObjBoneMap local;
     std::unordered_map<std::string, int> bodyIndex;
-    for (size_t i = 0; i < body->bones.size(); ++i) {
-        local.emplace(lowerStr(body->bones[i].name), std::make_pair(pose.position[i], pose.rotation[i]));
-        bodyIndex.emplace(lowerStr(body->bones[i].name), int(i));
+    {
+        const std::vector<std::string> keys = dobjBoneKeys(*body);
+        dobjAddBones(local, keys, pose);
+        for (size_t i = 0; i < keys.size(); ++i) bodyIndex.emplace(keys[i], int(i));
     }
     auto addModel = [&](const std::string& name, const assets::XModelParts* parts, int attachBone, const assets::XPose& p) {
         HitBoxModel hm;
@@ -161,23 +163,15 @@ std::vector<HitBoxModel> World::entityModels(Entity& e) {
     for (const auto& at : e.attachments) {
         const assets::XModelParts* ap = skeleton(at.model);
         if (!ap) continue;
-        assets::XPose p = assets::bindPose(*ap);
-        const auto tagIt = at.tag.empty() ? local.end() : local.find(lowerStr(at.tag));
-        for (size_t i = 0; i < ap->bones.size(); ++i) {
-            const auto it = at.tag.empty() ? local.find(lowerStr(ap->bones[i].name)) : local.end();
-            if (it != local.end()) {
-                p.position[i] = it->second.first;
-                p.rotation[i] = it->second.second;
-            } else if (ap->bones[i].parent < 0 && tagIt != local.end()) {
-                p.position[i] = tagIt->second.first;
-                p.rotation[i] = tagIt->second.second;
-            } else if (ap->bones[i].parent >= 0) {
-                const size_t pi = size_t(ap->bones[i].parent);
-                p.rotation[i] = assets::multiply(p.rotation[pi], ap->bones[i].localRotation);
-                p.position[i] = add(p.position[pi], assets::rotate(p.rotation[pi], ap->bones[i].localOffset));
-            }
-            local.emplace(lowerStr(ap->bones[i].name), std::make_pair(p.position[i], p.rotation[i]));
-        }
+        const std::vector<std::string> keys = dobjBoneKeys(*ap);
+        // The tree's pose is needed only for a model with a bone of its own below a root (a head's face bones; a helmet's single
+        // bone follows the head's).
+        bool own = false;
+        for (size_t i = 0; i < keys.size() && !own; ++i) own = !local.count(keys[i]);
+        std::optional<assets::XPose> animated;
+        if (own && e.anim) animated = e.anim->pose(*ap);
+        const assets::XPose p = dobjAttachedPose(local, *ap, keys, at.tag, animated ? &*animated : nullptr);
+        dobjAddBones(local, keys, p);
         int attachBone = -1;
         if (!at.tag.empty())
             if (auto bi = bodyIndex.find(lowerStr(at.tag)); bi != bodyIndex.end()) attachBone = bi->second;
@@ -198,6 +192,75 @@ std::unordered_map<std::string, World::BoneXform> World::entityBones(Entity& e) 
             bones.emplace(lowerStr(m.parts->bones[i].name),
                           BoneXform{add(origin, assets::rotate(er, m.position[i])), assets::multiply(er, m.rotation[i])});
     return bones;
+}
+
+bool World::debugFaceSample(Entity& e, FaceSample& out) {
+    out = FaceSample{};
+    const Value m = e.obj->get("model");
+    if (!m.isString()) return false;
+    std::vector<std::string> names{m.asString()};
+    for (const auto& at : e.attachments) names.push_back(at.model);
+    const assets::XModelParts* parts = nullptr;
+    int jaw = -1, lipTop = -1, lipBot = -1;
+    for (const std::string& n : names) {
+        const assets::XModelParts* p = skeleton(n);
+        if (!p) continue;
+        for (size_t i = 0; i < p->bones.size(); ++i)
+            if (lowerStr(p->bones[i].name) == "j_jaw" && p->bones[i].parent >= 0) jaw = int(i);
+        if (jaw < 0) continue;
+        for (size_t i = 0; i < p->bones.size(); ++i) {
+            if (lowerStr(p->bones[i].name) == "j_lip_top_le") lipTop = int(i);
+            if (lowerStr(p->bones[i].name) == "j_lip_bot_le") lipBot = int(i);
+        }
+        parts = p, out.model = n;
+        break;
+    }
+    if (!parts) return false;
+    auto conj = [](const assets::Quat& q) { return assets::Quat{-q.x, -q.y, -q.z, q.w}; };
+    auto dist = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+    };
+    const assets::XPose pose = e.anim ? e.anim->pose(*parts) : assets::bindPose(*parts);
+    out.jawTree = assets::multiply(conj(pose.rotation[size_t(parts->bones[size_t(jaw)].parent)]), pose.rotation[size_t(jaw)]);
+    if (lipTop >= 0 && lipBot >= 0) out.mouthGap = dist(pose.position[size_t(lipTop)], pose.position[size_t(lipBot)]);
+    for (size_t i = 0; i < parts->bones.size(); ++i) {
+        if (lowerStr(parts->bones[i].name) != "tag_eye" || parts->bones[i].parent < 0) continue;
+        const size_t pi = size_t(parts->bones[i].parent);
+        const assets::Quat lr = assets::multiply(conj(pose.rotation[pi]), pose.rotation[i]);
+        const auto lo = assets::rotate(conj(pose.rotation[pi]), {pose.position[i][0] - pose.position[pi][0], pose.position[i][1] - pose.position[pi][1], pose.position[i][2] - pose.position[pi][2]});
+        const assets::Quat& br = parts->bones[i].localRotation;
+        const float sign = lr.x * br.x + lr.y * br.y + lr.z * br.z + lr.w * br.w < 0 ? -1.0f : 1.0f;
+        out.eyeRotDelta = std::max({std::abs(lr.x - sign * br.x), std::abs(lr.y - sign * br.y), std::abs(lr.z - sign * br.z), std::abs(lr.w - sign * br.w)});
+        for (size_t k = 0; k < 3; ++k) out.eyePosDelta = std::max(out.eyePosDelta, std::abs(lo[k] - parts->bones[i].localOffset[k]));
+    }
+    const auto bones = entityBones(e);
+    const auto bj = bones.find("j_jaw"), bh = bones.find(lowerStr(parts->bones[size_t(parts->bones[size_t(jaw)].parent)].name));
+    if (bj != bones.end() && bh != bones.end()) out.jawServer = assets::multiply(conj(bh->second.rotation), bj->second.rotation);
+    if (const auto bt = bones.find("j_lip_top_le"), bb = bones.find("j_lip_bot_le"); bt != bones.end() && bb != bones.end()) {
+        const Vec3 a = bt->second.position, b = bb->second.position;
+        out.mouthGapServer = dist({a[0], a[1], a[2]}, {b[0], b[1], b[2]});
+    }
+    if (!e.anim) return true;
+    const AnimTree& tree = e.anim->tree();
+    if (const int n = tree.find("scripted_talking"); n > 0) out.talk = e.anim->weight(n);
+    if (const int n = tree.find("scripted_look_straight"); n > 0) out.lookStraight = e.anim->weight(n);
+    for (size_t i = 1; i < tree.nodes().size(); ++i) {
+        const AnimNode& node = tree.nodes()[i];
+        if (!node.children.empty() || e.anim->weight(int(i)) == 0) continue;
+        bool active = true;
+        for (int p = node.parent; p > 0 && active; p = tree.nodes()[size_t(p)].parent) active = e.anim->weight(p) != 0;
+        if (!active) continue;
+        const assets::XAnim* a = animLib_.anim(node.name);
+        if (!a) continue;
+        bool moves = false;
+        for (const auto& b : a->bones)
+            if (lowerStr(b.name) == "j_jaw" && b.rot.keys.size() > 1) moves = true;
+        if (!moves) continue;
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "%s%s:%.3f:%.3f", out.nodes.empty() ? "" : " ", node.name.c_str(), double(e.anim->weight(int(i))), double(e.anim->time(int(i))));
+        out.nodes += buf;
+    }
+    return true;
 }
 
 // 0x4eec20 / 0x4eee30: the tag's world frame of the server pose; the angles are AxisToAngles (0x424b70) of its full frame, so a rolled

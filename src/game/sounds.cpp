@@ -2,6 +2,7 @@
 // which installs World::playSound / World::stopSound.
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 #include "audio/sound.h"
 #include "game/fog.h"
 #include "game/world.h"
@@ -13,14 +14,43 @@ using namespace script;
 // openiw2: the variant stamp of a script sound event raised now (MP only; 0 elsewhere: a random variant).
 int World::soundStamp() const { return mp_ && !mpRemote_ ? int(uint32_t(timeMs_) | 1u) : 0; }
 
-int World::startSound(const std::string& alias, const Vec3* origin, ObjectPtr notifyObj, const std::string& notify, int owner) {
+int World::startSound(const std::string& alias, const Vec3* origin, int owner, float* seconds) {
+    if (seconds) *seconds = 0;
     if (fxQuiet_) return 0;
     float duration = 0;
     const int handle = notedPlay(alias, origin, &duration, owner);
-    // A notify name asks for "<name>" when the sound finishes (immediately if nothing played).
-    if (notifyObj && !notify.empty())
-        pendingNotifies_.push_back({timeMs_ + int64_t(std::max(0.0f, duration) * 1000.0f), notifyObj, notify});
+    if (seconds) *seconds = std::max(0.0f, duration);
+    // openiw2: the speaker's mouth (docs/spec/facial.md). Here the sound's entity is known; a network client's sound events go
+    // through mpRemoteEntitySound.
+    if (mp_ && !mpRemote_ && handle && owner >= 0) mpTalkSound(alias, origin, owner, duration);
     return handle;
+}
+
+// 0x4d80b0, after the sound event was added: the entity keeps one request. A pending one notifies at once; unless it and the new
+// one both carry the flag this is a script error and the old request stays (it notifies again when its sound ends).
+void World::requestSoundNotify(const ObjectPtr& obj, const std::string& notify, const std::string& alias, bool interruptible, float seconds) {
+    if (!obj || notify.empty()) return;
+    // openiw2 knows the sound's length at once (0 when nothing played), where the original waits for the client's report.
+    SoundNotify req{timeMs_ + int64_t(seconds * 1000.0f), obj, notify, alias, timeMs_, interruptible};
+    for (auto& p : pendingNotifies_) {
+        if (p.obj != obj) continue;
+        vm_.notify(obj, p.name);
+        if (!p.interruptible || !interruptible) {
+            const Entity* e = entityOf(Value(obj));
+            const Value o = obj->get("origin"), tn = obj->get("targetname");
+            const Vec3 at = o.isVector() ? o.asVector() : Vec3{0, 0, 0};
+            char loc[96];
+            std::snprintf(loc, sizeof loc, "%g %g %g", double(at[0]), double(at[1]), double(at[2]));
+            throw std::runtime_error("issued a second playsound with notification string before the first finished on entity " +
+                                     std::to_string(e ? e->number : -1) + " classname " + (e ? e->classname : std::string()) + " targetname " +
+                                     (tn.isString() ? tn.asString() : std::string()) + " location " + loc + " old string " + p.name + " alias " +
+                                     p.alias + " at time " + std::to_string(p.startMs) + " new string " + notify + " alias " + alias + " at time " +
+                                     std::to_string(timeMs_));
+        }
+        p = std::move(req);
+        return;
+    }
+    pendingNotifies_.push_back(std::move(req));
 }
 
 void World::registerSoundBuiltins() {
@@ -152,9 +182,10 @@ void World::registerSoundBuiltins() {
         if (alias.empty()) return;
         const Vec3 at{std::trunc((*o)[0]), std::trunc((*o)[1]), std::trunc((*o)[2])};
         const int stamp = soundStamp();
-        mp_->entitySounds.push_back({alias, at, master, stamp});
-        if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
         const Entity* self = entityOf(c.self);
+        mp_->entitySounds.push_back({alias, at, master, stamp});
+        mp_->entitySounds.back().speaker = self && self->isPlayer ? mpClientOf(*self) : -1;
+        if (mp_->entitySounds.size() > 512) mp_->entitySounds.erase(mp_->entitySounds.begin(), mp_->entitySounds.begin() + 256);
         ArchivedEvent ev{ArchivedEvent::ScriptSound, alias, {}, at};
         ev.shooter = master ? 1 : 0;
         ev.owner = self ? self->number : -1;
@@ -173,8 +204,11 @@ void World::registerSoundBuiltins() {
         // 0x4a3660 -> 0x4423d0) with the entity number as the slot owner, so the entity's channel replaces its own previous sound.
         const Entity* self = entityOf(c.self);
         if (killcamMuted() && c.args.size() < 2) return Value(); // a notify still needs its sound's end
-        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), local || !o ? nullptr : &*o, c.self.isObject() ? c.self.asObject() : nullptr,
-                   c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
+        float seconds = 0;
+        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), local || !o ? nullptr : &*o, self ? self->number : -1, &seconds);
+        // 0x4ef230: a second argument is the notify, a third the integer flag of the request.
+        if (c.args.size() > 1 && c.self.isObject())
+            requestSoundNotify(c.self.asObject(), c.arg(1).toString(), c.arg(0).toString(), c.args.size() > 2 && c.arg(2).asInt() != 0, seconds);
         return Value();
     });
     vm_.registerBuiltin("playsoundasmaster", [this, originOf, queueEntitySound, killcamMuted](CallContext& c) {
@@ -183,8 +217,10 @@ void World::registerSoundBuiltins() {
         const auto o = originOf(c);
         const Entity* self = entityOf(c.self);
         if (killcamMuted() && c.args.size() < 2) return Value();
-        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), o ? &*o : nullptr, c.self.isObject() ? c.self.asObject() : nullptr,
-                   c.args.size() > 1 ? c.arg(1).toString() : std::string(), self ? self->number : -1);
+        float seconds = 0;
+        startSound(audio::soundVariantName(c.arg(0).toString(), soundStamp()), o ? &*o : nullptr, self ? self->number : -1, &seconds);
+        if (c.args.size() > 1 && c.self.isObject())
+            requestSoundNotify(c.self.asObject(), c.arg(1).toString(), c.arg(0).toString(), c.args.size() > 2 && c.arg(2).asInt() != 0, seconds);
         return Value();
     });
     vm_.registerBuiltin("playlocalsound", [this](CallContext& c) {

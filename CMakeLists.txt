@@ -127,7 +127,7 @@ add_library(iw2_game
   src/game/animtree.cpp
   src/game/pathnodes.cpp
   src/game/actorfields.cpp
-  src/game/combat.cpp src/game/bulletdamage.cpp src/game/playerweapon.cpp src/game/sounds.cpp src/game/menus.cpp src/game/hud.cpp src/game/inventory.cpp src/game/movers.cpp src/game/animscripted.cpp src/game/playerlink.cpp src/game/rockets.cpp src/game/viewweapon.cpp src/game/playerevents.cpp src/game/shellshock.cpp src/game/shellshockworld.cpp src/game/itempickup.cpp src/game/itempickupworld.cpp src/game/mpdrop.cpp src/game/mpturret.cpp src/game/triggerdamage.cpp
+  src/game/combat.cpp src/game/dobjpose.cpp src/game/mptalk.cpp src/game/bulletdamage.cpp src/game/playerweapon.cpp src/game/sounds.cpp src/game/menus.cpp src/game/hud.cpp src/game/inventory.cpp src/game/movers.cpp src/game/animscripted.cpp src/game/playerlink.cpp src/game/rockets.cpp src/game/viewweapon.cpp src/game/playerevents.cpp src/game/shellshock.cpp src/game/shellshockworld.cpp src/game/itempickup.cpp src/game/itempickupworld.cpp src/game/mpdrop.cpp src/game/mpturret.cpp src/game/triggerdamage.cpp
   src/game/vehicles.cpp src/game/vehicletriggers.cpp src/game/actortriggers.cpp src/game/vehicledrive.cpp src/game/campaign.cpp src/game/fx.cpp src/game/portalvis.cpp src/game/marks.cpp src/game/outdoor.cpp src/game/perception.cpp
   src/game/turrets.cpp src/game/turretthink.cpp src/game/entityclips.cpp src/game/actorturret.cpp src/game/hitboxes.cpp
   src/game/actorstate.cpp src/game/actorcover.cpp src/game/actorslide.cpp
@@ -789,6 +789,18 @@ add_test(NAME viewprojection COMMAND test_viewprojection)
 add_executable(test_aieventmask tests/test_aieventmask.cpp)
 target_link_libraries(test_aieventmask PRIVATE iw2_game)
 add_test(NAME aieventmask COMMAND test_aieventmask)
+add_executable(test_dobjpose tests/test_dobjpose.cpp)
+target_link_libraries(test_dobjpose PRIVATE iw2_game)
+add_test(NAME dobjpose COMMAND test_dobjpose)
+add_executable(test_soundnotify tests/test_soundnotify.cpp)
+target_link_libraries(test_soundnotify PRIVATE iw2_game)
+add_test(NAME soundnotify COMMAND test_soundnotify)
+add_executable(test_facialanim tests/test_facialanim.cpp)
+target_link_libraries(test_facialanim PRIVATE iw2_game iw2_audio)
+add_test(NAME facialanim COMMAND test_facialanim)
+add_executable(test_mptalk tests/test_mptalk.cpp)
+target_link_libraries(test_mptalk PRIVATE iw2_game iw2_audio)
+add_test(NAME mptalk COMMAND test_mptalk)
 add_executable(test_exposedai tests/test_exposedai.cpp)
 target_link_libraries(test_exposedai PRIVATE iw2_game)
 add_test(NAME exposedai COMMAND test_exposedai)
@@ -1184,7 +1196,7 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   # depends on the seed and on the AI's target choice; the strike at 41 s needs a seed whose failure comes later (or never).
   # The failure is the map's own: axis troops inside the town centre for 5 s end Price's and MacGregor's magic bullet shield
   # (decoytown.gsc ai_breached_centertown), and once Price is dead waitfordialog reads a field of the freed actor (a script error).
-  set_tests_properties(artillery_binoculars PROPERTIES ENVIRONMENT "IW2_SCRIPT_SEED=3"
+  set_tests_properties(artillery_binoculars PROPERTIES ENVIRONMENT "IW2_SCRIPT_SEED=6"
     PASS_REGULAR_EXPRESSION "binoc-strike: target #[0-9]+ destroyed by shell 1,.*runtime errors 0" TIMEOUT 240)
 endif()
 if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
@@ -1327,6 +1339,10 @@ if(EXISTS "${IW2_TEST_MAIN}/iw_00.iwd")
   set_tests_properties(iw2server_dedicated PROPERTIES ENVIRONMENT "IW2_NAV_CACHE=${CMAKE_BINARY_DIR}/navcache"
     PASS_REGULAR_EXPRESSION "iw2server dedicated: ok" TIMEOUT 240)
   if(TARGET iw2view)  # a build without SDL3 (the fuzz build) has no iw2view
+  # The drawn face of a speaking character (docs/spec/facial.md): an SP head animation and the MP talking faces. Starts iw2view
+  # (a window) five times.
+  add_test(NAME iw2viewface_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_face.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN})
+  set_tests_properties(iw2viewface_e2e PROPERTIES PASS_REGULAR_EXPRESSION "iw2view face: ok" TIMEOUT 600)
   # A shot never reads or changes the profile next to the game folder (src/ui/userhome.h): it gets a temporary home; --home
   # and IW2_HOME pick one. Starts iw2view (a window) four times.
   add_test(NAME iw2viewhome_e2e COMMAND sh ${CMAKE_SOURCE_DIR}/tests/iw2view_home.sh $<TARGET_FILE:iw2view> ${IW2_TEST_MAIN} elalamein)

@@ -1047,6 +1047,7 @@ events make a bot speak, the caps, the cvar) is our design. Code: `src/game/mpbo
 `src/game/mpbots.h`; tests `mpbotchatter` (the decision table, the data, the mixer, lines in a running game),
 `mpbotchatter_budget`, `mpbotchatter_pure`, `mpbotchatter_soak_tdm_e2e`, `mpbotchatter_soak_sd_e2e` and
 `mpbotchatter_net_e2e`.
+While a line plays, the speaker's mouth moves (also an OpenIW2 extra: docs/spec/facial.md "OpenIW2 extra: MP talking faces").
 
 **What the single player system does (evidence).**
 

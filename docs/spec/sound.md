@@ -234,9 +234,26 @@ time - start >= length, using 5000 ms while no report has arrived (0x4da80a..0x4
 notifies on the next think. Battle chatter (`battlechatter.gsc:1271`) prints its developer line `Missing Sound: <alias>` when the
 notify comes back within 250 ms; German soldiers are usually farther from the player than the chatter rows' dist_max (2800), so the
 original prints these lines too. The GE_ aliases are in `iw_battlechatter2.csv` and their files are in the localized packs; openiw2
-loads both (tests/test_sound.cpp). openiw2 notifies after the mixer's duration (0 for a culled or refused play).
-TODO(spec): not implemented: the 5000 ms fallback (openiw2 always knows the result at once), the "issued a second playsound with
-notify" script error and the early notify of a replaced request in 0x4d80b0.
+loads both (tests/test_sound.cpp). openiw2 notifies after the mixer's duration (0 for a culled or refused play): it knows the
+result at once. The 5000 ms are only a placeholder until the client's report: the report is skipped only while the client plays a
+demo (0xf5bd08 is the demo-playing byte 0x617dbc), and an SP snapshot carries every entity's events (no visibility test), so in
+SP play the report always arrives and the placeholder is never the answer.
+
+An entity holds **one** request. The optional third argument of `playsound` / `playsoundasmaster` is an integer flag stored with
+the request (+0x1bc); read it as "this line may be interrupted". When a request with a notify arrives while the entity still has
+one (0x4d80b0):
+
+1. the entity gets the pending request's notify at once;
+2. unless the pending request's flag and the new flag are both set, a script error is raised (0x468ed0): "issued a second
+   playsound with notification string before the first finished on entity %i classname %s targetname %s location %g %g %g old
+   string %s alias %s at time %i new string %s alias %s at time %i". The new request is then not stored; the old one stays and
+   notifies a second time when its sound ends. The sound event itself was added before, so the new sound still plays;
+3. otherwise the new request replaces the old one (notify, alias, start time, length -1, flag).
+
+A `playsound` without a notify does not touch the request. Battle chatter and `face.gsc` pass the flag, so a new chatter line on a
+soldier ends the wait of his previous one at once and only the new line's end ends the talking (docs/spec/facial.md).
+openiw2: `World::requestSoundNotify` keeps the request per entity (`World::SoundNotify`, savegame format 20),
+tests/test_soundnotify.cpp.
 
 ## Channel volume slots (0x793a34 / 0x793cdc) and the entity-loop re-player
 

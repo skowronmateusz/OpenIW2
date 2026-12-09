@@ -430,7 +430,7 @@ void World::grenadeExplosionEffects(const std::string& weapon, const Vec3& at, c
     // anything else -> 0xc2 (no surface sound or impact; only projExplosionEffect / projExplosionSound below).
     const int type = explosionType(lowerStr(weaponField(weapon, "projExplosionType")));
     if (type < 2 && surface >= 0 && surface < 23) {
-        startSound(std::string(type == 0 ? "grenade_explode_" : "rocket_explode_") + kSurfaceAlias[surface], &at, nullptr, {}, kWorldSoundOwner);
+        startSound(std::string(type == 0 ? "grenade_explode_" : "rocket_explode_") + kSurfaceAlias[surface], &at, kWorldSoundOwner);
         const std::string& impact = impactEffect(type == 0 ? 9 : 10, surface);
         if (!impact.empty()) fxEvents_.push_back({impact, at, dir});
         if (std::getenv("IW2_GRENADE_DEBUG"))
@@ -527,7 +527,7 @@ void World::runGrenade(Entity& e) {
                         // (docs/spec/mp-hud.md "The live world and the killcam"): the event is kept with its frame.
                         const bool hide = mpLiveEffectsHidden();
                         const std::string alias = std::string(lowerStr(g.weapon) == "potato" ? "potato_bounce_" : "grenade_bounce_") + kSurf[surface];
-                        if (!hide) startSound(alias, &at, nullptr, {}, kWorldSoundOwner);
+                        if (!hide) startSound(alias, &at, kWorldSoundOwner);
                         {
                             ArchivedEvent ev;
                             ev.kind = ArchivedEvent::Sound;

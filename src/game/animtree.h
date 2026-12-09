@@ -155,6 +155,9 @@ public:
 
     // Blended local pose for a skeleton.
     assets::XPose pose(const assets::XModelParts& parts) const;
+    // The pose with one more animation mixed in like a sibling of the whole tree: per bone (1 x tree + weight x overlay) /
+    // (1 + weight); bones the overlay does not name keep the tree's pose (docs/spec/facial.md "OpenIW2 extra: MP talking faces").
+    assets::XPose poseWithOverlay(const assets::XModelParts& parts, const assets::XAnim& overlay, float frame, float weight) const;
 
 private:
     void setWeight(int n, float goal, float blendTime);

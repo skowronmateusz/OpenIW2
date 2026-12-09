@@ -189,6 +189,7 @@ struct MpState {
         bool master = false;
         int stamp = 0;         // openiw2: the world time it was raised (ms), the variant every play of it picks (audio::soundVariantName)
         bool optional = false; // not sent when its name would use up the last free sound configstrings (the bots' chatter, docs/spec/mp-bots.md)
+        int speaker = -1;      // openiw2: the client whose entity the sound was started on (-1: not a client's), docs/spec/facial.md
     };
     std::vector<EntitySound> entitySounds;
     // The script effects (playfx, playfxontag, the rockets' trails) since the network server last took them (World::mpTakeScriptFx);

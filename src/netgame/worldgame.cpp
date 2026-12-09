@@ -1393,6 +1393,8 @@ WorldGame::Event WorldGame::entitySoundEvent(const game::MpState::EntitySound& s
     for (int k = 0; k < 3; ++k) putF(ev.es, 24 + 4 * k, s.at[size_t(k)]);
     putI(ev.es, 160, (index + 1) & 0xff);
     putI(ev.es, 88, s.stamp); // openiw2: time2 carries the variant stamp (docs/spec/net.md section 13 "Script sound events")
+    // openiw2: otherEntityNum carries the speaking client + 1, or 1023 for a sound that is not a client's (a 1.3 server leaves it 0)
+    putI(ev.es, 116, s.speaker >= 0 ? s.speaker + 1 : kSoundSpeakerNone);
     return ev;
 }
 
@@ -2252,6 +2254,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
                         es.master = ae.shooter == 1;
                         es.optional = true;
                         es.stamp = ae.surface;
+                        es.speaker = ae.owner >= 0 ? w_->mpClientOfNumber(ae.owner) : -1;
                         if (Event ev = entitySoundEvent(es); ev.number >= 0) mine.push_back(std::move(ev));
                     } else if (ae.kind == game::ArchivedEvent::BulletHit) {
                         // The followed client's own shots are traced by the client from the sent eye; the rest of the frame's impacts

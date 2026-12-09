@@ -408,6 +408,28 @@ std::optional<int> runShot(ClientState& ctx) {
                         cam.pitch = std::atan2(v[3] - 10.0f, v[1]) * 180.0f / float(M_PI);
                     }
             }
+            if (const char* sf = std::getenv("IW2_SHOT_FACE")) { // IW2_SHOT_FACE=N[,dist]: camera in front of entity N's head (j_head), looking at it; -1: the first drawn MP client
+                float v[2] = {-1, 22};
+                std::sscanf(sf, "%f,%f", &v[0], &v[1]);
+                bool found = false;
+                for (const auto& te : world->entities()) {
+                    script::Vec3 ho, ha;
+                    if (found || (v[0] < 0 ? !world->mpPlayerDrawn(*te) : te->number != int(v[0])) || !world->scriptTagFrame(*te, "j_head", ho, ha)) continue;
+                    found = true;
+                    const script::Value ta = te->obj->get("angles");
+                    const float yaw = ta.isVector() ? ta.asVector()[1] : 0.0f, yr = yaw * float(M_PI) / 180.0f;
+                    cam.pos = {ho[0] + std::cos(yr) * v[1], ho[1] + std::sin(yr) * v[1], ho[2] + 2.0f};
+                    cam.yaw = yaw + 180.0f;
+                    cam.pitch = 0.0f;
+                }
+            }
+            if (const char* st = std::getenv("IW2_SHOT_TALK")) { // IW2_SHOT_TALK=N[,ms]: MP client entity N (-1: all) has spoken for ms (250) of a voice line
+                int n = -1, ms = 250;
+                std::sscanf(st, "%d,%d", &n, &ms);
+                const int64_t now = cgNowMs(ctx);
+                for (const auto& te : world->entities())
+                    if (te->isPlayer && (n < 0 || te->number == n)) world->debugMpTalk(te->number, now - ms, now - ms + 10000);
+            }
             if (forceTurret || forceJolt)
                 for (const auto& e : world->entities())
                     if (e->vehicle) {

@@ -2472,7 +2472,10 @@ as the local client of the same process. A recorded sound may be marked optional
 docs/spec/mp-bots.md "Battle chatter"): the server does not register a new name for it once fewer than 32 sound
 configstrings would stay free, and sends no event then.
 OpenIW2 extension: `time2` (+88) carries a variant stamp that every client uses to pick the alias entry (docs/spec/mp-hud.md
-"Script sounds in the killcam"); a client ignores it as 0 from a 1.3 server, which leaves the field 0.
+"Script sounds in the killcam"); a client ignores it as 0 from a 1.3 server, which leaves the field 0. `otherEntityNum` (+116)
+carries the number + 1 of the client whose entity the sound was started on, or 1023 when it is not a client's; a 1.3 server
+leaves the field 0 (the event entity is cleared when freed, lnxded 0x811ef1c, and the method writes only the event type and
+`eventParm`, lnxded 0x8111d2c..0x8111d9b); a client uses it only to move that player's mouth (docs/spec/facial.md "OpenIW2 extra: MP talking faces").
 
 **Movement events.** The server's player state to entity state copy (0x80e00d2..0x80e01b7, called with the player
 state and the entity state) walks the player state's event ring from the last sequence it copied (ps +0xc8) to the
