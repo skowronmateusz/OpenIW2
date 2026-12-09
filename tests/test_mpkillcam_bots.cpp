@@ -3,6 +3,7 @@
 // passes T before the killcam ends). Needs the game files (IW2_MAIN).
 
 #include "game/mpbots.h"
+#include "game/mphud.h"
 #include "game/world.h"
 
 #include <algorithm>
@@ -94,18 +95,17 @@ void combat(iw2::fs::Vfs& vfs, const char* map, int nbots, int seconds) {
                     if (f.timeMs > deathMs - 1000 && f.timeMs <= deathMs)
                         for (const auto& ev : f.events) sound |= ev.kind == iw2::game::ArchivedEvent::Sound && ev.owner == killer;
                 CHECK(sound);
-                // HUD elements: an archived one of the killer is shown, the victim's own archived one is not, the
-                // victim's non-archived one (the killcam HUD) is.
-                auto elem = [&](int owner, bool archived) {
-                    auto h = w.vm().newObject("hudelem");
-                    h->set("$owner", iw2::script::Value(int32_t(owner)));
-                    if (!archived) h->set("archived", iw2::script::Value(int32_t(0)));
-                    return h;
-                };
-                CHECK(w.mpHudElemVisible(elem(v.client, true)));
-                CHECK(!w.mpHudElemVisible(elem(me, true)));
-                CHECK(w.mpHudElemVisible(elem(me, false)));
-                CHECK(!w.mpHudElemVisible(elem(v.client, false)));
+                // HUD elements: the killer's archived ones are shown (its hit marker among them), none of the victim's
+                // archived ones; of the others the victim's own are (the killcam HUD).
+                int archivedKiller = 0, ownCurrent = 0;
+                for (const auto& h : w.mpHudElemsLocal()) {
+                    const iw2::script::Value owner = h->get("$owner");
+                    if (!owner.isNumber()) continue;
+                    const bool archived = iw2::game::mpHudElemArchived(*h);
+                    CHECK(owner.asInt() == (archived ? v.client : me));
+                    (archived ? archivedKiller : ownCurrent)++;
+                }
+                CHECK(archivedKiller > 0 && ownCurrent > 0);
             }
             if (v.frameTimeMs == killMs) { // the kill frame: the killer looks at the victim
                 ++killFrames;

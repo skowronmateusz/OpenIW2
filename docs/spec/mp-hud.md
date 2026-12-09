@@ -425,22 +425,34 @@ tests/iw2view_follow.sh.
 - The killcam snapshot (0x809a408) adds `server time - archived frame time` to four time fields of every archived entity
   state (0x809a903..0x809a990, each only when not 0). The archived player state lookup (0x809a0b6) does the same for
   times of the player state, again only when not 0: the fields at +0x0, +0x10, +0x44, +0x70, +0xfc and +0x5dc,
-  `frameDeltaTime` (above), and in each of the 31 HUD element slots from +0x1728 the fade start (+0x28, then limited to
-  the server time) and the times at +0x48, +0x60 and +0x68 (0x809a1f9..0x809a3d5). So a replayed element's fade runs by
-  the live clock as it ran at the shown time. VAs in the patch 1.3 MP executable: the client fades an element
-  (0x4dd760..0x4dd7c5) by the client time (0x1513c30) minus the element's fade start against its fade time (+0x2c), the
-  colour at +0x20 once that is reached, else a blend from the colour at +0x24.
-- The killer's hit marker (`_damagefeedback.gsc:14-21`, an archived client element; `:29-31` sets alpha 1 and fades it
-  to 0 over 1 s) therefore fades in the original's killcam after each replayed hit. Its sound is a `playLocalSound` to
-  the killer (`:32`), a server command that the archive does not replay. openiw2 differs: it shows no marker in the
-  killcam (below).
-- openiw2 does not archive HUD elements: it sends (and on the listen host draws) the followed client's live elements,
-  which equal the archived ones unless changed after the shown frame. A fade, scale or move begun after the shown frame
-  is shown as over (`mpKillcamHudStart`: its start moved to the live time minus its duration), the value it leads to;
-  earlier starts and timers are kept. A hit the killer makes while the killcam runs thus shows no marker (before, that
-  live marker was drawn). TODO(spec): the elements as they were at the archived time, with their times moved as above (a
-  change after the shown frame shows its end value instead of the one before it). Tests: tests/test_mpkillcam.cpp (the killer's marker drawn as over,
-  the victim's own killcam elements live), tests/test_mplisten.cpp (the sent times).
+  `frameDeltaTime` (above), and in each of the 31 HUD element slots of the archived part (+0x1728) the fade start
+  (+0x28; a result later than the server time becomes the server time), the scale start (+0x48), the move start (+0x60)
+  and the timer's end (+0x68) (0x809a29b..0x809a3dc). So a replayed element looks as it did at the shown time: fades,
+  scales and moves run again, and a timer shows what it showed then. VAs in the patch 1.3 MP executable: the client
+  fades an element (0x4dd760..0x4dd7c5) by the client time (0x1513c30) minus the element's fade start against its fade
+  time (+0x2c), the colour at +0x20 once that is reached, else a blend from the colour at +0x24.
+- A new element has `archived` set (0x8103352). Of the shipped scripts the score and team score elements clear it
+  (`_hud_playerscore.gsc:40`, `_hud_teamscore.gsc:40`); the hit marker sets it (`_damagefeedback.gsc:20`).
+- The killer's hit marker (`_damagefeedback.gsc:14-21`; `:29-31` sets alpha 1 and fades it to 0 over 1 s) therefore
+  flashes in the killcam after each replayed hit, the killing one included. Its sound is a `playLocalSound` to the
+  killer (`:32`), a server command that the archive does not replay. A hit the killer makes while the killcam runs is not
+  in the shown frames and shows nothing then.
+
+openiw2: every archived frame keeps the state of the archived elements as it was (`ArchivedFrame::hud`; an element that
+did not change shares the record of the frame before). The killcam shows the followed client's elements of the shown
+frame (its owner and team then), their times moved forward as above (`mpHudElemShift`), on a network client and on the
+listen host (`World::mpHudElemsShown`). Elements destroyed since are shown, elements made later are not. openiw2's kill
+marker stamp (src/game/hitmarker.h) is moved with the fade start, so the killing hit stays red with "red on kill".
+Tests: tests/test_mpkillcam.cpp, tests/test_mplisten.cpp, tests/iw2view_killcamturret.sh, tests/iw2view_killcamthrow.sh.
+
+### What a follower sees of the HUD elements
+The server builds every client's two element parts (0x8109dfa, 0x8104882 with flag 3, called at 0x810a431) before the
+clients' end of frame (0x810a463). The end of frame of a client that follows another (0x80f6916), live or in the
+killcam, copies the followed client's player state over its own and rebuilds only the current part from its own elements
+(flag 2, 0x80f6c48). So a live follow, too, shows the followed client's archived elements (its hit marker among them)
+and the spectator's own elements that have `archived` false. openiw2 does the same (`World::mpHudElemsShown`).
+Tests: tests/test_mpspectate_follow.cpp.
+
 - The snapshot entities come from the archived frame, so their events (the killer's fire event, the impact and tracer
   events of its bullets) reach the client again: it hears the shots and sees the view weapon fire, the muzzle flash
   and the impacts of the replayed frames.

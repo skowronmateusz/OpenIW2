@@ -2,6 +2,7 @@
 // VAs in the comments are VAs in the 1.3 Linux dedicated server.
 #include "game/mpbots.h"
 #include "game/mpgame.h"
+#include "game/mphud.h"
 #include "game/mpchat.h"
 #include "game/world.h"
 
@@ -272,36 +273,47 @@ void World::mpOpenScriptMenu(const std::string& menu, const std::string& respons
 
 // The server puts a client's elements into its player state (0x8104882): an element for every client or for this client,
 // and for no team or this client's team; `archived` elements (the default) into the archived part, the others into the
-// current part. A killcam spectator gets the followed client's archived player state (0x80f6916) and only its own
-// current elements (0x8104882 with flag 2), so its archived elements are those of the followed client.
-bool World::mpHudElemVisible(const script::ObjectPtr& h) const {
-    if (!mp_) return true;
-    int client = mp_->localClient;
-    const Value arch = h->get("archived");
-    if (client >= 0 && (!arch.isDefined() || arch.truthy())) {
-        const MpClient& lc = mp_->clients[size_t(mp_->localClient)];
-        if (lc.ent && mpKillcamFrame() >= 0) {
-            const Value sc = lc.ent->obj->get("spectatorclient");
-            client = mpClientOfNumber(sc.isNumber() ? sc.asInt() : -1);
-            if (!mpHudElemExistedAt(h, mpHudElemKillcamFrameMs(h))) return false;
+// current part. A follower gets the followed client's player state, live or archived (0x80f6916), and only its own current
+// elements (0x8104882 with flag 2).
+std::vector<World::ShownHudElem> World::mpHudElemsShown(int self, int followed, const ArchivedFrame* replay, int64_t liveMs) const {
+    std::vector<ShownHudElem> out;
+    for (const auto& h : hudElems_) {
+        if (h->removed) continue;
+        const bool archived = mpHudElemArchived(*h);
+        if (archived && replay) continue;
+        if (mpHudElemVisibleTo(h, archived ? followed : self)) out.push_back({h, archived});
+    }
+    if (!replay || followed < 0 || size_t(followed) >= replay->clients.size()) return out;
+    const int team = replay->clients[size_t(followed)].team;
+    for (const auto& record : replay->hud) {
+        const Value owner = record->get("$owner"), t = record->get("$team");
+        if (owner.isNumber() ? owner.asInt() != followed : t.isString() && mpTeamNumber(t.asString()) != team) continue;
+        auto copy = std::make_shared<script::Object>(*record);
+        mpHudElemShift(*copy, liveMs - replay->timeMs, liveMs);
+        out.push_back({std::move(copy), true});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const ShownHudElem& a, const ShownHudElem& b) { return a.elem->id < b.elem->id; }); // creation order
+    return out;
+}
+
+std::vector<script::ObjectPtr> World::mpHudElemsLocal() const {
+    if (!mp_) return hudElems_;
+    const int self = mp_->localClient;
+    int followed = self;
+    const ArchivedFrame* replay = nullptr;
+    if (!mpRemote_ && self >= 0 && size_t(self) < mp_->clients.size() && mp_->clients[size_t(self)].ent) {
+        const Value sc = mp_->clients[size_t(self)].ent->obj->get("spectatorclient");
+        const int forced = sc.isNumber() ? sc.asInt() : -1;
+        if (const int64_t n = mpKillcamFrame(); n >= 0) {
+            replay = mp_->archive.frame(n);
+            followed = mpClientOfNumber(forced);
+        } else if (forced < 0) {
+            if (const int target = mpFollowing(self); target >= 0) followed = target;
         }
     }
-    return mpHudElemVisibleTo(h, client);
-}
-
-// An element made after `timeMs` (World time) did not exist in that frame; -1: any.
-bool mpHudElemExistedAt(const script::ObjectPtr& h, int64_t timeMs) {
-    const Value c = h->get("$created");
-    return timeMs < 0 || !c.isNumber() || int64_t(c.asInt()) <= timeMs;
-}
-
-int64_t World::mpHudElemKillcamFrameMs(const script::ObjectPtr& h) const {
-    if (!mp_) return -1;
-    const Value arch = h->get("archived");
-    if (arch.isDefined() && !arch.truthy()) return -1;
-    const int64_t n = mpKillcamFrame();
-    const ArchivedFrame* f = n >= 0 ? mp_->archive.frame(n) : nullptr;
-    return f ? f->timeMs : -1;
+    std::vector<script::ObjectPtr> out;
+    for (ShownHudElem& e : mpHudElemsShown(self, followed, replay, timeMs_)) out.push_back(std::move(e.elem));
+    return out;
 }
 
 bool World::mpHudElemVisibleTo(const script::ObjectPtr& h, int client) const {

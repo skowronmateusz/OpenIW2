@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -215,6 +216,9 @@ struct ArchivedFrame {
     std::vector<ArchivedEntity> entities; // in entity number order
     std::vector<ArchivedClient> clients;  // per client slot
     std::vector<ArchivedEvent> events;    // the client events raised during the frame
+    // The archived HUD elements as they were (their scalar fields; the object id of the element). An element that did not
+    // change shares the record of the frame before.
+    std::vector<std::shared_ptr<const script::Object>> hud;
     const ArchivedEntity* find(int number) const;
 };
 

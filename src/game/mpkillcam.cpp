@@ -5,6 +5,7 @@
 #include "game/clienttime.h"
 #include "game/mpbots.h"
 #include "game/mpchat.h"
+#include "game/mphud.h"
 #include "game/playerweapon.h"
 #include "game/pmove.h"
 #include "game/world.h"
@@ -28,6 +29,37 @@ constexpr int kServerFps = kMpServerFps;
 // 0x80f8460: ms * 0.001).
 int archiveMsOf(const Value& v) { return v.isNumber() ? int(std::trunc(v.asFloat() * 1000.0f)) : 0; }
 Value archiveValue(int ms) { return Value(float(ms) * 0.001f); }
+
+// The archived HUD elements of a frame (docs/spec/mp-hud.md "What the killcam client draws"). The elements and the
+// records of the frame before are both in creation (object id) order.
+bool scalarField(const Value& v) { return !v.isObject() && !std::holds_alternative<script::ArrayPtr>(v.v); }
+bool sameElem(const script::Object& record, const script::Object& live) {
+    size_t n = 0;
+    for (const auto& [key, v] : live.fields) {
+        if (!scalarField(v)) continue;
+        const auto it = record.fields.find(key);
+        if (it == record.fields.end() || !(it->second.v == v.v)) return false;
+        ++n;
+    }
+    return n == record.fields.size();
+}
+void archiveHudElems(const std::vector<script::ObjectPtr>& elems, const ArchivedFrame* prev, ArchivedFrame& out) {
+    size_t at = 0;
+    for (const auto& h : elems) {
+        if (h->removed || !mpHudElemArchived(*h)) continue;
+        while (prev && at < prev->hud.size() && prev->hud[at]->id < h->id) ++at;
+        if (prev && at < prev->hud.size() && prev->hud[at]->id == h->id && sameElem(*prev->hud[at], *h)) {
+            out.hud.push_back(prev->hud[at]);
+            continue;
+        }
+        auto record = std::make_shared<script::Object>();
+        record->kind = h->kind;
+        record->id = h->id;
+        for (const auto& [key, v] : h->fields)
+            if (scalarField(v)) record->fields.emplace(key, v);
+        out.hud.push_back(std::move(record));
+    }
+}
 
 float lerpAngle(float a, float b, float f) { return a + std::remainder(b - a, 360.0f) * f; }
 } // namespace
@@ -333,6 +365,7 @@ void World::mpKillcamEndFrame() {
     std::sort(f.entities.begin(), f.entities.end(), [](const ArchivedEntity& x, const ArchivedEntity& y) { return x.number < y.number; });
     f.clients.resize(mp_->clients.size());
     for (size_t i = 0; i < mp_->clients.size(); ++i) mpFillArchivedClient(i, f.clients[i]);
+    archiveHudElems(hudElems_, ar.frames.empty() ? nullptr : &ar.frames.back(), f);
     // Debug: IW2_KILLCAM_TRACE=1 logs every archived client state (docs/debug-flags.md); the killcam view logs its own
     // lines, so what the killcam shows can be compared with what the client did at that server time.
     static const bool trace = std::getenv("IW2_KILLCAM_TRACE") != nullptr;

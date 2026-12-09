@@ -56,6 +56,15 @@ while [ $attempt -le 6 ]; do
     echo "network killcam: $KC HUD frames, no following rows in $NONE"
     [ "$KC" -ge 100 ] && [ "$NONE" = "$KC" ] || fail "following rows in the network killcam"
     # This client never follows by itself: every followed frame it drew is a killcam's.
+    # The killer's hit marker flashes in the killcam after the replayed hit (docs/spec/mp-hud.md "What the killcam client draws").
+    MARK=$(grep -c '^hmdraw killcam=1 ' "$TMP/client.out")
+    echo "network killcam: hit marker drawn in $MARK HUD frames"
+    [ "$MARK" -ge 10 ] || fail "no hit marker in the network killcam"
+    # It fades from full to nothing, and the replayed killing hit is marked as a kill (the "red on kill" option).
+    [ "$(grep -c '^hmdraw killcam=1 alpha=\(0\.9\|1\.0\)' "$TMP/client.out")" -ge 1 ] &&
+        [ "$(grep -c '^hmdraw killcam=1 alpha=0\.[45]' "$TMP/client.out")" -ge 1 ] &&
+        [ "$(grep -c '^hmdraw killcam=1 alpha=0\.[01]' "$TMP/client.out")" -ge 1 ] || fail "the network killcam's hit marker does not fade"
+    [ "$(grep -c '^hmdraw killcam=1 .* kill=1$' "$TMP/client.out")" -ge 10 ] || fail "the network killcam's kill is not marked"
     [ "$(grep -c '^fwtext net=1 killcam=0 \|^fwoverlay killcam=0 ' "$TMP/client.out")" = 0 ] || fail "killcam frames taken for a live follow"
     echo "iw2view killcam throw: ok"
     exit 0

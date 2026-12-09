@@ -1966,9 +1966,9 @@ among the distinct names of the weapon list in list order, 0-based (webley 4, st
 setWeaponSlotWeapon has a loaded clip on the 1.3 server and an empty one in openiw2 (`TODO(spec)`: the give's clip
 fill).
 openiw2 fills the same; boundsMax[2] stays 70 in every stance (observed). HUD elements: the 1.3 server puts
-the elements of a default (archived) newHudElem at +0x7a8 (observed: the score and status elements); openiw2 puts
-archived elements there and elements with `archived` false at +0x1728 (`TODO(spec)`: confirm with a non-archived
-element from the 1.3 server). `snapFlags` is 4 on the
+the elements with `archived` set (the default of a new element) into the part at +0x1728 and the others into the part at
++0x7a8 (0x8104882; docs/spec/mp-hud.md "What the killcam client draws"). The score elements seen at +0x7a8 clear
+`archived` in their scripts. openiw2 fills the parts the same way. `snapFlags` is 4 on the
 first map; the bit flips with every map_restart (observed with the 1.3 server after sd round restarts) and openiw2
 flips it on a new map and on a map_restart.
 

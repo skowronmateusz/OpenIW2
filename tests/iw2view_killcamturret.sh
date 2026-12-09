@@ -62,5 +62,12 @@ KC=$(grep -c '^fwtext net=0 killcam=1 ' "$TMP/out.txt")
 NONE=$(grep -c '^fwtext net=0 killcam=1 rows=0$' "$TMP/out.txt")
 echo "host killcam: $KC HUD frames, no following rows in $NONE"
 [ "$KC" -ge 100 ] && [ "$NONE" = "$KC" ] || { echo "FAIL: following rows in the host's killcam"; exit 1; }
+# The killer's hit marker flashes in the killcam after the replayed hit (docs/spec/mp-hud.md "What the killcam client draws").
+MARK=$(grep -c '^hmdraw killcam=1 ' "$TMP/out.txt")
+echo "host killcam: hit marker drawn in $MARK HUD frames"
+[ "$MARK" -ge 10 ] || { echo "FAIL: no hit marker in the host killcam"; exit 1; }
+[ "$(grep -c '^hmdraw killcam=1 alpha=\(0\.9\|1\.0\)' "$TMP/out.txt")" -ge 1 ] && [ "$(grep -c '^hmdraw killcam=1 alpha=0\.[45]' "$TMP/out.txt")" -ge 1 ] &&
+    [ "$(grep -c '^hmdraw killcam=1 alpha=0\.[01]' "$TMP/out.txt")" -ge 1 ] || { echo "FAIL: the host killcam's hit marker does not fade"; exit 1; }
+[ "$(grep -c '^hmdraw killcam=1 .* kill=1$' "$TMP/out.txt")" -ge 10 ] || { echo "FAIL: the host killcam's kill is not marked"; exit 1; }
 [ "$(grep -c '^fwtext net=0 killcam=0 \|^fwoverlay killcam=0 ' "$TMP/out.txt")" = 0 ] || { echo "FAIL: killcam frames taken for a live follow"; exit 1; }
 echo "iw2view killcamturret: ok"

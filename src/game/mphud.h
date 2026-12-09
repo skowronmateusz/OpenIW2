@@ -1,6 +1,8 @@
 // Multiplayer HUD feedback: obituary lines, head icons, crosshair names (docs/spec/mp-hud.md). Implemented from the spec.
 #pragma once
 
+#include "script/value.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -16,13 +18,27 @@ inline int mpTeamNumber(const std::string& team) {
     return 0;
 }
 
-// A killcam's archived HUD element (docs/spec/mp-hud.md "What the killcam client draws"): the original shows the element
-// as it was in the shown frame (time frameMs) against the live clock (liveMs). openiw2 keeps only the live element, which
-// equals the archived one unless it changed after the shown frame. A fade, scale or move that started after the shown
-// frame is shown as over (start moved back to liveMs - duration): the steady value the change leads to, as the killer's
-// hit marker (alpha 0 between hits) is in the original. Earlier starts and timers are unchanged.
-inline int64_t mpKillcamHudStart(int64_t start, int64_t duration, int64_t frameMs, int64_t liveMs) {
-    return start > frameMs ? std::min(start, liveMs - std::max<int64_t>(duration, 0)) : start;
+// A script HUD element's `archived` field (set on a new element, 0x8103352): which part of a player state it goes into.
+inline bool mpHudElemArchived(const script::Object& h) {
+    const script::Value v = h.get("archived");
+    return !v.isDefined() || v.truthy();
+}
+
+// The times of an element replayed from an archived frame, moved to the live clock (docs/spec/mp-hud.md "What the killcam
+// client draws"; 0x809a29b..0x809a3dc): every time that is not 0 moves by shiftMs; a fade start ends up no later than
+// liveMs. openiw2's kill stamp (src/game/hitmarker.h) moves as the fade start does, so the two stay equal.
+inline void mpHudElemShift(script::Object& h, int64_t shiftMs, int64_t liveMs) {
+    auto move = [&](const char* key, bool limit) {
+        const script::Value v = h.get(key);
+        if (!v.isNumber() || v.asFloat() == 0.0f) return;
+        const int64_t t = int64_t(v.asFloat()) + shiftMs;
+        h.set(key, script::Value(float(limit ? std::min(t, liveMs) : t)));
+    };
+    move("$fadestart", true);
+    move("$killms", true);
+    move("$scalestart", false);
+    move("$movestart", false);
+    move("$timerend", false);
 }
 
 // Means-of-death names by index (lnxded table 0x8187c40; docs/spec/mp.md).

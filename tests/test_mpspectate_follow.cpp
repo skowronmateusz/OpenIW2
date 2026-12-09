@@ -1,6 +1,7 @@
 // End to end, headless (docs/spec/mp-spectate.md "Controls of a spectator"): a spectator looks around with the mouse, flies and
 // cycles through the players it follows with the fire buttons, as the listen host's own client and as a network client.
 // Needs IW2_MAIN.
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,8 @@
 #include "game/clientinput.h"
 #include "game/world.h"
 #include "net/gameclient.h"
+#include "net/netfields.h"
+#include "net/playerstate.h"
 #include "net/server.h"
 #include "netgame/netmove.h"
 #include "netgame/remoteview.h"
@@ -153,6 +156,17 @@ Shown press(Game& g, Client& c, int32_t buttons) {
     return shown(c);
 }
 
+// A newClientHudElem of client `owner`, told apart by its x.
+script::ObjectPtr clientElem(World& w, int owner, float x, bool archived) {
+    script::Thread t;
+    std::vector<Value> args{Value(w.mpClientEntity(owner)->obj)};
+    script::CallContext cc{w.vm(), t, Value(), std::span<Value>(args)};
+    const Value h = w.vm().builtin("newclienthudelem")(cc);
+    h.asObject()->set("x", Value(x));
+    h.asObject()->set("archived", Value(int32_t(archived ? 1 : 0)));
+    return h.asObject();
+}
+
 void run(fs::Vfs& vfs) {
     Game g(vfs);
     g.host.mpAutoJoin(0);
@@ -248,6 +262,25 @@ void run(fs::Vfs& vfs) {
         g.run(10);
         alpha->cmd.forwardmove = 0;
         CHECK(g.host.mpFollowing(alpha->self) == follow);
+        // The HUD elements of a follower (docs/spec/mp-hud.md "What a follower sees of the HUD elements"): the followed client's
+        // archived ones (in the part at +0x1728), and the spectator's own ones that have `archived` false (at +0x7a8).
+        {
+            const auto theirs = clientElem(g.host, follow, 4001.0f, true), mine = clientElem(g.host, alpha->self, 4002.0f, true),
+                       plain = clientElem(g.host, alpha->self, 4003.0f, false);
+            g.run(3);
+            auto has = [&](int base, float x) {
+                const net::ClientSnapshot* snap = alpha->net->latest();
+                for (int i = 0; snap && i < net::kPsHudElemCount; ++i) {
+                    const size_t at = size_t(base + i * net::kHudElemSize);
+                    if (psInt(*snap, at) != 0 && psFloat(*snap, at + 4) == x) return true;
+                }
+                return false;
+            };
+            CHECK(has(net::kPsArchivalHudElemsOffset, 4001.0f));
+            CHECK(!has(net::kPsArchivalHudElemsOffset, 4002.0f) && !has(net::kPsHudElemsOffset, 4002.0f));
+            CHECK(has(net::kPsHudElemsOffset, 4003.0f));
+            for (const auto& h : {theirs, mine, plain}) h->set("$owner", script::Value(int32_t(-2))); // nobody's from here on
+        }
         // Leaving the follow (button 4): the spectator is free again, near the followed client's eye.
         const Shown free = press(g, *alpha, kMelee);
         CHECK(g.host.mpFollowing(alpha->self) == -1);
@@ -281,6 +314,15 @@ void run(fs::Vfs& vfs) {
         g.host.setPlayerCommand(pc);
         g.step();
         CHECK(g.host.mpFollowing(hostClient) == seen[1]);
+        // The host draws the same elements as a network follower is sent: the followed client's archived ones, its own
+        // others (World::mpHudElemsLocal).
+        const auto theirs = clientElem(g.host, seen[1], 4001.0f, true), mine = clientElem(g.host, hostClient, 4002.0f, true),
+                   plain = clientElem(g.host, hostClient, 4003.0f, false);
+        const auto drawn = g.host.mpHudElemsLocal();
+        auto has = [&](const script::ObjectPtr& h) { return std::find(drawn.begin(), drawn.end(), h) != drawn.end(); };
+        CHECK(has(theirs));
+        CHECK(!has(mine));
+        CHECK(has(plain));
     }
     for (const auto& e : g.host.vm().errors()) std::cerr << "script error: " << e << "\n";
 }

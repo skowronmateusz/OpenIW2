@@ -4,6 +4,8 @@
 
 #include "game/killcamlistener.h"
 #include "game/mphud.h"
+#include "game/hitmarker.h"
+#include "game/mphud.h"
 #include "game/world.h"
 
 #include <cmath>
@@ -100,6 +102,32 @@ void join(World& w, int c) {
     run(w, 2);
 }
 
+bool drawn(const World& w, const iw2::script::ObjectPtr& elem) {
+    for (const auto& h : w.mpHudElemsLocal())
+        if (h->id == elem->id) return true;
+    return false;
+}
+iw2::script::ObjectPtr drawnMarker(const World& w) {
+    for (const auto& h : w.mpHudElemsLocal())
+        if (iw2::game::hitMarkerHudShader(*h)) return h;
+    return nullptr;
+}
+// The marker's alpha as the front end draws it now (a fade from $fadealpha to alpha); 0 without one.
+float markerAlpha(const World& w) {
+    const iw2::script::ObjectPtr m = drawnMarker(w);
+    if (!m) return 0.0f;
+    const float a = m->get("alpha").asFloat();
+    if (!m->get("$fadestart").isNumber()) return a;
+    const float t = std::clamp((float(w.timeMs()) - m->get("$fadestart").asFloat()) / m->get("$fadetime").asFloat(), 0.0f, 1.0f);
+    return m->get("$fadealpha").asFloat() + (a - m->get("$fadealpha").asFloat()) * t;
+}
+struct Flash {
+    int64_t startMs, firstAgeMs;
+    float firstAlpha, halfAlpha;
+    int frames;
+    bool kill;
+};
+
 } // namespace
 
 int main() {
@@ -165,8 +193,12 @@ int main() {
     p1->obj->set("origin", Value(early));
     run(w, 60);
     p1->obj->set("origin", Value(iw2::script::Vec3{-500.0f, -600.0f, 50.0f}));
-    run(w, 100);
+    run(w, 40);
+    w.mpDebugDamage(c0, c1, 10, "MOD_RIFLE_BULLET"); // a hit 3 s before the kill: the killer's marker flashes white
+    const int64_t hitMs = w.timeMs();
+    run(w, 60);
     w.mpDebugDamage(c0, c1, 500, "MOD_RIFLE_BULLET");
+    const int64_t killHitMs = w.timeMs();
     run(w, 1);
     CHECK(field(p0, "sessionstate") == "dead");
     run(w, 41); // dm.gsc:379-380: the 2 s delay, then the killcam's one-frame wait
@@ -179,33 +211,24 @@ int main() {
     for (const auto& h : w.hudElems())
         if (h->get("$owner").isNumber() && h->get("$owner").asInt() == c0) ++own;
     CHECK(own >= 5);
-    // The killer's hit marker (_damagefeedback.gsc: an archived client element) shows the killer's archived player state in
-    // the killcam, whose times are those of the shown frame: a hit the killer makes live now is already faded out there
-    // (docs/spec/mp-hud.md "What the killcam client draws"). The victim's own killcam elements (archived false) run live.
+    // The killcam's HUD elements (docs/spec/mp-hud.md "What the killcam client draws"): the killer's archived ones as they were
+    // in the shown frame, the victim's own non-archived ones live.
+    iw2::script::ObjectPtr marker, title; // the live elements
+    for (const auto& h : w.hudElems()) {
+        const Value o = h->get("$owner");
+        if (!o.isNumber()) continue;
+        if (o.asInt() == c1 && h->get("$shader").toString() == "damage_feedback") marker = h;
+        if (o.asInt() == c0 && !iw2::game::mpHudElemArchived(*h)) title = h;
+    }
+    CHECK(marker && title);
+    // A hit the killer makes live now (updateDamageFeedback, _damagefeedback.gsc:29-31) is not in the shown frames.
+    marker->set("alpha", Value(0.0f));
+    marker->set("$fadealpha", Value(1.0f));
+    marker->set("$fadestart", Value(float(w.timeMs())));
+    marker->set("$fadetime", Value(1000.0f));
+    CHECK(markerAlpha(w) == 0.0f);
+    CHECK(drawn(w, title));
     {
-        iw2::script::ObjectPtr marker, title;
-        for (const auto& h : w.hudElems()) {
-            const Value o = h->get("$owner");
-            if (!o.isNumber()) continue;
-            if (o.asInt() == c1 && h->get("$shader").toString() == "damage_feedback") marker = h;
-            if (o.asInt() == c0 && h->get("archived").isDefined() && !h->get("archived").truthy()) title = h;
-        }
-        CHECK(marker && title);
-        if (marker && title) {
-            CHECK(w.mpHudElemVisible(marker)); // the followed client's archived element is in the killcam's player state
-            marker->set("alpha", Value(0.0f)); // updateDamageFeedback (_damagefeedback.gsc:29-31) at this moment
-            marker->set("$fadealpha", Value(1.0f));
-            marker->set("$fadestart", Value(float(w.timeMs())));
-            marker->set("$fadetime", Value(1000.0f));
-            const int64_t frameMs = w.mpHudElemKillcamFrameMs(marker);
-            CHECK(frameMs >= 0 && frameMs <= w.timeMs() - 2000); // the shown frame lies seconds back
-            // The hit came after the shown frame: drawn as over (alpha 0) at once.
-            const int64_t start = iw2::game::mpKillcamHudStart(w.timeMs(), 1000, frameMs, w.timeMs());
-            CHECK(w.timeMs() - start >= 1000);
-            // A fade begun before the shown frame stays as it is (the original's element equals the live one then).
-            CHECK(iw2::game::mpKillcamHudStart(frameMs - 300, 1000, frameMs, w.timeMs()) == frameMs - 300);
-            CHECK(w.mpHudElemKillcamFrameMs(title) == -1);
-        }
         // An element made now, after the shown frame (a death icon of a kill during the killcam, _deathicons.gsc): not in the
         // killcam's archived part; the same element not archived is drawn (the viewer's own current part).
         iw2::script::Thread t;
@@ -214,11 +237,11 @@ int main() {
         const Value later = w.vm().builtin("newhudelem")(cc);
         CHECK(later.isObject());
         if (later.isObject()) {
-            CHECK(!w.mpHudElemVisible(later.asObject()));
+            CHECK(!drawn(w, later.asObject()));
             later.asObject()->set("archived", Value(false));
-            CHECK(w.mpHudElemVisible(later.asObject()));
+            CHECK(drawn(w, later.asObject()));
             later.asObject()->set("archived", Value(true));
-            CHECK(!w.mpHudElemVisible(later.asObject()));
+            CHECK(!drawn(w, later.asObject()));
         }
     }
     // The front end's view: the killer's archived eye 9 s back (the spot it stood at then), not its live position.
@@ -239,13 +262,37 @@ int main() {
         CHECK(p0->obj->get("origin").asVector() == liveOrigin);
         CHECK(p1->obj->get("origin").asVector()[0] == -500.0f);
     }
+    // The replay of the two hits: the marker flashes from 1 to 0 over a second each time, the second time marked as the
+    // kill, and both as far apart as they were made.
+    std::vector<Flash> flashes;
+    for (int i = 0; i < 185; ++i) {
+        run(w, 1);
+        iw2::script::ObjectPtr m = drawnMarker(w);
+        const float a = markerAlpha(w);
+        if (a <= 0.0f) continue;
+        const int64_t start = int64_t(m->get("$fadestart").asFloat());
+        if (flashes.empty() || flashes.back().startMs != start) flashes.push_back({start, w.timeMs() - start, a, 0, 0, iw2::game::hitMarkerHudKill(*m)});
+        Flash& f = flashes.back();
+        if (w.timeMs() - start == 500) f.halfAlpha = a;
+        ++f.frames;
+    }
+    CHECK(flashes.size() == 2);
+    if (flashes.size() == 2) {
+        CHECK(flashes[1].startMs - flashes[0].startMs == killHitMs - hitMs);
+        CHECK(flashes[0].startMs - hitMs >= 8000); // shown as far back as the killcam is
+        for (const Flash& f : flashes) {
+            CHECK(f.firstAgeMs <= 50 && f.firstAlpha >= 0.95f);
+            CHECK(std::fabs(f.halfAlpha - 0.5f) < 0.001f);
+            CHECK(f.frames >= 19 && f.frames <= 20);
+        }
+        CHECK(!flashes[0].kill && flashes[1].kill);
+    }
     // waitKillcamTime (_killcam.gsc:183): over after archivetime - 0.05 s, back to dead.
-    run(w, 185);
     CHECK(field(p0, "sessionstate") == "dead");
     CHECK(ifield(p0, "spectatorclient") == -1);
     CHECK(!w.mpKillcamView(1.0f).active);
     CHECK(!p0->obj->get("killcam").isDefined());
-    for (const auto& h : w.hudElems()) CHECK(w.mpHudElemKillcamFrameMs(h) == -1); // live again after the killcam
+    for (const auto& h : w.mpHudElemsLocal()) CHECK(std::find(w.hudElems().begin(), w.hudElems().end(), h) != w.hudElems().end()); // live again
 
     // Respawn and a second kill: the use button skips the killcam (a new press, _killcam.gsc:192-198).
     use(w, true);

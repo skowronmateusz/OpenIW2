@@ -23,9 +23,6 @@ void World::registerHudBuiltins() {
         h->set("horzalign", Value("subleft"));
         h->set("vertalign", Value("subtop"));
         h->set("sort", Value(0.0f));
-        // openiw2: when it was made (the killcam leaves out the archived elements made after its shown frame,
-        // docs/spec/mp-hud.md "What the killcam client draws").
-        h->set("$created", Value(int32_t(timeMs_)));
         hudElems_.push_back(h);
         return Value(h);
     };

@@ -453,10 +453,11 @@ void RemoteView::apply(game::World& w, const net::ClientSnapshot& snap, const st
         inv.offhand = inv.owned.count(weaponName(getI(ps, 208))) ? weaponName(getI(ps, 208)) : std::string();
     }
 
-    // HUD elements: the archival array first, then the second one (docs/spec/net.md section 7.3).
+    // HUD elements: the ones with `archived` false (+1960), then the archived ones (+5928). openiw2 draws equal `sort` in
+    // this order, as it did before the arrays were put right. TODO(spec): the original's order for equal `sort`.
     std::vector<script::ObjectPtr> hud;
     const int64_t offset = worldTimeMs - snap.serverTime;
-    for (int base : {net::kPsArchivalHudElemsOffset, net::kPsHudElemsOffset})
+    for (int base : {net::kPsHudElemsOffset, net::kPsArchivalHudElemsOffset})
         for (int i = 0; i < net::kPsHudElemCount; ++i) {
             if (base + (i + 1) * net::kHudElemSize > int(ps.size())) break;
             auto h = decodeHudElem(ps.data() + base + i * net::kHudElemSize, [&] { return w.vm().newObject("hudelem"); }, cs, offset);

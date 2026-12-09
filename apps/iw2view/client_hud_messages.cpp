@@ -20,20 +20,15 @@ void hudScriptElements(ClientState& ctx, HudFrame& hf) {
     auto lerpOver = [&](const script::ObjectPtr& o, const char* startKey, const char* timeKey) {
         const script::Value st = o->get(startKey), tm = o->get(timeKey);
         if (!st.isNumber() || !tm.isNumber() || tm.asFloat() <= 0) return 1.0f;
-        float start = st.asFloat();
-        // In the host's killcam a change of the followed client's archived element begun after the shown frame is over
-        // (game::mpKillcamHudStart): its hit marker is not seen, as in the original.
-        if (const int64_t kf = world ? world->mpHudElemKillcamFrameMs(o) : -1; kf >= 0)
-            start = float(game::mpKillcamHudStart(int64_t(start), int64_t(tm.asFloat()), kf, cgNowMs(ctx)));
+        const float start = st.asFloat();
         return std::clamp((float(cgNowMs(ctx)) - start) / tm.asFloat(), 0.0f, 1.0f);
     };
     [[maybe_unused]] const auto& hitMode = hf.hitMode = game::hitMarkerMode(float(std::atof(menuEnv.getCvar("iw2_hitMarker").c_str())));
     if (world) {
         hudElemStart = out.size();
-        std::vector<script::ObjectPtr> elems = world->hudElems();
+        std::vector<script::ObjectPtr> elems = world->mpHudElemsLocal();
         std::stable_sort(elems.begin(), elems.end(), [&](const auto& a, const auto& b) { return field(a, "sort", 0) < field(b, "sort", 0); });
         for (const auto& o : elems) {
-            if (!world->mpHudElemVisible(o)) continue; // another client's element (newclienthudelem / newteamhudelem)
             if (o->get("$waypoint").truthy()) continue; // a world sprite (setWayPoint), drawn above
             // Elements with `foreground` set draw above the game's own HUD (crosshair, ammo); the intro
             // screen's black backdrop uses it (inferred; docs/spec/ui.md).
@@ -47,6 +42,10 @@ void hudScriptElements(ClientState& ctx, HudFrame& hf) {
             }
             game::hitMarkerHudTint(*o, hitMode, color); // the multiplayer hit marker: red on a kill only in "red on kill"
             if (alpha <= 0.001f) continue;
+            // Debug: IW2_FOLLOW_TRACE, every drawn hit marker (tests/iw2view_killcamturret.sh, iw2view_killcamthrow.sh).
+            if (static const bool trace = std::getenv("IW2_FOLLOW_TRACE") != nullptr; trace && game::hitMarkerHudShader(*o))
+                log::tracef("follow", "hmdraw killcam=%d alpha=%.2f kill=%d\n", int(ctx.items.killcamRig.active && ctx.items.killcamRig.view.replay),
+                            double(alpha), int(game::hitMarkerHudKill(*o)));
             float x = field(o, "x", 0), y = field(o, "y", 0);
             if (const float t = lerpOver(o, "$movestart", "$movetime"); t < 1) {
                 x = field(o, "$movex", x) + (x - field(o, "$movex", x)) * t;
@@ -196,8 +195,8 @@ void hudWorldSprites(ClientState& ctx, HudFrame& hf) {
         const bool constHead = menuEnv.getCvar("cg_constantSizeHeadIcons") == "1";
         for (const auto& hi : world->mpHeadIcons())
             if (world->mpHeadIconSeen({c.pos.x, c.pos.y, c.pos.z}, hi)) sprite(hi.pos, hi.size, constHead, minR, hi.material, 1.0f, constHead);
-        for (const auto& o : world->hudElems()) {
-            if (!o->get("$waypoint").truthy() || !world->mpHudElemVisible(o) || !o->get("$shader").isString()) continue;
+        for (const auto& o : world->mpHudElemsLocal()) {
+            if (!o->get("$waypoint").truthy() || !o->get("$shader").isString()) continue;
             const script::Value z = o->get("z");
             const script::Vec3 p{o->get("x").isNumber() ? o->get("x").asFloat() : 0.0f, o->get("y").isNumber() ? o->get("y").asFloat() : 0.0f,
                                  z.isNumber() ? z.asFloat() : 0.0f};

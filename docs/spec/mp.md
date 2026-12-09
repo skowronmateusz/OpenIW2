@@ -173,7 +173,7 @@ client:
   `newTeamHudElem(team)`
   (0x8103d0a) is drawn for that team. TODO(spec): the team test of the team element.
 - Script menus and client cvars: above.
-Implemented: `World::mpLocalClient`, `mpLocalCvar`, `mpOpenScriptMenu`, `mpHudElemVisible`; iw2view opens the local
+Implemented: `World::mpLocalClient`, `mpLocalCvar`, `mpOpenScriptMenu`, `mpHudElemsLocal`; iw2view opens the local
 client's menus from `ui_mp/scriptmenus/`, reads its client cvars before the server's, routes `scriptMenuResponse` to
 `mpMenuResponse`, runs `togglemenu` / `openscriptmenu` from the MP bindings and draws only the local client's HUD
 elements and messages. `mpAutoJoin` stays for headless runs and tests (iw2game, `IW2_MP_AUTOJOIN=1` in iw2view).

@@ -387,6 +387,12 @@ void checkVoicesStopped(const char* label, const Seen& replayed, const Seen& aft
         }
 }
 
+bool drawn(const World& w, const script::ObjectPtr& elem) {
+    for (const auto& h : w.mpHudElemsLocal())
+        if (h->id == elem->id) return true;
+    return false;
+}
+
 void run(fs::Vfs& vfs) {
     Game g(vfs, "dm");
     g.host.mpAutoJoin(0);
@@ -537,8 +543,8 @@ void run(fs::Vfs& vfs) {
         g.hostSeen.print("local, in the killcam");
         checkNothingLive("local", g.hostSeen, {"MP_hit_alert"}, mapFx);
         CHECK(g.hostSeen.count("MP_hit_alert") == 1); // playLocalSound is a server command: live
-        CHECK(l.icon && !g.host.mpHudElemVisible(l.icon));
-        CHECK(l.plain && g.host.mpHudElemVisible(l.plain));
+        CHECK(l.icon && !drawn(g.host, l.icon));
+        CHECK(l.plain && drawn(g.host, l.plain));
         {
             const Seen live = g.hostSeen;
             g.hostSeen.stopped.clear();
@@ -559,7 +565,7 @@ void run(fs::Vfs& vfs) {
         CHECK(g.host.mpLocalInKillcam());
         checkReplay("local", g.hostSeen, l, true);
         CHECK(g.hostSeen.tracers >= 1);
-        CHECK(g.host.mpHudElemVisible(l.icon));
+        CHECK(drawn(g.host, l.icon)); // the record of the shown frame, whatever became of the element since
         {
             const Seen replayed = g.hostSeen;
             g.hostSeen.stopped.clear();

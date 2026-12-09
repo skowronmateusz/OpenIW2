@@ -202,7 +202,8 @@ int main() {
         const auto owner = h->get("$owner");
         if (!owner.isNumber()) continue;
         (owner.asInt() == 0 ? mine : theirs)++;
-        CHECK(w.mpHudElemVisible(h) == (owner.asInt() == 0));
+        const auto drawn = w.mpHudElemsLocal();
+        CHECK((std::find(drawn.begin(), drawn.end(), h) != drawn.end()) == (owner.asInt() == 0));
     }
     CHECK(mine > 0 && theirs > 0);
 

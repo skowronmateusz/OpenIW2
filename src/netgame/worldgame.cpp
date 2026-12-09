@@ -200,13 +200,8 @@ Value hudStringFromConfig(const std::string& s) {
     return Value(script::LocalizedString{s});
 }
 
-void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t killcamFrameMs, int64_t liveMs) {
-    // The start times of the element's fade, scale and move; for a killcam's archived element (killcamFrameMs >= 0) a change
-    // begun after the shown frame is sent as over (game::mpKillcamHudStart).
-    auto at = [&](const char* k, const char* dur) {
-        const int64_t st = int64_t(num(h.get(k)));
-        return int32_t(killcamFrameMs >= 0 ? game::mpKillcamHudStart(st, int64_t(num(h.get(dur))), killcamFrameMs, liveMs) : st);
-    };
+void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s) {
+    auto at = [&](const char* k) { return int32_t(num(h.get(k))); }; // the start times of the fade, scale and move
     std::memset(out, 0, size_t(net::kHudElemSize));
     int type = kHudText;
     if (h.get("$waypoint").truthy()) type = kHudWaypoint;
@@ -230,7 +225,7 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t
     putI(out, 32, int32_t(packColor(killMark ? red : h.get("color"), num(h.get("alpha"), 1.0f))));
     if (h.get("$fadestart").isNumber()) {
         putI(out, 36, int32_t(packColor(killMark ? red : h.get("$fadecolor"), num(h.get("$fadealpha"), 1.0f))));
-        putI(out, 40, at("$fadestart", "$fadetime"));
+        putI(out, 40, at("$fadestart"));
         putI(out, 44, std::clamp(int(num(h.get("$fadetime"))), 0, 0xffff));
     }
     if (s.strings) {
@@ -244,13 +239,13 @@ void encodeHudElem(uint8_t* out, const script::Object& h, HudStrings& s, int64_t
     if (h.get("$scalestart").isNumber()) {
         putI(out, 64, std::clamp(int(num(h.get("$scalew"))), 0, 1023));
         putI(out, 68, std::clamp(int(num(h.get("$scaleh"))), 0, 1023));
-        putI(out, 72, at("$scalestart", "$scaletime"));
+        putI(out, 72, at("$scalestart"));
         putI(out, 76, std::clamp(int(num(h.get("$scaletime"))), 0, 0xffff));
     }
     if (h.get("$movestart").isNumber()) {
         putF(out, 80, num(h.get("$movex")));
         putF(out, 84, num(h.get("$movey")));
-        putI(out, 96, at("$movestart", "$movetime"));
+        putI(out, 96, at("$movestart"));
         putI(out, 100, std::clamp(int(num(h.get("$movetime"))), 0, 0xffff));
     }
     putI(out, 104, int32_t(num(h.get("$timerend"))));
@@ -1682,6 +1677,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     // A spectator that follows a player by the fire buttons (docs/spec/mp-spectate.md "Following over the network"): the
     // followed client's player state as it is now replaces the spectator's (0x80f6916), the same copy as the killcam's but
     // of the live frame. The world stays live: its entities and events are the ordinary snapshot's.
+    int followed = self; // whose archived HUD elements this client is sent
     if (!kc.frame && self >= 0 && selfEnt) {
         const Value forced = selfEnt->obj->get("spectatorclient");
         const int target = !forced.isNumber() || forced.asInt() < 0 ? w_->mpFollowing(self) : -1;
@@ -1692,6 +1688,7 @@ net::SnapshotView WorldGame::snapshot(int slot) {
             now.clients.resize(size_t(target) + 1);
             now.clients[size_t(target)] = std::move(rec);
             writeKillcamPlayerState(v.ps, {&now, target, -1});
+            followed = target;
             if (w_->mpVoted(self)) putI(v.ps, 160, getI(v.ps.data(), 160) | game::kVotedFlag);
         }
     }
@@ -2315,27 +2312,14 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     if (selfEnt) {
         HudStrings hs{&materials_, &strings_};
         int archivedCount = 0, currentCount = 0;
-        for (const auto& h : w_->hudElems()) {
-            if (h->removed) continue;
-            // Archived elements (the default) go to the array at +1960 (where the 1.3 server puts them, observed), the
-            // others to the array at +5928; 31 each (docs/spec/net.md sections 7.3 and 11).
-            const Value arch = h->get("archived");
-            const bool archived = !arch.isDefined() || arch.truthy();
-            // In the killcam the archived part is the followed client's (its ownership and team, 0x8104882 flag 1), taken from
-            // the archived player state, drawn against the live clock (0x809a408 moves only the entity times). The live element
-            // is sent, with a change begun after the shown frame as over (docs/spec/mp-hud.md "What the killcam client draws":
-            // the killer's hit marker is not seen). TODO(spec): the elements as they were at the archived time.
-            const bool killer = kc.frame && archived;
-            if (killer && !game::mpHudElemExistedAt(h, kc.frame->timeMs)) continue; // made after the shown frame (a later death icon)
-            const Value owner = h->get("$owner");
-            if (owner.isNumber() && owner.asInt() != (killer ? kc.client : self)) continue;
-            const Value team = h->get("$team");
-            if (team.isString() && (killer ? game::mpTeamNumber(team.asString()) != kc.frame->clients[size_t(kc.client)].team
-                                           : team.asString() != selfTeam)) continue;
-            int& n = archived ? archivedCount : currentCount;
+        // A follower's archived elements are the followed client's, in a killcam those of the archived frame
+        // (docs/spec/mp-hud.md "What a follower sees of the HUD elements"). Archived elements (the default) go to the
+        // array at +5928, the others to the one at +1960; 31 each (docs/spec/net.md sections 7.3 and 11).
+        for (const auto& e : w_->mpHudElemsShown(self, kc.frame ? kc.client : followed, kc.frame, serverTime())) {
+            int& n = e.archived ? archivedCount : currentCount;
             if (n >= net::kPsHudElemCount) continue;
-            const int base = archived ? net::kPsHudElemsOffset : net::kPsArchivalHudElemsOffset;
-            encodeHudElem(v.ps.data() + base + n * net::kHudElemSize, *h, hs, killer ? kc.frame->timeMs : -1, serverTime());
+            const int base = e.archived ? net::kPsArchivalHudElemsOffset : net::kPsHudElemsOffset;
+            encodeHudElem(v.ps.data() + base + n * net::kHudElemSize, *e.elem, hs);
             ++n;
         }
         const auto& objs = w_->objectives();

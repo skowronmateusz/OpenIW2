@@ -45,8 +45,6 @@
 
 namespace iw2::game {
 
-// An MP script HUD element made after `timeMs` (World time) did not exist in that frame (killcam); -1: any.
-bool mpHudElemExistedAt(const script::ObjectPtr& h, int64_t timeMs);
 struct BotSystem; // src/game/mpbots.h
 struct MpBot;
 enum class BotCue : int;
@@ -469,13 +467,18 @@ public:
     // Client command `openscriptmenu <menu> <response>` of the local client (docs/spec/mp.md): the menu is looked up
     // case-insensitively among the precached menus and the pair goes to the script as a menu response.
     void mpOpenScriptMenu(const std::string& menu, const std::string& response);
-    // Whether a script HUD element is shown on the local client's screen (newclienthudelem / newteamhudelem owners).
-    bool mpHudElemVisible(const script::ObjectPtr& elem) const;
-    bool mpHudElemVisibleTo(const script::ObjectPtr& elem, int client) const; // the rule for client slot `client`
-    // The time of the archived frame a drawn element is shown from: in the local client's killcam an archived element is the
-    // followed client's from the archived player state (mpKillcamHudStart); -1 otherwise (docs/spec/mp-hud.md "What the
-    // killcam client draws").
-    int64_t mpHudElemKillcamFrameMs(const script::ObjectPtr& elem) const;
+    // Whether a live script HUD element belongs to client slot `client` (newclienthudelem / newteamhudelem owners).
+    bool mpHudElemVisibleTo(const script::ObjectPtr& elem, int client) const;
+    // The HUD elements in client `self`'s player state (docs/spec/mp-hud.md "What a follower sees of the HUD elements"): the
+    // archived ones of `followed` (itself when it follows nobody), the others of `self`. `replay`: the killcam's archived
+    // frame, whose records replace the live archived elements, their times moved to `liveMs`.
+    struct ShownHudElem {
+        script::ObjectPtr elem;
+        bool archived = true;
+    };
+    std::vector<ShownHudElem> mpHudElemsShown(int self, int followed, const ArchivedFrame* replay, int64_t liveMs) const;
+    // The elements the local client draws (every element in a single-player game).
+    std::vector<script::ObjectPtr> mpHudElemsLocal() const;
     Entity* mpClientEntity(int client);
     const MpState& mpState() const { return *mp_; }
     int mpTeamScore(const std::string& team) const; // getTeamScore ("allies" / "axis")
