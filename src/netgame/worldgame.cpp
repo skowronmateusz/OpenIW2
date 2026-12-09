@@ -1579,13 +1579,22 @@ net::SnapshotView WorldGame::snapshot(int slot) {
     putI(v.ps, 4, m.ps.pmType);   // pm_type
     int turretWire = 1023, turretLock = 0;
     // pm_flags: 1 prone, 2 crouch, 0x800000 while playing, 0x1000000 as a spectator; eFlags (+160): 4 / 8 for the
-    // stance, 0x40 while firing, 2 as a spectator (observed with the 1.3 server). TODO(spec): pm_flags 0x80000, which
-    // appears some time after going prone.
+    // stance, 0x40 while firing, 2 as a spectator (observed with the 1.3 server). The jump state (pm_flags 0x80000 /
+    // 0x200 / 0x400, pm_time, jumpStartTime, the jump's start height; docs/spec/net.md section 10 "Jump state from the
+    // snapshot") is the movement's after the acknowledged command; 0x80000 also comes some time after going prone (the
+    // prone timer). A spawn the movement has not seen yet (no command since) sends it as the spawn leaves it: all 0.
     {
         const int stanceFlags = m.ps.stance == game::Stance::Prone ? kPmfProne : m.ps.stance == game::Stance::Crouch ? kPmfCrouch : 0;
         const bool playing = m.ps.pmType == 0;
         const bool frozenNow = self >= 0 && size_t(self) < w_->mpState().clients.size() && w_->mpState().clients[size_t(self)].controlsFrozen;
-        putI(v.ps, 12, stanceFlags | (playing ? 0x800000 : m.ps.pmType == 4 ? 0x1000000 : 0) | (frozenNow ? 0x8000 : 0));
+        const bool spawnPending = self >= 0 && size_t(self) < w_->mpState().clients.size() &&
+                                  (!m.havePs || m.spawnCount != w_->mpState().clients[size_t(self)].spawnCount);
+        PsFields jump;
+        if (!spawnPending) jumpStateToWire(m.ps, m.lastTime, jump);
+        putI(v.ps, 12, stanceFlags | (playing ? 0x800000 : m.ps.pmType == 4 ? 0x1000000 : 0) | (frozenNow ? 0x8000 : 0) | jump.pmFlags);
+        putI(v.ps, 16, jump.pmTime);
+        putI(v.ps, 112, jump.jumpStartTime);
+        putF(v.ps, 116, jump.jumpStartHeight);
         int ef = stanceFlags == kPmfProne ? kEfProne : stanceFlags == kPmfCrouch ? kEfCrouch : 0;
         if (self >= 0 && size_t(self) < w_->mpState().clients.size() && (w_->mpState().clients[size_t(self)].buttons & 1u) && playing)
             ef |= kEfFiring;

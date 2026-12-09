@@ -84,7 +84,19 @@ struct PsFields {
     int eventSequence = 0;   // ps+164, 8 bits
     int events[4] = {0, 0, 0, 0};  // ps+168
     int deltaAngles[3] = {0, 0, 0}; // ps+84: added to the command's angles, 16-bit angles (docs/spec/net.md section 10)
+    // The jump state (docs/spec/net.md section 10, "Jump state from the snapshot"): pm_flags 0x80000 / 0x200 / 0x400 are in
+    // pmFlags; their timer pm_time, the jump's command time (0: no jump in this life) and start height.
+    int pmTime = 0;          // ps+16
+    int jumpStartTime = 0;   // ps+112
+    float jumpStartHeight = 0; // ps+116
 };
+// The pm_flags bits of the jump state.
+constexpr int kPmfJumping = 0x80000, kPmfLandTimer = 0x200, kPmfPushTimer = 0x400;
+constexpr int kPmfJumpStateMask = kPmfJumping | kPmfLandTimer | kPmfPushTimer;
+// The jump state of a movement state as the wire carries it at commandTime (ps.timeMs being the step clock at that
+// command), and back: puts the fields of `f` into ps.
+void jumpStateToWire(const game::PlayerState& ps, int commandTime, PsFields& f);
+void jumpStateFromWire(const PsFields& f, game::PlayerState& ps);
 // SetClientViewAngle's delta (0x80f85d8 in the 1.3 Linux dedicated server): the 16-bit angle of the wanted view angle,
 // trunc(angle * 65536 / 360) & 0xffff, minus the angle of the client's last command.
 int viewAngleDelta(float angle, int32_t cmdAngle);
@@ -128,8 +140,9 @@ struct ShotAim {
 // The client's prediction of its own player (docs/spec/net.md section 10, "Prediction and interpolation"). Every frame starts again from
 // the player state of the newest snapshot and runs the commands the server has not run yet, so the same commands give
 // the same states (and the same event sequence numbers) on every frame. The wire player state carries only part of the
-// movement state; the rest (ground, jump flag and origin, pm_time, stance, timers, the event ring) is taken from this
-// client's own result for the newest command at or before the snapshot's commandTime, kept per command time.
+// movement state, the jump state among it (pm_flags 0x80000 / 0x200 / 0x400, pm_time, the jump's time and start height);
+// the rest (ground, stance, other timers, the event ring) is taken from this client's own result for the newest command
+// at or before the snapshot's commandTime, kept per command time.
 class Predictor {
 public:
     // decayMs: cg_errorDecay. Default 100 (docs/spec/net.md).

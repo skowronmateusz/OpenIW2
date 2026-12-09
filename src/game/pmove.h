@@ -340,7 +340,17 @@ bool footstepAllowed(const PlayerState& ps, float xySpeed, const MoveParams& mp)
 void breathOnFire(PlayerState& ps, const MoveParams& mp, float adsFrac, bool breathWeapon);
 
 // PM_AddEvent (0x507ba0): event 0 is ignored; the ring keeps the last 4.
-// ClientSpawn (0x4e9255..0x4e9263): pm_flags |= 0x400, pm_time = 100.
+// The prone timer (SP 0x5412e0, MP 0x80dc7ee), run when the stance's view-height target goes from crouch to prone: with no
+// timer running (pm_time 0) it sets the jump flag 0x80000 with pm_time 1800, so the landing-slowdown friction and jump
+// rules apply after going prone (docs/spec/pmove.md "Stance requests").
+inline void startProneTimer(PlayerState& ps) {
+    if (ps.pmTimeMs != 0) return;
+    ps.jumping = true;
+    ps.pmTimeMs = 1800;
+}
+
+// The SP ClientSpawn (0x4e9255..0x4e9263): pm_flags |= 0x400, pm_time = 100. The MP one (0x80f910e) sets neither
+// (docs/spec/net.md section 10, "Jump state from the snapshot"); the MP bots still call this (a known difference).
 inline void markSpawned(PlayerState& ps) {
     ps.spawnSlide = true;
     ps.pmTimeMs = 100;

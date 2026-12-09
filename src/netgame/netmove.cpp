@@ -162,7 +162,28 @@ PsFields readPs(const std::vector<uint8_t>& ps) {
     f.eventSequence = getI(ps, 164) & 0xff;
     for (int i = 0; i < 4; ++i) f.events[i] = getI(ps, 168 + 4 * i);
     for (int i = 0; i < 3; ++i) f.deltaAngles[i] = getI(ps, 84 + 4 * i) & 0xffff;
+    f.pmTime = getI(ps, 16);
+    f.jumpStartTime = getI(ps, 112);
+    f.jumpStartHeight = getF(ps, 116);
     return f;
+}
+
+void jumpStateToWire(const game::PlayerState& ps, int commandTime, PsFields& f) {
+    f.pmFlags = (f.pmFlags & ~kPmfJumpStateMask) | (ps.jumping ? kPmfJumping : 0) | (ps.landTimer ? kPmfLandTimer : 0) |
+                (ps.spawnSlide ? kPmfPushTimer : 0);
+    f.pmTime = ps.pmTimeMs;
+    // The step clock's "no jump" stays 0, as the spawn leaves the field; a jump is its command time.
+    f.jumpStartTime = ps.lastJumpMs == game::PlayerState{}.lastJumpMs ? 0 : int(int64_t(commandTime) - (ps.timeMs - ps.lastJumpMs));
+    f.jumpStartHeight = ps.jumpOriginZ;
+}
+
+void jumpStateFromWire(const PsFields& f, game::PlayerState& ps) {
+    ps.jumping = (f.pmFlags & kPmfJumping) != 0;
+    ps.landTimer = (f.pmFlags & kPmfLandTimer) != 0;
+    ps.spawnSlide = (f.pmFlags & kPmfPushTimer) != 0;
+    ps.pmTimeMs = f.pmTime;
+    ps.lastJumpMs = f.jumpStartTime == 0 ? game::PlayerState{}.lastJumpMs : ps.timeMs - (int64_t(f.commandTime) - f.jumpStartTime);
+    ps.jumpOriginZ = f.jumpStartHeight;
 }
 
 void writePs(std::vector<uint8_t>& ps, const PsFields& f) {
@@ -184,6 +205,10 @@ void writePs(std::vector<uint8_t>& ps, const PsFields& f) {
     putI(ps, 52, f.weaponTime);
     putI(ps, 216, f.weaponState);
     for (int i = 0; i < 3; ++i) putI(ps, 84 + 4 * i, f.deltaAngles[i] & 0xffff);
+    putI(ps, 12, f.pmFlags);
+    putI(ps, 16, f.pmTime);
+    putI(ps, 112, f.jumpStartTime);
+    putF(ps, 116, f.jumpStartHeight);
 }
 
 game::PlayerState predictPlayer(const game::CollisionWorld& world, const PsFields& server,
@@ -201,6 +226,9 @@ game::PlayerState predictPlayer(const game::CollisionWorld& world, const PsField
     ps.bobCycle = server.bobCycle;
     ps.viewYawCorrection = 0; // the server's delta_angles hold every correction up to the acknowledged command
     ps.lastViewYaw = server.viewangles[1]; // ps+0xec of the acknowledged command (the prone turn's push back reads it)
+    // The jump state is the server's, as the copy of its whole player state has it (docs/spec/net.md section 10, "Jump
+    // state from the snapshot"); ps.timeMs is the step clock at the acknowledged command.
+    jumpStateFromWire(server, ps);
     int prev = server.commandTime;
     if (server.eFlags & 0x300) {
         ps.velocity = {0, 0, 0};

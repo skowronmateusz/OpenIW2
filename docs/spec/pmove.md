@@ -119,10 +119,15 @@ in the original where 0x509840 follows the test at 0x50a384). Stand to prone the
 prone; the stance a script or the cgame reads stays the one of the target all that time. Consequences kept from the original: a
 request reversed in the middle of a transition is not acted on before it ended (the view height never reverses mid-stage through a
 stance request), and the walking rules run on every step, so a blocked rise adds its event on every step of the wait.
-Unmodelled: when the target goes from crouch to prone (0x50a3b2) the original calls 0x5412e0, which sets pm_flags 0x80000 with a
-1800 ms timer (0x708) when no timer is running; the flag is the one the landing slowdown friction reads (1 in SP).
-TODO(spec): whether the MP executable does the same on the way to prone, which would make the slowdown scale of
-`jump_slowdownEnable` apply after going prone.
+Prone timer: when the target goes from crouch to prone (0x50a3b2) the original calls 0x5412e0, which sets pm_flags 0x80000 with a
+1800 ms timer (0x708) when no timer is running (pm_time 0); the flag is the one the landing slowdown friction reads (factor 1 in
+SP). The 1.3 dedicated server does the same: its stance write-back (0x80e4e8f, reached by the turret-forced stance as well as the
+requested one, and only while no view-height transition runs) sets the target 11 from any target other than 60 and 11, and then
+calls 0x80dc7ee (0x80e4f39), which is that routine (pm_time 0 -> pm_flags |= 0x80000, pm_time = 1800). So with
+`jump_slowdownEnable` (MP default true) the friction after going prone is scaled up by the slowdown factor (2.5 at pm_time
+1800, falling with the timer), the walk move's landing timer sees a running timer and leaves it, a jump within the timer is
+lowered, and the countdown clears the flag after 1800 ms. Implemented in `updateStance` at both target writes (`startProneTimer`);
+tests/test_mpjumpstate.cpp `proneTimer`.
 
 ## Movement
 

@@ -252,9 +252,10 @@ int main() {
     vfs.mountDirectory(main);
     ladders(vfs);
     Totals tot;
-    // 600 s, with a victim that is heard (fights): the first controller's veterans saw all around and found a silent
-    // one often enough in 400 s.
-    fights(vfs, "mp_toujane", 7, 600, tot);
+    // 900 s, with a victim that is heard (fights): the first controller's veterans saw all around and found a silent
+    // one often enough in 400 s. 600 s were enough before the prone timer (docs/spec/pmove.md "Stance requests"), which
+    // slows a bot for 1.8 s after it goes prone; with it the first 600 s hold only 8 shots in the killcams.
+    fights(vfs, "mp_toujane", 7, 900, tot);
     // TODO: a second map; the standing victim is rarely found on the larger maps (carentan, dawnville) within 10 minutes.
     CHECK(tot.killcams >= 3 && tot.frames > 300 && tot.prevFrames > 300);
     std::cout << "own body after death: " << gBodyFrames << " frames, drawn " << gBodyDrawn << "\n";

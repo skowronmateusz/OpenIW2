@@ -125,8 +125,9 @@ void respawnReset() {
 }
 
 // A spawn in place (the spawn count changes while the client plays: an sd round start, a level restart) starts the
-// predicted state afresh like any spawn: what the prediction keeps beside the wire fields, the time of the last jump
-// and the count of landings among them, starts again, and the new state settles on the spawn's ground once more.
+// predicted state afresh like any spawn: the count of landings, which the prediction keeps beside the wire fields,
+// starts again, the time of the last jump (a wire field, cleared by the server's spawn) with it, and the new state
+// settles on the spawn's ground once more.
 // The frames of one life keep them. Whoever follows these two to count jumps and landings (the network soak,
 // tests/test_mpnetsoak.cpp) has to start again with them.
 void respawnCounters(fs::Vfs& vfs) {
@@ -159,6 +160,7 @@ void respawnCounters(fs::Vfs& vfs) {
         const game::PlayerState& ps = pred.predict(cw, f, {cmd}, nullptr, now += 16);
         f.commandTime = cmd.serverTime;
         for (size_t i = 0; i < 3; ++i) f.origin[i] = ps.origin[i], f.velocity[i] = ps.velocity[i];
+        netgame::jumpStateToWire(ps, f.commandTime, f); // the jump state as the server sends it
         return ps;
     };
     for (int i = 0; i < 20; ++i) frame(false);
@@ -178,6 +180,7 @@ void respawnCounters(fs::Vfs& vfs) {
     // A spawn at the same place, alive before and after: both start again, and the fresh state lands on the spawn's
     // ground as it did at first (no jump, no landing of a jump).
     f.spawnCount = 8;
+    netgame::jumpStateToWire(game::PlayerState{}, f.commandTime, f); // the spawn clears the server's jump state
     for (int i = 0; i < 20; ++i) frame(false);
     CHECK(pred.state().onGround && pred.state().lastJumpMs == never);
     CHECK(pred.state().landSeq == landsStanding);

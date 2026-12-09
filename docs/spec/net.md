@@ -1415,8 +1415,8 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   state's teleport bit alone (getting off a turret) does not run this reset.
   openiw2: `Predictor::predict` resets itself (keeping cg_errorDecay) when clientNum or the spawn count of the server's
   state differs from the last frame's (tests/test_mpperclient.cpp `respawnReset`). What openiw2's predicted state
-  keeps beside the wire fields (the time of the last jump, the count of landings that drives the view's landing dip)
-  starts again with it, also at a spawn in place of a client that was playing (a round start of sd, a level restart),
+  keeps beside the wire fields (the count of landings that drives the view's landing dip; the time of the last jump is
+  a wire field, jumpStartTime, see "Jump state from the snapshot" below) starts again with it, also at a spawn in place of a client that was playing (a round start of sd, a level restart),
   and the fresh state settles on the spawn's ground in its first commands; that is neither a jump nor the landing of
   one (`respawnCounters` in the same test; the network soak, tests/test_mpnetsoak.cpp, counts neither for 300 ms after
   a spawn and expects no landing of a jump that a spawn ended in the air). A spawn seen from the frame of a jump press
@@ -1428,6 +1428,29 @@ unless the player state's movement flag 0x400000 (following) is set or the no-pr
   was judged: event.jump with the third apex 39 instead of about 20, two predicted jump starts and three landings
   (seen once on mp_carentan hq, whose match start spawns every player again near the third press, hq.gsc:2043-2066).
   The press time is now the frame time itself (`spawnJudgingOk` in that test replays the case).
+- Jump state from the snapshot. Since the start is a copy of the whole player state, the predicted jump state is the
+  server's: pm_flags (+12) with the jump bit 0x80000, the landing-slowdown bit 0x200 and the push bit 0x400, pm_time
+  (+16, the one timer of all three), jumpStartTime (+112) and the jump's start height (+116). In the 1.3 dedicated server
+  the jump start (0x80dca40) stores the command's serverTime in +0x70 (0x80dcac4), the origin z in +0x74, sets 0x80000
+  and zeroes pm_time; the gates read +0x70 against the command time (the next jump at least 500 ms later, 0x80dccbc;
+  the ladder grab and its animation at least 300 ms, 0x80e58e9 / 0x80e81fd; a float query on a ladder that the game
+  module calls, 0x80e9528, gives 0 within 500 ms, 0x80e953e). The landing timer (0x80dc818)
+  and the friction (0x80dc925) read 0x80000 with pm_time; the timer countdown clears 0x80000 | 0x200 | 0x400 when pm_time
+  runs out (0x80e695a). 0x400 with pm_time = clamp(2 · knockback, 50, 200) comes from a damage push when no timer runs
+  (G_Damage, 0x80fb4a9..0x80fb518). The MP ClientSpawn (0x80f910e) clears the player state and sets only pm_flags
+  0x1000 (0x80f93f9): no jump bit, pm_time 0, jumpStartTime 0 (the SP spawn's 0x400 with pm_time 100, 0x4e925b, has no
+  MP counterpart; openiw2's bots still start each life with it, `markSpawned` in `World::mpBotFrame`, a difference left to
+  the bot code, whose tests are tuned to it). Going prone starts the timer as well (docs/spec/pmove.md "Stance requests").
+  openiw2: the server's snapshot fills these five fields from its movement state of the acknowledged command
+  (`WorldGame::snapshot`); while a spawn has not yet reached its movement (the spawn count changed, no command run since)
+  it sends them as the spawn leaves them (all 0). `Predictor::predict` (through `predictPlayer`) puts them over the
+  state it carries, also on a map turret, before it runs the commands. openiw2 keeps the jump time on the movement's own
+  step clock (`PlayerState::lastJumpMs`, the sum of the run command lengths), so the wire value is converted at
+  commandTime: jumpStartTime = commandTime − (stepClock − lastJumpMs) on the server and the reverse on the client; 0
+  stands for no jump in this life both ways (the step clock's own value for it is "long ago", which the gates treat as the
+  original treats 0 at any server time from 500 ms on). Before, the client kept its own copy of this state, which after a
+  spawn, a map change or a server-only push (knockback) could disagree with the server's for a whole jump or slowdown.
+  Tests: tests/test_mpjumpstate.cpp.
 - After the run the player-state events are compared with the previous frame's predicted state (0x4e0340): of the
   last four sequence numbers, an event is handled when its number is at or past the previous state's sequence, or
   when it is one of the previous state's last four and its slot holds another event (a changed prediction). So a
@@ -1927,7 +1950,10 @@ Names the scripts register later in the game reach the clients as `d <index> <te
   cleared at 0x807b3ba belong to the collision world's area nodes, not to an entity state. A client that is not
   playing (spectator, dead) has no entity; openiw2 does the same and no longer sends its own 0x20 bit for players.
   The player state carries the same eFlags (+160; 2 for a spectator) and pm_flags 0x800000 while playing, 0x1000000
-  as a spectator (observed; `TODO(spec)`: 0x80000, which appears some time after going prone). Its eFlags bit 0x100000
+  as a spectator (observed). 0x80000 appearing some time after going prone is the prone timer: the stance step's
+  crouch-to-prone stage starts the jump flag with pm_time 1800 when no timer runs (0x80e4f39 -> 0x80dc7ee,
+  docs/spec/pmove.md "Stance requests"); it is sent with the rest of the jump state (section 10, "Jump state from the
+  snapshot"). Its eFlags bit 0x100000
   says that the client has voted in the running vote (docs/spec/mp-vote.md); a followed view (killcam) keeps the
   spectator's own bit.
 - The remote view finds the map entity of a wire number by the same rule, so both sides spawn the map in the same

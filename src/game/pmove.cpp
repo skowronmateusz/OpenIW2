@@ -765,6 +765,7 @@ void updateStance(const CollisionWorld& w, PlayerState& ps, const PlayerInput& i
         if (int(step) < int(ps.stance) - 1) step = Stance(int(ps.stance) - 1);
         if (step == Stance::Prone) ps.proneYaw = angleNorm360(in.yaw);
         const int target = step == Stance::Prone ? 11 : step == Stance::Crouch ? 40 : 60;
+        if (target == 11 && ps.viewHeightTarget != 11) startProneTimer(ps); // the shared write-back (MP 0x80e4e8f)
         ps.transitionDown = target < ps.viewHeightTarget;
         ps.viewHeightTarget = target;
         ps.transitionStartMs = ps.timeMs;
@@ -835,6 +836,8 @@ void updateStance(const CollisionWorld& w, PlayerState& ps, const PlayerInput& i
     if (ps.transitionStartMs >= 0) return;
     if (want == Stance::Prone) ps.proneYaw = angleNorm360(in.yaw);
     const int target = want == Stance::Prone ? 11 : want == Stance::Crouch ? 40 : 60;
+    // The crouch-to-prone stage starts the prone timer (SP 0x50a3b2 -> 0x5412e0, MP 0x80e4f39 -> 0x80dc7ee).
+    if (target == 11 && ps.viewHeightTarget != 11) startProneTimer(ps);
     ps.transitionDown = target < ps.viewHeightTarget;
     ps.viewHeightTarget = target;
     ps.transitionStartMs = ps.timeMs;
