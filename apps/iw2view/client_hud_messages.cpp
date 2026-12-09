@@ -26,8 +26,7 @@ void hudScriptElements(ClientState& ctx, HudFrame& hf) {
     [[maybe_unused]] const auto& hitMode = hf.hitMode = game::hitMarkerMode(float(std::atof(menuEnv.getCvar("iw2_hitMarker").c_str())));
     if (world) {
         hudElemStart = out.size();
-        std::vector<script::ObjectPtr> elems = world->mpHudElemsLocal();
-        std::stable_sort(elems.begin(), elems.end(), [&](const auto& a, const auto& b) { return field(a, "sort", 0) < field(b, "sort", 0); });
+        const std::vector<script::ObjectPtr> elems = world->hudElemsDrawOrder();
         for (const auto& o : elems) {
             if (o->get("$waypoint").truthy()) continue; // a world sprite (setWayPoint), drawn above
             // Elements with `foreground` set draw above the game's own HUD (crosshair, ammo); the intro
@@ -195,7 +194,7 @@ void hudWorldSprites(ClientState& ctx, HudFrame& hf) {
         const bool constHead = menuEnv.getCvar("cg_constantSizeHeadIcons") == "1";
         for (const auto& hi : world->mpHeadIcons())
             if (world->mpHeadIconSeen({c.pos.x, c.pos.y, c.pos.z}, hi)) sprite(hi.pos, hi.size, constHead, minR, hi.material, 1.0f, constHead);
-        for (const auto& o : world->mpHudElemsLocal()) {
+        for (const auto& o : world->hudElemsDrawOrder()) {
             if (!o->get("$waypoint").truthy() || !o->get("$shader").isString()) continue;
             const script::Value z = o->get("z");
             const script::Vec3 p{o->get("x").isNumber() ? o->get("x").asFloat() : 0.0f, o->get("y").isNumber() ? o->get("y").asFloat() : 0.0f,

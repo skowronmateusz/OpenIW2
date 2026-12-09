@@ -1,6 +1,7 @@
 // Script HUD elements (newhudelem and friends; docs/spec/ui.md). The world keeps their state; the front end
 // draws them. Timed changes (fade, move, scale) keep their start values so the current value can be
 // interpolated at draw time.
+#include "game/hudsort.h"
 #include "game/world.h"
 
 #include <algorithm>
@@ -23,6 +24,21 @@ void World::registerHudBuiltins() {
         h->set("horzalign", Value("subleft"));
         h->set("vertalign", Value("subtop"));
         h->set("sort", Value(0.0f));
+        // The lowest free slot of the element table (docs/spec/ui.md "Order of the elements"); elements of an older save
+        // that have none get theirs first, in creation order.
+        std::vector<bool> used(hudElems_.size() + 1, false);
+        for (const auto& e : hudElems_)
+            if (const int s = hudElemSlot(*e); s >= 0 && size_t(s) < used.size()) used[size_t(s)] = true;
+        auto take = [&](const ObjectPtr& e) {
+            const auto it = std::find(used.begin(), used.end(), false);
+            const auto s = it - used.begin();
+            if (it == used.end()) used.push_back(true);
+            else *it = true;
+            e->set("$slot", Value(int32_t(s)));
+        };
+        for (const auto& e : hudElems_)
+            if (!e->get("$slot").isNumber()) take(e);
+        take(h);
         hudElems_.push_back(h);
         return Value(h);
     };

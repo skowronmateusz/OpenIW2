@@ -18,6 +18,9 @@ inline int mpTeamNumber(const std::string& team) {
     return 0;
 }
 
+// The elements of each of a player state's two parts (0x8104882).
+constexpr int kMpHudElemsPerPart = 31;
+
 // A script HUD element's `archived` field (set on a new element, 0x8103352): which part of a player state it goes into.
 inline bool mpHudElemArchived(const script::Object& h) {
     const script::Value v = h.get("archived");

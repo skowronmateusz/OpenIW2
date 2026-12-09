@@ -238,7 +238,7 @@ int main() {
     view.mpStartRemote();
     netgame::RemoteView rv;
     bool sawModels = false, sawBots = false, sawHud = false, sawHealth = false, sawWeapon = false, sawObit = false, sawChat = false;
-    bool joined = false, killed = false, said = false, shotKill = false, sawKillMark = false;
+    bool joined = false, killed = false, said = false, shotKill = false, sawKillMark = false, madeOrder = false, sawOrder = false;
     for (int i = 0; i < 400; ++i) {
         client.poll(now, 1);
         hostFrame();
@@ -308,11 +308,33 @@ int main() {
         if (shotKill)
             for (const auto& ob : view.hudElems())
                 if (game::hitMarkerHudShader(*ob) && game::hitMarkerHudKill(*ob)) sawKillMark = true;
+        // The order of the elements a network client lists (docs/spec/ui.md "Order of the elements"): the archived part before
+        // the other, whichever was made first.
+        if (joined && i > 150 && !madeOrder && host.mpClientEntity(me)) {
+            for (const bool archived : {false, true}) {
+                std::vector<Value> args{Value(host.mpClientEntity(me)->obj)};
+                script::Thread t;
+                script::CallContext cc{host.vm(), t, Value(), std::span<Value>(args)};
+                const Value h = host.vm().builtin("newclienthudelem")(cc);
+                h.asObject()->set("x", Value(archived ? 5002.0f : 5001.0f));
+                h.asObject()->set("archived", Value(int32_t(archived ? 1 : 0)));
+            }
+            madeOrder = true;
+        }
+        if (madeOrder && !sawOrder) {
+            std::vector<int> tags;
+            for (const auto& h : view.mpHudElemsLocal())
+                if (const Value x = h->get("x"); x.isNumber() && x.asFloat() > 5000.0f) tags.push_back(int(x.asFloat()));
+            if (tags.size() == 2) {
+                sawOrder = true;
+                CHECK(tags == (std::vector<int>{5002, 5001}));
+            }
+        }
         if (joined && i > 100 && !said) {
             client.addReliableCommand("say hello lan");
             said = true;
         }
-        if (sawBots && sawHud && sawHealth && sawWeapon && sawObit && sawChat && sawKillMark) break;
+        if (sawBots && sawHud && sawHealth && sawWeapon && sawObit && sawChat && sawKillMark && sawOrder) break;
     }
     // The client states list every client (the host's own player included) for the scoreboard, by server client number.
     if (const net::ClientSnapshot* snap = client.latest()) {
@@ -366,6 +388,7 @@ int main() {
     CHECK(sawObit);
     CHECK(sawChat);
     CHECK(shotKill && sawKillMark); // the kill reaches the network client as a kill marker
+    CHECK(sawOrder);
     client.disconnect();
     for (const auto& e : host.vm().errors()) std::cerr << "host script error: " << e << "\n";
     if (failures) std::cerr << failures << " check(s) failed\n";

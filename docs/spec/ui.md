@@ -67,9 +67,40 @@ load (a file and every file its `loadMenu` entries load inside it) yields at mos
 runs at most 2048 `#include`s reading at most 32 MiB of text in all (each is a menu error past that), so that macros or
 includes that multiply each other end. The shipped menus have 265 `#include` lines in about 1 MB of text.
 
-Draw order (inferred): elements are sorted by `sort`. Elements with `foreground` false are drawn first, then the
-engine's own HUD (crosshair, ammo counter), then elements with `foreground` true, so the intro screen's black
-backdrop hides the crosshair and ammo counter.
+Draw order: the elements are sorted by `sort`, ascending ("Order of the elements" below). Elements with `foreground`
+false are drawn first, then the HUD menus (ammo counter and the rest), then elements with `foreground` true, so the
+intro screen's black backdrop hides the ammo counter (SP 0x4bfa70, docs/spec/campaign.md "Overlay draw order"; MP
+0x4cbca0: the elements at 0x4cbd80, the menus at 0x4cbd95, the elements at 0x4cbd9f). The original draws the crosshair
+before both (SP 0x4bd760, MP 0x4c9500); openiw2 draws it with its HUD, above the elements with `foreground` false.
+
+### Order of the elements
+
+What the client sorts:
+- The server keeps the elements in a table; a new element takes the lowest free slot (single player: 256 slots,
+  0x5300a0 and 0x52f890 in the patch 1.3 SP executable; multiplayer: 1024, 0x810336a in the 1.3 server).
+- Single player: the player state gets all used slots of the 256 in slot order, without gaps (0x530cf0), and the client lists them
+  until the first empty one (0x4c2ff0).
+- Multiplayer: the player state's two parts are filled in slot order, at most 31 elements each (0x8104882), and the
+  client lists the archived part (+0x1728) first, then the other (+0x7a8) (0x4ddf90 in the patch 1.3 MP executable).
+
+The client sorts that list with the C runtime's `qsort` (MP 0x57ac90, SP 0x552f40, the same code) and a comparison of
+`sort` alone (a difference below 0 is less, above 0 greater; MP 0x4ddf50, SP 0x4c2fb0), then draws from it the elements
+of one value of `foreground` (MP 0x4ddff0, SP 0x4c3030). The multiplayer waypoint elements (type 13) are drawn by a pass
+of their own over the same sorted list (0x4de040, 0x4ddee0), before the 2D pass; the single-player client has no such
+pass. Elements of equal `sort` therefore keep no simple order: it is what this `qsort` makes of the list.
+- A range of at most 8 entries is sorted by selection: from the range, the first entry that no later one compares greater
+  than is exchanged with the range's last entry, and the range shrinks by one. Two equal elements so come out reversed,
+  and n elements all equal come out as the second to the last followed by the first.
+- A longer range is partitioned around its middle entry (index: half the count, rounded down). First the first, middle
+  and last entries are put in order among themselves (first against middle, then first against last, then middle against
+  last, each exchanged when the earlier compares greater). Two cursors start at the first and the last entry. In each
+  round the lower one moves up at least one step, to the next entry that compares greater than the pivot, or past the
+  range's end. The upper one moves down at least one step, and on while it is above the pivot's position and compares
+  greater. If the lower cursor is not past the upper one, their entries are exchanged (when the upper one was on the
+  pivot, the pivot is from then on where the lower one is) and another round follows; else the rounds end.
+- Then, from the upper cursor's place downwards, entries equal to the pivot are left out: the upper end of the lower part
+  is the first entry found from there down that differs from the pivot, or the range's first entry. The upper part runs
+  from the lower cursor to the range's end. Each part with more than one entry is sorted the same way.
 
 ## Text drawing (2D)
 

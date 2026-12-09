@@ -2,6 +2,7 @@
 // VAs in the comments are VAs in the 1.3 Linux dedicated server.
 #include "game/mpbots.h"
 #include "game/mpgame.h"
+#include "game/hudsort.h"
 #include "game/mphud.h"
 #include "game/mpchat.h"
 #include "game/world.h"
@@ -276,32 +277,52 @@ void World::mpOpenScriptMenu(const std::string& menu, const std::string& respons
 // current part. A follower gets the followed client's player state, live or archived (0x80f6916), and only its own current
 // elements (0x8104882 with flag 2).
 std::vector<World::ShownHudElem> World::mpHudElemsShown(int self, int followed, const ArchivedFrame* replay, int64_t liveMs) const {
-    std::vector<ShownHudElem> out;
+    std::vector<script::ObjectPtr> archived, current;
     for (const auto& h : hudElems_) {
         if (h->removed) continue;
-        const bool archived = mpHudElemArchived(*h);
-        if (archived && replay) continue;
-        if (mpHudElemVisibleTo(h, archived ? followed : self)) out.push_back({h, archived});
+        const bool inArchived = mpHudElemArchived(*h);
+        if (inArchived && replay) continue;
+        if (mpHudElemVisibleTo(h, inArchived ? followed : self)) (inArchived ? archived : current).push_back(h);
     }
-    if (!replay || followed < 0 || size_t(followed) >= replay->clients.size()) return out;
-    const int team = replay->clients[size_t(followed)].team;
-    for (const auto& record : replay->hud) {
-        const Value owner = record->get("$owner"), t = record->get("$team");
-        if (owner.isNumber() ? owner.asInt() != followed : t.isString() && mpTeamNumber(t.asString()) != team) continue;
-        auto copy = std::make_shared<script::Object>(*record);
-        mpHudElemShift(*copy, liveMs - replay->timeMs, liveMs);
-        out.push_back({std::move(copy), true});
+    if (replay && followed >= 0 && size_t(followed) < replay->clients.size()) {
+        const int team = replay->clients[size_t(followed)].team;
+        for (const auto& record : replay->hud) {
+            const Value owner = record->get("$owner"), t = record->get("$team");
+            if (owner.isNumber() ? owner.asInt() != followed : t.isString() && mpTeamNumber(t.asString()) != team) continue;
+            auto copy = std::make_shared<script::Object>(*record);
+            mpHudElemShift(*copy, liveMs - replay->timeMs, liveMs);
+            archived.push_back(std::move(copy));
+        }
     }
-    std::stable_sort(out.begin(), out.end(), [](const ShownHudElem& a, const ShownHudElem& b) { return a.elem->id < b.elem->id; }); // creation order
+    // Player state order: the archived part, then the other, each in slot order and at most 31 long (0x8104882).
+    std::vector<ShownHudElem> out;
+    auto append = [&](std::vector<script::ObjectPtr>& part, bool inArchived) {
+        hudElemsBySlot(part);
+        if (part.size() > size_t(kMpHudElemsPerPart)) part.resize(size_t(kMpHudElemsPerPart));
+        for (auto& h : part) out.push_back({std::move(h), inArchived});
+    };
+    append(archived, true);
+    append(current, false);
+    return out;
+}
+
+std::vector<script::ObjectPtr> World::hudElemsDrawOrder() const {
+    std::vector<script::ObjectPtr> out = mpHudElemsLocal();
+    sortHudElems(out);
     return out;
 }
 
 std::vector<script::ObjectPtr> World::mpHudElemsLocal() const {
-    if (!mp_) return hudElems_;
+    if (mpRemote_) return hudElems_; // decoded from the player state, already in its order (netgame::RemoteView)
+    if (!mp_) {
+        std::vector<script::ObjectPtr> all = hudElems_;
+        hudElemsBySlot(all);
+        return all;
+    }
     const int self = mp_->localClient;
     int followed = self;
     const ArchivedFrame* replay = nullptr;
-    if (!mpRemote_ && self >= 0 && size_t(self) < mp_->clients.size() && mp_->clients[size_t(self)].ent) {
+    if (self >= 0 && size_t(self) < mp_->clients.size() && mp_->clients[size_t(self)].ent) {
         const Value sc = mp_->clients[size_t(self)].ent->obj->get("spectatorclient");
         const int forced = sc.isNumber() ? sc.asInt() : -1;
         if (const int64_t n = mpKillcamFrame(); n >= 0) {

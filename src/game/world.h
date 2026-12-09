@@ -477,8 +477,10 @@ public:
         bool archived = true;
     };
     std::vector<ShownHudElem> mpHudElemsShown(int self, int followed, const ArchivedFrame* replay, int64_t liveMs) const;
-    // The elements the local client draws (every element in a single-player game).
+    // The elements the local client has, in player state order (every element in a single-player game).
     std::vector<script::ObjectPtr> mpHudElemsLocal() const;
+    // The same list in the order it is drawn (docs/spec/ui.md "Order of the elements"); the front end draws from this.
+    std::vector<script::ObjectPtr> hudElemsDrawOrder() const;
     Entity* mpClientEntity(int client);
     const MpState& mpState() const { return *mp_; }
     int mpTeamScore(const std::string& team) const; // getTeamScore ("allies" / "axis")
