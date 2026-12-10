@@ -65,6 +65,7 @@ struct Player {
     net::GameClient client;
     bool alive = false;
     int gamestates = 0;
+    int weaponMenus = 0;                        // the weapon menus answered so far
     std::vector<std::string> prints;            // the texts of the server's print commands (e)
     std::map<std::string, std::string> cvars;   // setClientCvar values (v)
     int64_t lastCommandMs = 0;                  // when the last client command was sent
@@ -99,6 +100,7 @@ struct Player {
                 const std::string resp = name.rfind("team_", 0) == 0 ? "autoassign"
                                          : name == "weapon_german" ? "mp40_mp"
                                          : name.rfind("weapon_", 0) == 0 ? "thompson_mp" : "close";
+                if (name.rfind("weapon_", 0) == 0) ++weaponMenus;
                 client.addReliableCommand("mr " + std::to_string(client.serverId) + " " + tok[1] + " " + resp);
             } else if (tok.size() >= 2 && tok[0] == "e") {
                 prints.push_back(tok[1]);
@@ -243,6 +245,7 @@ int main() {
 
     // ---- a weapon vote (openiw2): forbid sniper rifles; the gametype tells the clients within its 5 s check ----
     clearPrints();
+    const int menusBefore[3] = {alpha.weaponMenus, beta.weaponMenus, gamma.weaponMenus};
     command(beta, "callvote weapon sniper off");
     CHECK(run(5000, [&] { return gamma.cs(16) == "\x15" "forbid sniper" && !gamma.cs(15).empty() && beta.voted() && !alpha.voted(); }));
     command(alpha, "vote yes");
@@ -257,6 +260,12 @@ int main() {
     CHECK(alpha.cvars["ui_allow_kar98ksniper"] == "0" && alpha.cvars["ui_allow_thompson"] != "0");
     // Forbidding a class restarted the round in place (docs/spec/mp-vote.md): the players and the bots stay and, led through
     // the team and weapon menus again, are back in the game with a weapon the new list allows.
+    // The restart keeps the clients connected (no new gamestate), so "in game" alone can still be the state from before it,
+    // and a player who has not chosen a team yet is a spectator, who cannot call a vote (GAME_NOSPECTATORCALLVOTE). The
+    // restart runs 3 s after the vote passes: wait until every player was led through the weapon menu again, then for the spawn.
+    CHECK(run(30000, [&] {
+        return alpha.weaponMenus > menusBefore[0] && beta.weaponMenus > menusBefore[1] && gamma.weaponMenus > menusBefore[2];
+    }));
     CHECK(run(30000, allOn({&alpha, &beta, &gamma}, "mp_toujane")));
     CHECK(run(10000, [&] { return alpha.clientsSeen() == 7; }));
     CHECK(alpha.client.state() == net::ClientState::Active && gamma.client.dropReason.empty());
