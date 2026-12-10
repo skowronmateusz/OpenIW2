@@ -1059,13 +1059,13 @@ std::array<float, 4> killcamRigStep(ClientState& ctx, const game::World::MpKillc
     auto num = [&](const char* k) { return killcamNumber(ctx, vw, k); };
     const std::string ret = killcamField(ctx, vw, "adsOverlayReticle");
     const bool reticle = !ret.empty() && ret != "none";
+    const int newShots = r.shots.take(v.client, v.fireCount, !r.active); // the shots before this killcam or target are not kicked
     if (!r.active || r.weapon != v.weapon || r.viewWeapon != vw) { // a new killcam or another weapon in hand
         r.aim.reset();
         r.recoil.reset();
         r.motion = game::ViewWeaponMotion{};
         r.weapon = v.weapon;
         r.viewWeapon = vw;
-        r.fireCount = r.active ? r.fireCount : v.fireCount; // the shots before this killcam are not kicked
         r.animKey.clear();
     }
     // The animation clock: the view state is interpolated between the two records around the drawn time
@@ -1088,12 +1088,11 @@ std::array<float, 4> killcamRigStep(ClientState& ctx, const game::World::MpKillc
     const auto vb = game::viewBob(vs.bobCycle, xySpeed, vs.viewHeightTarget, vs.adsFrac, num("adsViewBobMult"));
     r.bobAngles = {vb[2], vb[3]};
     // The recoil (0x4dfea0 per fire event, the springs 0x4ade00 / 0x4b5d10) and the muzzle flash of each new shot.
-    if (r.fireCount >= 0 && v.fireCount > r.fireCount) {
-        for (int i = r.fireCount; i < v.fireCount; ++i) r.recoil.fire(num, vs.adsFrac, false);
+    if (newShots > 0) {
+        for (int i = 0; i < newShots; ++i) r.recoil.fire(num, vs.adsFrac, false);
         r.flash->pending = true;
         if (num("boltAction") == 0) r.flash->brassPending = true;
     }
-    r.fireCount = v.fireCount;
     r.recoil.update(num, dtMs, !v.weapon.empty(), vs.adsFrac);
     r.view = v;
     r.active = true;
@@ -1165,7 +1164,7 @@ std::optional<game::World::MpKillcamView> killcamCamera(ClientState& ctx, Camera
         // The landing dip and the step offset of the shown state's events, then the lean offset of its lean fraction and
         // the eye's floor above its origin (MP 0x4cee10; skipped on a turret, 0x4cee2c).
         const game::MoveParams mp = game::multiplayerMoveParams();
-        ctx.items.followImp.update(v.client, v.psRing.sequence, v.psRing.events, v.psRing.parms, cgNowMs(ctx), mp.fallDamageMinHeight,
+        ctx.items.followImp.update(v.client, v.spawnCount, v.psRing.sequence, v.psRing.events, v.psRing.parms, cgNowMs(ctx), mp.fallDamageMinHeight,
                                    mp.fallDamageMaxHeight);
         const float dz = ctx.items.followImp.zOffset(cgNowMs(ctx));
         c.pos.z += dz;

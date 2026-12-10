@@ -648,12 +648,14 @@ V3 ViewShake::update(int64_t nowMs, const V3& eye) {
             std::sin(T * 37.6991119f + phase_) * m * b * 10.0f};
 }
 
-void FollowViewImpulses::update(int client, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms,
+void FollowViewImpulses::update(int client, int spawnCount, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms,
                                 int64_t timeMs, float minHeight, float maxHeight) {
     sequence &= 0xff;
-    if (client != client_ || sequence_ < 0) {
-        if (client != client_) imp_.reset();
+    spawnCount &= 0xff;
+    if (client != client_ || spawnCount != spawn_ || sequence_ < 0) {
+        if (client != client_ || spawnCount != spawn_) imp_.reset();
         client_ = client;
+        spawn_ = spawnCount;
         sequence_ = sequence;
         return;
     }

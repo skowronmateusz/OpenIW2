@@ -204,12 +204,13 @@ bool World::mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles
 
 // The followed client's view state between the last two server frames, as 0x4de7c0 interpolates the followed player
 // state (lerpMpViewState), and its player state's event ring at the newer frame. False without a recorded frame.
-bool World::mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing) const {
+bool World::mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing, int* spawnCount) const {
     if (!mp_ || client < 0 || size_t(client) >= mp_->clients.size()) return false;
     const MpClient& cl = mp_->clients[size_t(client)];
     const MpClient::ViewSample &p = cl.viewPrev, &c = cl.viewCur;
     if (!c.valid) return false;
     psRing = c.rec.psRing;
+    if (spawnCount) *spawnCount = c.spawnCount;
     if (!p.valid || p.spawnCount != c.spawnCount || c.timeMs - p.timeMs != kServerFrameMs) view = c.rec.view;
     else view = lerpMpViewState(p.rec.view, c.rec.view, std::clamp(lerpFrac, 0.0f, 1.0f), kServerFrameMs);
     return true;

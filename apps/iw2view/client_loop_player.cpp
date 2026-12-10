@@ -630,7 +630,8 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
                 // the two frames (0x4de7c0) and its player state's events. Not on a turret (0x4cee2c).
                 game::MpViewState fvs;
                 game::MpEventRing fring;
-                if (world->mpClientViewStateLerp(mpFollow, lerpFrac, fvs, fring) && !world->mpClientTurretView(mpFollow, ang).valid) {
+                int fspawn = 0;
+                if (world->mpClientViewStateLerp(mpFollow, lerpFrac, fvs, fring, &fspawn) && !world->mpClientTurretView(mpFollow, ang).valid) {
                     const std::string& vw = fvs.viewWeapon.empty() ? fvs.weapon : fvs.viewWeapon;
                     const float xy = std::sqrt(fvs.velocity[0] * fvs.velocity[0] + fvs.velocity[1] * fvs.velocity[1]);
                     const auto vb = game::viewBob(fvs.bobCycle, xy, fvs.viewHeightTarget, fvs.adsFrac,
@@ -638,7 +639,7 @@ void loopPlayer(ClientState& ctx, FrameState& fr) {
                     bobAngles = {vb[2], vb[3]};
                     cam.pos = cam.pos + Vec3{0, 0, vb[0]} + cam.right() * vb[1];
                     const game::MoveParams mpm = game::multiplayerMoveParams();
-                    hostFollowImp.update(mpFollow, fring.sequence, fring.events, fring.parms, cgNowMs(ctx), mpm.fallDamageMinHeight,
+                    hostFollowImp.update(mpFollow, fspawn, fring.sequence, fring.events, fring.parms, cgNowMs(ctx), mpm.fallDamageMinHeight,
                                          mpm.fallDamageMaxHeight);
                     const float dz = hostFollowImp.zOffset(cgNowMs(ctx));
                     cam.pos.z += dz;

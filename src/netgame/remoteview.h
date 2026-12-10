@@ -179,6 +179,8 @@ private:
     // messageNum is newer than `last` (then it becomes `last`); a much older one (a new connection) clears `seqs`.
     static bool newerSnapshot(int messageNum, int& last, std::map<int, int>& seqs);  // messageNum of the snapshot whose turret events were checked last // messageNum of the snapshot whose missile events were checked last
     int lastFollowSnapshot_ = -1;
+    int followClient_ = -1;         // the followed player state's clientNum and spawn count at followSeq_
+    int followSpawn_ = -1;
     int followSeq_ = -1;            // the followed player state's last event sequence played (-1: not following)
     bool turretReplay_ = false;     // the turret events last checked were a killcam's
     int followFires_ = 0;           // shots played since the killcam started

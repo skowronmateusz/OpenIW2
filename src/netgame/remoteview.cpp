@@ -234,6 +234,17 @@ void RemoteView::followEvents(game::World& w, const net::ClientSnapshot& snap, c
         return;
     }
     const int seq = getI(snap.ps, 164) & 0xff;
+    // Another followed client (clientNum +204) or another life of it (spawn count stats[5], +320) is a change of identity
+    // (docs/spec/mp-hud.md "Change of identity"): the old player state is overwritten with the new one before the event
+    // comparison, so the events already in the new state's ring are not played (no shot, impact or sound of a switch).
+    const int client = getI(snap.ps, 204), spawn = getI(snap.ps, 320) & 0xff;
+    const bool identity = followSeq_ >= 0 && (client != followClient_ || spawn != followSpawn_);
+    followClient_ = client;
+    followSpawn_ = spawn;
+    if (identity) {
+        followSeq_ = seq;
+        return;
+    }
     if (followSeq_ < 0) {  // the first followed snapshot: the events already in the ring are older than the replay
         followSeq_ = seq;
         followFires_ = 0;
@@ -292,6 +303,7 @@ game::World::MpKillcamView RemoteView::killcamView(const net::ClientSnapshot& a,
     // The followed client (the copied player state's clientNum) in world slots, and the recorded view state the server
     // wrote into the followed player state (docs/spec/mp-hud.md "The recorded view state").
     v.client = getI(b.ps, 204);
+    v.spawnCount = getI(b.ps, 320) & 0xff;
     v.kickInView = getI(b.ps, kPsFollowKick) == kFollowKickInView;
     // The recorded view state the server wrote into a followed player state.
     auto viewState = [&](const net::ClientSnapshot& snap) {

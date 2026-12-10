@@ -285,21 +285,35 @@ private:
     float landChange_ = 0, damagePitch_ = 0, damageRoll_ = 0;
 };
 
+// The followed client's shots a follow or killcam view weapon kicks and flashes: the new ones of its running shot count.
+// A new view (fresh) or another followed client only takes the count as the base, so a switch of target does not fire
+// the new target's earlier shots (docs/spec/mp-hud.md "Change of identity").
+struct FollowShotCount {
+    int client = -1, count = -1;
+    int take(int followed, int fireCount, bool fresh) {
+        const int n = !fresh && followed == client && count >= 0 && fireCount > count ? fireCount - count : 0;
+        client = followed;
+        count = fireCount;
+        return n;
+    }
+};
+
 // The step and landing offsets of a followed or replayed player state (MP 0x4cee10: the landing dip 0x4cf0eb..0x4cf132,
 // the step offset 0x4cec30), from the events of its ring: the cgame handles every new event of the player state it
 // draws as the own client's (CG_EntityEvent with the player state's clientNum: landings 0x4e0c16..0x4e0d37, the step
-// event 0x8f at 0x4e0e28). A new followed client or a ring seen for the first time only sets the sequence.
+// event 0x8f at 0x4e0e28). A new followed client, a new life of it (spawn count, stats[5]) or a ring seen for the first
+// time only sets the sequence (docs/spec/mp-hud.md "Change of identity").
 class FollowViewImpulses {
 public:
-    void update(int client, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms, int64_t timeMs,
+    void update(int client, int spawnCount, int sequence, const std::array<int, 4>& events, const std::array<int, 4>& parms, int64_t timeMs,
                 float minHeight, float maxHeight);
     // Eye z to add at `timeMs`: the landing dip minus the step offset.
     float zOffset(int64_t timeMs) { return imp_.landOffset(timeMs) - imp_.stepOffset(timeMs); }
-    void reset() { imp_.reset(); client_ = -1; sequence_ = -1; }
+    void reset() { imp_.reset(); client_ = -1; spawn_ = -1; sequence_ = -1; }
 
 private:
     ViewImpulses imp_;
-    int client_ = -1, sequence_ = -1;
+    int client_ = -1, spawn_ = -1, sequence_ = -1;
 };
 
 // The last two first-person view offsets of the routine 0x4cee10 in the MP executable (0x4cf13d..0x4cf187), for a

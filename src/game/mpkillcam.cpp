@@ -789,6 +789,7 @@ World::MpKillcamView World::mpKillcamViewFor(int spectator, float lerpFrac) cons
     v.frameTimeMs = cur->timeMs;
     v.frame = n;
     v.client = follow;
+    v.spawnCount = c.spawnCount;
     v.team = c.team;
     v.clip = c.clip;
     v.stock = c.stock;

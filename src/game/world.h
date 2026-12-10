@@ -529,6 +529,7 @@ public:
         int64_t frameTimeMs = 0;   // the archived frame's server time
         int64_t frame = -1;        // the archived frame number
         int client = -1;           // the followed client slot
+        int spawnCount = 0;        // the followed client's spawn count (stats[5], ps+320): a new life is a change of identity
         int team = 0;              // its team number (mpTeamOf)
         int clip = 0, stock = 0;   // its weapon's rounds (the HUD's ammo counter)
         int health = 0, maxHealth = 0;
@@ -640,7 +641,7 @@ public:
     // one: origin lerped, angles by the shorter way; the last frame's view alone across a respawn or a gap in the
     // record (docs/spec/mp-spectate.md "Interpolation of the followed view"). Feed it to mpClientTurretView for a gunner.
     bool mpClientViewLerp(int client, float lerpFrac, Vec3& eye, Vec3& angles);
-    bool mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing) const;
+    bool mpClientViewStateLerp(int client, float lerpFrac, MpViewState& view, MpEventRing& psRing, int* spawnCount = nullptr) const;
     bool mpFollowRecordAt(int client, float f, ArchivedClient& out) const; // between the last two frames' records
     void mpRecordClientViews(); // end of a server frame: every client's view for mpClientViewLerp
     // The view origin of a client on a map turret (docs/spec/mp-spectate.md "The view of a turret user"): tag_player of

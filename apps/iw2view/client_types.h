@@ -100,7 +100,7 @@ struct KillcamRig {
     std::string weapon, viewWeapon, animKey; // the record last seen: a change restarts the animation clock
     int animMsSeen = -1;                      // the record's animation time last seen
     float animMs = 0;                         // the animation clock (advanced by the frame time between records)
-    int fireCount = -1;                       // the followed client's shots already kicked and flashed
+    game::FollowShotCount shots;              // the followed client's shots already kicked and flashed
     int64_t lastTicks = -1;                   // SDL ticks of the last step
 };
 

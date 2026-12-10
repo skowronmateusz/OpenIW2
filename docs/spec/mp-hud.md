@@ -237,7 +237,14 @@ Implemented: `setWayPoint` marks the element; iw2view projects it like the head 
 - openiw2: `ViewImpulses::damage` takes the scale (0.6 in a single-player game, 0.2 in multiplayer); the flash is
   `ViewImpulses::damageFlashAlpha`; the server writes the spawn count into stats[5]; `RemoteView::apply` takes the
   feedback of the followed client too and treats a changed clientNum or spawn count as the change of identity
-  (`World::mpRemoteIdentityChanged`: no feedback, kicks and icons cleared). Before, the MP kick was three times too
+  (`World::mpRemoteIdentityChanged`: no feedback, kicks and icons cleared). `RemoteView::followEvents` applies the same rule to the
+  followed player state's event ring: at another followed client or spawn count it only takes the new sequence, so a
+  switch of follow target plays none of the new target's earlier shots, reloads or throws; before, up to four old shots
+  of the new target played at every switch (fire sound, muzzle flash, tracer and impact). The kick and flash of the
+  follow and killcam view weapon count the followed client's shots the same way (`game::FollowShotCount`). The step and landing offsets of a followed
+  view (`game::FollowViewImpulses`, host and network) restart at another followed client or spawn count as well
+  (tests/test_mpkillcam_lerp.cpp). Test:
+  tests/test_mpfollowswitch.cpp (ctest `mpfollowswitch_e2e`). Before, the MP kick was three times too
   strong, there was no red flash, a follower saw no feedback and a changed damageEvent with a count of 0 (the first
   snapshot of a new life) gave a stray direction icon. Tests: tests/test_viewimpulses.cpp (flash and scale),
   tests/test_mpnetcombat.cpp (a network client's fall flashes; spawn count and identity change).

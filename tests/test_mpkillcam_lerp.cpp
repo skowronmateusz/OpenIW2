@@ -105,27 +105,35 @@ int main() {
     {
         iw2::game::FollowViewImpulses f;
         std::array<int, 4> ev{}, parm{};
-        f.update(3, 10, ev, parm, 1000, 256, 480); // the first ring seen: only its sequence
+        f.update(3, 1, 10, ev, parm, 1000, 256, 480); // the first ring seen: only its sequence
         CHECK(f.zOffset(1000) == 0.0f);
         ev[10 & 3] = 0x8f;
         parm[10 & 3] = 0x80 + 18; // a step up of 18
-        f.update(3, 11, ev, parm, 1000, 256, 480);
+        f.update(3, 1, 11, ev, parm, 1000, 256, 480);
         CHECK(std::fabs(f.zOffset(1000) + 18.0f) < 1e-3f); // the view starts 18 below and rises over 100 ms
         CHECK(std::fabs(f.zOffset(1050) + 9.0f) < 1e-3f);
         CHECK(f.zOffset(1100) == 0.0f);
         ev[11 & 3] = 0x5d + 1; // a heavy landing: dipped by its parameter, the full dip at 150 ms
         parm[11 & 3] = 8;
-        f.update(3, 12, ev, parm, 2000, 256, 480);
+        f.update(3, 1, 12, ev, parm, 2000, 256, 480);
         CHECK(std::fabs(f.zOffset(2150) + 8.0f) < 1e-3f);
         CHECK(std::fabs(f.zOffset(2075) + 4.0f) < 1e-3f);
         ev[12 & 3] = 0x74 + 1; // fall damage 50 %: the fall height between 256 and 480 -> dip 24 (capped)
         parm[12 & 3] = 50;
-        f.update(3, 13, ev, parm, 3000, 256, 480);
+        f.update(3, 1, 13, ev, parm, 3000, 256, 480);
         CHECK(std::fabs(f.zOffset(3150) + 24.0f) < 1e-3f);
         ev[13 & 3] = 0x8f; // another followed client: its ring is taken as seen, the offsets start afresh
         parm[13 & 3] = 0x80 + 18;
-        f.update(4, 14, ev, parm, 3150, 256, 480);
+        f.update(4, 1, 14, ev, parm, 3150, 256, 480);
         CHECK(f.zOffset(3150) == 0.0f);
+        // The same client in a new life (spawn count, stats[5]): a change of identity too (docs/spec/mp-hud.md "Change of
+        // identity"); the old life's heavy landings in the ring are not a dip of the new one.
+        ev.fill(0x5d + 1);
+        parm.fill(12);
+        f.update(4, 1, 15, ev, parm, 4000, 256, 480); // one new landing of the old life plays
+        CHECK(std::fabs(f.zOffset(4150) + 12.0f) < 1e-3f);
+        f.update(4, 2, 19, ev, parm, 5000, 256, 480); // respawned: the ring's four are not played, the dip ends
+        CHECK(f.zOffset(5150) == 0.0f);
     }
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "mpkillcam_lerp ok\n";
